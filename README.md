@@ -48,6 +48,8 @@ For IT staff who need to change an organization's email domain without scripting
 
 <img src="docs/images/how-to-fix.png" width="760" alt="How to fix window for a skipped account">
 
+<img src="docs/images/confirm-changes.png" width="760" alt="Confirmation window listing each account with its address now and after">
+
 **Built-in guide (works offline)**
 
 <img src="docs/images/help-guide.png" width="900" alt="Built-in guide showing the Check step">

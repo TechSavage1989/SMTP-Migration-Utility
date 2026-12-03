@@ -2573,6 +2573,7 @@ function Invoke-SmokeAndScreenshots {
             Wait-UiMilliseconds 700
             $revert = ([string]$chipNow.Child.Children[0].Text -eq [string]$chipNow.Tag -and $null -eq $script:ChipShown)
             $script:ClipboardHook = $null; $script:ChipCopiedMs = 1500
+            Set-Status 'Ready.' 0    # the screenshots that follow should not show the simulated failure
             $log.Add("Chips in a row: first went back $firstBack, second shows Copied $secondOn, busy clipboard shows '$busyText', second went back $secondBack, retried until it worked $retried, went back by itself $revert")
             if (-not ($firstBack -and $secondOn -and $secondBack -and $retried -and $revert) -or $busyText -ne "Couldn't copy") { $ok = $false; $log.Add('Copying from the domain chips did not behave as expected.') }
             $areas = @(Get-ScreenAreas)
