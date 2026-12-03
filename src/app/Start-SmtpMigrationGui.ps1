@@ -689,8 +689,8 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
               <TextBlock Style="{StaticResource Label}" Text="accounts" Margin="6,0,0,0"/>
               <Button x:Name="BatchButton" Content="Save batch files..." Margin="6,0,0,0" ToolTip="Saves the accounts marked 'Will change' as separate CSV files (Batch-01.csv, Batch-02.csv, ...). Nothing is changed. Later, load one file at a time in Step 3, check it and apply it, so you can migrate in stages."/>
             </StackPanel>
-            <Button x:Name="NoticeButton" Content="Save user notice" Margin="0,0,8,6"/>
-            <Button x:Name="OpenNoticeButton" Content="Open notice" Margin="0,0,8,6" IsEnabled="False" ToolTip="Open the saved notice text in its default app"/>
+            <Button x:Name="NoticeButton" Content="Save user notice..." Margin="0,0,8,6" ToolTip="Writes a filled-in notice for each person (name, old and new address, sign-in change, the date and who to contact), plus a list for a mail merge"/>
+            <Button x:Name="OpenNoticeButton" Content="Open notice" Margin="0,0,8,6" IsEnabled="False" ToolTip="Open the saved, filled-in notices in their default app"/>
             <Button x:Name="ReportButton" Content="Build a report..." Margin="0,0,8,6" ToolTip="Save any list from this run (the plan, skipped rows, results, the Microsoft 365 comparison and more) as CSV or a printable page, with the columns and filters you choose"/>
             <Button x:Name="OpenFolderButton" Content="Open reports folder" Margin="0,0,8,6"/>
             <Button x:Name="HelpTipPilot" Tag="pilot" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="0,0,8,6" FontWeight="SemiBold" ToolTip="Show the guide for pilots, batches and reports"/>
@@ -3102,11 +3102,13 @@ $ui.BatchButton.Add_Click({
 $ui.NoticeButton.Add_Click({
         if (-not $state.Preflight) { return }
         $rows = if ($state.Results) { $state.Results } else { $state.Preflight.Plan }
-        $notice = Export-SmtpMigrationUserNotice -Rows $rows -OutputFolder $state.Paths.Folder
-        Write-Log "User notice: $($notice.Count) person/people. List: $($notice.ListCsv)  Template: $($notice.Template)"
-        $state.NoticePath = [string]$notice.Template
+        $opts = Show-NoticeOptions -Rows $rows
+        if ($null -eq $opts) { return }
+        $notice = Export-SmtpMigrationUserNotice -Rows $rows -OutputFolder $state.Paths.Folder -ChangeDate $opts.ChangeDate -Organization $opts.Organization -Contact $opts.Contact
+        Write-Log "User notice: $($notice.Count) person/people. Filled notices: $($notice.Filled)  List: $($notice.ListCsv)  Template: $($notice.Template)"
+        $state.NoticePath = [string]$notice.Filled
         Update-ApplyState
-        $text = "Saved a list of $($notice.Count) affected account(s) and a ready-to-edit notice:`n`n$($notice.ListCsv)`n$($notice.Template)`n`nOpen the notice now?"
+        $text = "Saved a filled-in notice for each of $($notice.Count) account(s).`n`nAll in one file:`n$($notice.Filled)`n`nOne .txt and one .eml (opens as an email draft) per person:`n$($notice.Folder)`n`nList for a mail merge and the template:`n$($notice.ListCsv)`n$($notice.Template)`n`nOpen the filled-in notices now?"
         if ([System.Windows.MessageBox]::Show($window, $text, 'SMTP Migration Utility', 'YesNo', 'Information') -eq 'Yes') { Open-NoticeFile }
     })
 

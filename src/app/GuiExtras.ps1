@@ -678,6 +678,64 @@ function Initialize-ConfirmTicks {
 }
 
 # -----------------------------------------------------------------------------
+# User notice: the date, contact and organization that go into every notice
+# -----------------------------------------------------------------------------
+
+function Show-NoticeOptions {
+    # Returns @{ ChangeDate; Contact; Organization } or $null when cancelled.
+    # $Rows (the plan or the results) gives the first person for the live preview.
+    param($Rows)
+    $sample = @(Get-SmtpMigrationUserNoticeList -Rows @($Rows)) | Select-Object -First 1
+    $d = New-DialogWindow -Title 'User notice' -Width 620 -Height 700
+    $d.SizeToContent = 'Height'
+    $root = New-Object System.Windows.Controls.StackPanel
+    $root.Margin = '20'
+    [void]$root.Children.Add((New-GuiText -Value 'User notice' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
+    [void]$root.Children.Add((New-GuiText -Value "Each person's name, old and new address and sign-in change are filled in from the check. Add the details below; leave any blank to keep the wording general." -Brush 'B.Muted' -Space '0,0,0,12'))
+    [void]$root.Children.Add((New-GuiText -Value 'When the change happens (for example: Monday 14 December, after 6 pm)' -Space '0,0,0,4'))
+    $dateBox = New-Object System.Windows.Controls.TextBox
+    [void]$root.Children.Add($dateBox)
+    [void]$root.Children.Add((New-GuiText -Value 'Who to contact with questions (for example: the help desk at helpdesk@example.com or 555-0100)' -Space '0,10,0,4'))
+    $contactBox = New-Object System.Windows.Controls.TextBox
+    $contactBox.Text = [string]$script:AppSettings.NoticeContact
+    [void]$root.Children.Add($contactBox)
+    [void]$root.Children.Add((New-GuiText -Value 'Organization name (signs the notice)' -Space '0,10,0,4'))
+    $orgBox = New-Object System.Windows.Controls.TextBox
+    $orgBox.Text = [string]$script:AppSettings.ReportOrganization
+    [void]$root.Children.Add($orgBox)
+    [void]$root.Children.Add((New-GuiText -Value $(if ($sample) { "Preview for $($sample.Name)" } else { 'Preview (no account is marked to change yet)' }) -Weight 'SemiBold' -Space '0,14,0,4'))
+    $preview = New-GuiSelectableText -Value ''
+    $preview.MaxHeight = 260
+    $preview.FontFamily = New-Object System.Windows.Media.FontFamily 'Consolas, Segoe UI'
+    $preview.FontSize = 12
+    [void]$root.Children.Add($preview)
+    $redraw = {
+        $n = Get-SmtpMigrationUserNoticeText -Person $sample -ChangeDate $dateBox.Text.Trim() -Organization $orgBox.Text.Trim() -Contact $contactBox.Text.Trim()
+        $preview.Text = "To: $($n.To)`r`nSubject: $($n.Subject)`r`n`r`n$($n.Body)"
+    }
+    foreach ($b in @($dateBox, $contactBox, $orgBox)) { $b.Add_TextChanged({ & $redraw }) }
+    & $redraw
+    $buttons = New-Object System.Windows.Controls.StackPanel
+    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,16,0,0'
+    $cancel = New-DialogButton 'Cancel'
+    $save = New-DialogButton 'Save notices' -Primary
+    [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($save)
+    [void]$root.Children.Add($buttons)
+    $d.Content = $root
+    $cancel.Add_Click({ $d.DialogResult = $false })
+    $save.Add_Click({ $d.DialogResult = $true })
+    $d.Add_ContentRendered({ [void]$dateBox.Focus() })
+    if (-not $d.ShowDialog()) { return $null }
+    $contact = $contactBox.Text.Trim()
+    if ([string]$script:AppSettings.NoticeContact -ne $contact) {
+        $script:AppSettings.NoticeContact = $contact
+        Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings
+    }
+    Save-ReportOrganization $orgBox.Text.Trim()
+    return @{ ChangeDate = $dateBox.Text.Trim(); Contact = $contact; Organization = $orgBox.Text.Trim() }
+}
+
+# -----------------------------------------------------------------------------
 # Lists: clicking a row that is already selected deselects it
 # -----------------------------------------------------------------------------
 

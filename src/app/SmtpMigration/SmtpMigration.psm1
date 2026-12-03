@@ -1602,22 +1602,13 @@ function Export-SmtpMigrationBatches {
     }
 }
 
-function Export-SmtpMigrationUserNotice {
+function Get-SmtpMigrationUserNoticeList {
     <#
     .SYNOPSIS
-        Writes a CSV (for mail merge) and a plain-text notice template describing each person's change.
-    .PARAMETER Rows
-        Preflight plan rows (READY = upcoming change) or apply results (SUCCESS = completed change).
+        The people a notice goes to: one row per account that will change (READY) or was changed (SUCCESS).
     #>
-    param(
-        [Parameter(Mandatory = $true)][AllowEmptyCollection()][object[]]$Rows,
-        [Parameter(Mandatory = $true)][string]$OutputFolder,
-        [string]$ChangeDate
-    )
-
-    if (-not (Test-Path -LiteralPath $OutputFolder)) { New-Item -ItemType Directory -Path $OutputFolder -Force | Out-Null }
-
-    $list = @($Rows | Where-Object { ($_.PSObject.Properties['Status'] -and $_.Status -eq 'READY') -or ($_.PSObject.Properties['Result'] -and $_.Result -eq 'SUCCESS') } | ForEach-Object {
+    param([Parameter(Mandatory = $true)][AllowEmptyCollection()][AllowNull()][object[]]$Rows, [string]$ChangeDate)
+    return @(@($Rows) | Where-Object { $_ -and (($_.PSObject.Properties['Status'] -and $_.Status -eq 'READY') -or ($_.PSObject.Properties['Result'] -and $_.Result -eq 'SUCCESS')) } | ForEach-Object {
             $old = $(if ($_.PSObject.Properties['CurrentPrimarySMTP']) { $_.CurrentPrimarySMTP } else { $_.OldPrimarySMTP })
             $new = $(if ($_.PSObject.Properties['ProposedPrimarySMTP']) { $_.ProposedPrimarySMTP } else { $_.NewPrimarySMTP })
             $upnNote = ''
@@ -1629,39 +1620,105 @@ function Export-SmtpMigrationUserNotice {
                 CurrentAddress = $old
                 NewAddress     = $new
                 OldStillWorks  = 'Yes - mail sent to the old address is still delivered'
-                SignInChange   = $(if ($upnNote) { $upnNote } else { 'No change - sign in exactly as before' })
+                SignInChange   = $(if ($upnNote) { $upnNote } else { 'Your sign-in name does not change. Sign in exactly as before.' })
                 ChangeDate     = $ChangeDate
             }
         })
+}
+
+function Get-SmtpMigrationUserNoticeText {
+    <#
+    .SYNOPSIS
+        The notice for one person as @{ To; Subject; Body }. Without -Person it returns the
+        template, with {Name}, {CurrentAddress}, {NewAddress} and {SignInChange} left as merge fields.
+    #>
+    param($Person, [string]$ChangeDate, [string]$Organization, [string]$Contact)
+    $when = $(if ($ChangeDate) { "on $ChangeDate" } else { 'soon' })
+    $help = $(if ($Contact) { $Contact } else { 'the IT help desk' })
+    $name = '{Name}'; $old = '{CurrentAddress}'; $new = '{NewAddress}'; $signIn = '{SignInChange}'
+    if ($Person) { $name = [string]$Person.Name; $old = [string]$Person.CurrentAddress; $new = [string]$Person.NewAddress; $signIn = [string]$Person.SignInChange }
+    $lines = @(
+        "Hello $name,",
+        '',
+        "Your email address is changing from $old to $new $when.",
+        '',
+        'What this means for you:',
+        '  * Email sent to your old address will still reach you. Nothing is lost.',
+        '  * Replies and new messages you send will show your new address.',
+        "  * $signIn",
+        '  * Please update your email signature and business cards, and give your new',
+        '    address to outside contacts and any websites or vendors you use for work.',
+        '  * Phones and tablets usually update on their own. If mail stops syncing,',
+        "    remove and re-add the account, or contact $help.",
+        '',
+        "If you have questions, contact $help."
+    )
+    if ($Organization) { $lines += @('', $Organization) }
+    return [pscustomobject]@{ To = $old; Subject = "Your email address is changing $when"; Body = ($lines -join "`r`n") }
+}
+
+function Export-SmtpMigrationUserNotice {
+    <#
+    .SYNOPSIS
+        Writes the user notices for a run: one filled-in notice per person (a combined
+        User-Notices-Filled.txt, plus User-Notices\<name>.txt and .eml drafts ready to send),
+        the list as CSV for a mail merge, and the template.
+    .PARAMETER Rows
+        Preflight plan rows (READY = upcoming change) or apply results (SUCCESS = completed change).
+    #>
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][object[]]$Rows,
+        [Parameter(Mandatory = $true)][string]$OutputFolder,
+        [string]$ChangeDate,
+        [string]$Organization,
+        [string]$Contact
+    )
+
+    if (-not (Test-Path -LiteralPath $OutputFolder)) { New-Item -ItemType Directory -Path $OutputFolder -Force | Out-Null }
+    $list = @(Get-SmtpMigrationUserNoticeList -Rows $Rows -ChangeDate $ChangeDate)
 
     $csv = Join-Path $OutputFolder 'User-Notice-List.csv'
     Write-MigCsv -Rows $list -Path $csv
 
-    $when = $(if ($ChangeDate) { "on $ChangeDate" } else { 'soon' })
-    $template = @"
-Subject: Your email address is changing $when
-
-Hello {Name},
-
-Your email address is changing from {CurrentAddress} to {NewAddress} $when.
-
-What this means for you:
-  * Email sent to your old address will still reach you. Nothing is lost.
-  * Replies and new messages you send will show your new address.
-  * {SignInChange}
-  * Please update your email signature and business cards, and give your new
-    address to outside contacts and any websites or vendors you use for work.
-  * Phones and tablets usually update on their own. If mail stops syncing,
-    remove and re-add the account, or contact the help desk.
-
-If you have questions, contact the IT help desk.
-
-(Merge fields above come from User-Notice-List.csv.)
-"@
+    $template = Get-SmtpMigrationUserNoticeText -ChangeDate $ChangeDate -Organization $Organization -Contact $Contact
     $txt = Join-Path $OutputFolder 'User-Notice-Template.txt'
-    Set-Content -LiteralPath $txt -Value $template -Encoding UTF8
+    Set-Content -LiteralPath $txt -Value ("Subject: $($template.Subject)`r`n`r`n$($template.Body)`r`n`r`n(Merge fields in braces come from User-Notice-List.csv.)") -Encoding UTF8
 
-    return [pscustomobject]@{ ListCsv = $csv; Template = $txt; Count = $list.Count }
+    # One ready-to-send notice per person, every field filled in.
+    $each = Join-Path $OutputFolder 'User-Notices'
+    if ($list.Count -gt 0 -and -not (Test-Path -LiteralPath $each)) { New-Item -ItemType Directory -Path $each -Force | Out-Null }
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $rule = '=' * 70
+    $all = New-Object System.Text.StringBuilder
+    $used = @{}
+    foreach ($person in $list) {
+        $n = Get-SmtpMigrationUserNoticeText -Person $person -ChangeDate $ChangeDate -Organization $Organization -Contact $Contact
+        [void]$all.AppendLine($rule)
+        [void]$all.AppendLine("To: $($n.To)")
+        [void]$all.AppendLine("Subject: $($n.Subject)")
+        [void]$all.AppendLine('')
+        [void]$all.AppendLine($n.Body)
+        [void]$all.AppendLine('')
+
+        $base = ([string]$person.CurrentAddress) -replace '[^A-Za-z0-9._@-]', '_'
+        if (-not $base) { $base = 'notice' }
+        $k = $base.ToLowerInvariant(); $i = 1
+        while ($used.ContainsKey($k)) { $i++; $k = ("$base-$i").ToLowerInvariant() }
+        $used[$k] = $true
+        if ($i -gt 1) { $base = "$base-$i" }
+        [System.IO.File]::WriteAllText((Join-Path $each "$base.txt"), "To: $($n.To)`r`nSubject: $($n.Subject)`r`n`r`n$($n.Body)`r`n", $utf8)
+        # An .eml with X-Unsent opens in Outlook as a draft, ready to review and send.
+        $subject64 = [Convert]::ToBase64String($utf8.GetBytes([string]$n.Subject))
+        $body64 = [Convert]::ToBase64String($utf8.GetBytes([string]$n.Body), 'InsertLineBreaks')
+        $to = ([string]$n.To) -replace '[\r\n]', ''
+        $eml = "To: $to`r`nSubject: =?utf-8?B?$subject64?=`r`nX-Unsent: 1`r`nMIME-Version: 1.0`r`nContent-Type: text/plain; charset=utf-8`r`nContent-Transfer-Encoding: base64`r`n`r`n$body64`r`n"
+        [System.IO.File]::WriteAllText((Join-Path $each "$base.eml"), $eml, (New-Object System.Text.ASCIIEncoding))
+    }
+    if ($list.Count -eq 0) { [void]$all.AppendLine('No accounts are marked to change, so there is nobody to notify.') }
+    $filled = Join-Path $OutputFolder 'User-Notices-Filled.txt'
+    [System.IO.File]::WriteAllText($filled, $all.ToString(), (New-Object System.Text.UTF8Encoding($true)))
+
+    return [pscustomobject]@{ ListCsv = $csv; Template = $txt; Filled = $filled; Folder = $(if ($list.Count) { $each } else { '' }); Count = $list.Count }
 }
 
 function Invoke-SmtpMigrationDeltaSync {
@@ -1732,6 +1789,8 @@ Export-ModuleMember -Function @(
     'Limit-SmtpMigrationPlan',
     'Export-SmtpMigrationBatches',
     'Export-SmtpMigrationUserNotice',
+    'Get-SmtpMigrationUserNoticeList',
+    'Get-SmtpMigrationUserNoticeText',
     'Invoke-SmtpMigrationDeltaSync',
     'Connect-SmtpMigrationExchangeServer',
     'Disconnect-SmtpMigrationExchangeServer',

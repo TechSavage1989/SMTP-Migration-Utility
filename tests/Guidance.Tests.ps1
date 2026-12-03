@@ -212,3 +212,47 @@ Describe 'Entra Connect server detection' {
         $found[0].Server | Should -Be 'demo-sync01'
     }
 }
+
+Describe 'User notice' {
+    It 'writes a filled-in notice for every account that will change' {
+        $plan = Get-DemoPlan
+        $ready = @($plan.Plan | Where-Object { $_.Status -eq 'READY' })
+        $folder = Join-Path $TestDrive 'notice'
+        $n = Export-SmtpMigrationUserNotice -Rows $plan.Plan -OutputFolder $folder -ChangeDate 'Monday 14 December' -Organization 'Example Org' -Contact 'the help desk at helpdesk@example.com'
+        $n.Count | Should -Be $ready.Count
+        $text = [IO.File]::ReadAllText($n.Filled)
+        $text | Should -Not -Match '\{(Name|CurrentAddress|NewAddress|SignInChange)\}'
+        foreach ($r in $ready) {
+            $text.Contains("To: $($r.CurrentPrimarySMTP)") | Should -BeTrue
+            $text.Contains("from $($r.CurrentPrimarySMTP) to $($r.ProposedPrimarySMTP) on Monday 14 December") | Should -BeTrue
+            $text.Contains("Hello $($r.Name),") | Should -BeTrue
+        }
+        $text | Should -Match 'contact the help desk at helpdesk@example\.com'
+        $text | Should -Match 'Example Org'
+        [IO.File]::ReadAllText($n.Template) | Should -Match '\{NewAddress\}'
+        @(Get-ChildItem -LiteralPath $n.Folder -Filter *.txt).Count | Should -Be $ready.Count
+        $emls = @(Get-ChildItem -LiteralPath $n.Folder -Filter *.eml)
+        $emls.Count | Should -Be $ready.Count
+        $eml = [IO.File]::ReadAllText($emls[0].FullName)
+        $eml | Should -Match '(?m)^X-Unsent: 1'
+        $eml | Should -Match '(?m)^To: \S+@old\.example\.com'
+        $body = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((($eml -split "`r`n`r`n", 2)[1] -replace '\s', '')))
+        $body | Should -Match 'Monday 14 December'
+        $body | Should -Not -Match '\{'
+    }
+
+    It 'says so in a real sentence when the sign-in name does not change' {
+        $plan = Get-DemoPlan
+        $list = @(Get-SmtpMigrationUserNoticeList -Rows $plan.Plan)
+        foreach ($p in $list) { $p.SignInChange | Should -Match '^Your sign-in name ' }
+        (Get-SmtpMigrationUserNoticeText).Body | Should -Match '\{SignInChange\}'
+    }
+
+    It 'keeps general wording when no date or contact is given' {
+        $plan = Get-DemoPlan
+        $n = Export-SmtpMigrationUserNotice -Rows $plan.Plan -OutputFolder (Join-Path $TestDrive 'notice2')
+        $text = [IO.File]::ReadAllText($n.Filled)
+        $text | Should -Match 'is changing soon'
+        $text | Should -Match 'contact the IT help desk'
+    }
+}

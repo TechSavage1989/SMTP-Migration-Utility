@@ -75,7 +75,7 @@ function Get-HelpGuideTopics {
                 @{ Click = 'Leave out selected'; Text = 'Takes the selected "Will change" rows out of this run. "Put back selected" returns them.' },
                 @{ Click = 'Only the first [5] > Keep'; Text = 'Keeps only the first few accounts for a pilot and leaves out the rest.' },
                 @{ Click = 'Split into batches of [100] accounts > Save batch files...'; Text = 'Saves the "Will change" accounts as separate CSV files. Nothing is changed. Later, load one file at a time in Step 3, check it and apply it.' },
-                @{ Click = 'Save user notice'; Text = 'Saves the list of affected people and a ready-to-edit message for them. "Open notice" opens it.' },
+                @{ Click = 'Save user notice'; Text = 'Asks for the change date and who to contact, then saves a filled-in notice for every affected person, plus a list for a mail merge. "Open notice" opens the notices.' },
                 @{ Click = 'Build a report...'; Text = 'Saves any list (the plan, skipped rows, results and more) as CSV or a printable page, with the columns and filters you choose.' }
             )
             Tips = @('A good pilot: yourself, one shared mailbox, one group, and one person who uses a phone for mail.')
