@@ -682,3 +682,203 @@ function Find-SmtpMigrationSyncServer {
         if ($server) { & $emit $server "Sync account $(Get-MigString $account 'sAMAccountName')" $description }
     }
 }
+
+# -----------------------------------------------------------------------------
+# Past runs: what "Undo a run" can choose from (read-only)
+# -----------------------------------------------------------------------------
+
+function Get-SmtpMigrationRunHistory {
+    <#
+    .SYNOPSIS
+        The runs saved under the reports folder, newest first: one row for every folder that
+        holds a PreChange-Backup.json. Reads files only; nothing is changed.
+    .OUTPUTS
+        When, Type, Where, Accounts, Changed, State, Undone, Folder, BackupPath.
+    #>
+    param([string]$Root, [int]$Max = 60)
+    if (-not $Root -or -not (Test-Path -LiteralPath $Root)) { return }
+    $folders = @(Get-ChildItem -LiteralPath $Root -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer -and (Test-Path -LiteralPath (Join-Path $_.FullName 'PreChange-Backup.json')) })
+    $found = @($folders | ForEach-Object {
+            $file = Get-Item -LiteralPath (Join-Path $_.FullName 'PreChange-Backup.json')
+            [pscustomobject]@{ Folder = $_.FullName; File = $file.FullName; Time = $file.LastWriteTime }
+        } | Sort-Object Time -Descending | Select-Object -First $Max)
+    foreach ($f in $found) {
+        $kind = 'Addresses'; $count = 0; $where = ''; $demo = $false; $readable = $true
+        try {
+            $doc = Get-Content -LiteralPath $f.File -Raw | ConvertFrom-Json
+            if ($doc.PSObject.Properties['Kind'] -and $doc.Kind) { $kind = [string]$doc.Kind }
+            $objects = @($doc.Objects | Where-Object { $_ })
+            $count = $objects.Count
+            $dirs = @($objects | ForEach-Object { if ($_.PSObject.Properties['Directory']) { [string]$_.Directory } } | Where-Object { $_ } | Sort-Object -Unique)
+            $where = $(if ($dirs -contains 'EXO' -and $dirs -contains 'AD') { 'Active Directory and Exchange Online' } elseif ($dirs -contains 'EXO') { 'Exchange Online' } elseif ($dirs.Count) { 'Active Directory' } else { '' })
+            $set = $doc.Settings
+            if ($set) {
+                foreach ($n in @('Mode', 'Server', 'Source', 'Domain')) {
+                    if ($set.PSObject.Properties[$n] -and [string]$set.$n -match '(?i)\bdemo\b|^demo') { $demo = $true }
+                }
+            }
+        }
+        catch { $readable = $false }
+        $type = switch ($kind) {
+            'UpnSuffix' { 'Sign-in suffix added' }
+            'MailboxType' { 'Mailbox type change' }
+            default { 'Address change' }
+        }
+        $changed = ''
+        $results = Join-Path $f.Folder 'PostChange-Results.csv'
+        $applied = ($kind -eq 'UpnSuffix')
+        if (Test-Path -LiteralPath $results) {
+            $applied = $true
+            try { $changed = [string]@(Import-Csv -LiteralPath $results | Where-Object { $_.Result -eq 'SUCCESS' }).Count } catch { $changed = '?' }
+        }
+        elseif ($kind -eq 'UpnSuffix') { $changed = [string]$count }
+        $undo = @(Get-ChildItem -LiteralPath $f.Folder -Filter 'Rollback-Results-*.csv' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+        $status = $(if (-not $readable) { 'Backup cannot be read' } elseif ($undo.Count) { "Undone $($undo[0].LastWriteTime.ToString('g'))" } elseif ($applied) { 'Applied' } else { 'Checked only, nothing applied' })
+        [pscustomobject]@{
+            When       = $f.Time.ToString('g')
+            Type       = $type
+            Where      = $(if ($demo) { 'Demo' } elseif ($where) { $where } else { 'Real' })
+            Accounts   = $count
+            Changed    = $changed
+            State      = $status
+            Undone     = [bool]$undo.Count
+            Folder     = (Split-Path -Leaf $f.Folder)
+            BackupPath = $f.File
+        }
+    }
+}
+
+# -----------------------------------------------------------------------------
+# Sign-in safety: managed, federated or unknown domains; Entra Cloud Sync (read-only)
+# -----------------------------------------------------------------------------
+
+$script:DomainSignInCache = @{}
+
+function ConvertTo-MigDomainSignIn {
+    # Turns Microsoft's public "user realm" answer for a domain into Type and Detail.
+    param([string]$Domain, $Data)
+    $type = 'NotChecked'; $detail = ''
+    if ($Data) {
+        $ns = [string](Get-MigProp $Data 'NameSpaceType')
+        if (@('Managed', 'Federated', 'Unknown') -contains $ns) { $type = $ns }
+        if ($type -eq 'Federated') {
+            $url = [string](Get-MigProp $Data 'AuthURL')
+            if ($url) { try { $detail = ([uri]$url).Host } catch { $detail = '' } }
+            if (-not $detail) { $detail = [string](Get-MigProp $Data 'FederationBrandName') }
+        }
+    }
+    [pscustomobject]@{ Domain = $Domain; Type = $type; Detail = $detail }
+}
+
+function Get-SmtpMigrationDomainSignIn {
+    <#
+    .SYNOPSIS
+        How Microsoft 365 signs people in on a domain: Managed (cloud password), Federated (your own
+        sign-in service, such as AD FS), Unknown (not a verified domain in any tenant) or NotChecked
+        (Microsoft could not be reached). Asks Microsoft's public sign-in service about the domain
+        name only: no sign-in, no account names. Read-only. The demo directory never goes online.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$Domain, [switch]$Refresh, [int]$TimeoutMs = 6000)
+    $d = ([string]$Domain).Trim().ToLowerInvariant()
+    if ($d -notmatch '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$') { return (ConvertTo-MigDomainSignIn -Domain $d -Data $null) }
+    if ($script:Fake) {
+        $type = 'Managed'
+        if ($script:Fake.ContainsKey('DomainSignIn') -and $script:Fake.DomainSignIn.ContainsKey($d)) { $type = [string]$script:Fake.DomainSignIn[$d] }
+        return [pscustomobject]@{ Domain = $d; Type = $type; Detail = $(if ($type -eq 'Federated') { 'sts.example.org' } else { '' }) }
+    }
+    if (-not $Refresh -and $script:DomainSignInCache.ContainsKey($d)) { return $script:DomainSignInCache[$d] }
+    $data = $null
+    $response = $null
+    try {
+        try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]3072 } catch { }
+        $request = [System.Net.WebRequest]::Create("https://login.microsoftonline.com/common/userrealm/user@$d" + '?api-version=2.1')
+        $request.Timeout = $TimeoutMs
+        $request.ReadWriteTimeout = $TimeoutMs
+        $request.UserAgent = 'SmtpMigrationUtility'
+        $response = $request.GetResponse()
+        $reader = New-Object System.IO.StreamReader($response.GetResponseStream())
+        try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        if ($text) { $data = $text | ConvertFrom-Json }
+    }
+    catch { $data = $null }
+    finally { if ($response) { try { $response.Close() } catch { } } }
+    $info = ConvertTo-MigDomainSignIn -Domain $d -Data $data
+    $script:DomainSignInCache[$d] = $info
+    return $info
+}
+
+function Get-SmtpMigrationSignInWarnings {
+    <#
+    .SYNOPSIS
+        Plain-words warnings about sign-in for a planned change, from how the old and the new
+        domain sign in (see Get-SmtpMigrationDomainSignIn). Read-only; returns nothing when
+        there is nothing to warn about. Each warning has Level (Warning or Note), Title and Text.
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$OldDomain, [string]$NewDomain,
+        [ValidateSet('AD', 'EXO')][string]$Directory = 'AD',
+        [bool]$ChangesUpn = $false,
+        [string]$OldType, [string]$NewType, [string]$NewDetail
+    )
+    if (-not $NewDomain) { return }
+    if (-not $NewType) { $n = Get-SmtpMigrationDomainSignIn -Domain $NewDomain; $NewType = $n.Type; $NewDetail = $n.Detail }
+    if (-not $OldType -and $OldDomain) { $OldType = (Get-SmtpMigrationDomainSignIn -Domain $OldDomain).Type }
+    $make = { param($Level, $Title, $Text) [pscustomobject]@{ Level = $Level; Title = $Title; Text = $Text } }
+    $service = $(if ($NewDetail) { " ($NewDetail)" } else { '' })
+
+    if (-not $ChangesUpn) {
+        if ($OldType -eq 'Federated' -or $NewType -eq 'Federated') {
+            & $make 'Note' 'Federated sign-in' "This run changes email addresses only, so sign-in names stay as they are. One exception: if your sign-in service uses the email address as the login name (an alternate login ID on the mail attribute), people will sign in with the new address afterwards. Check that before a large run."
+        }
+        return
+    }
+
+    if ($NewType -eq 'Unknown') {
+        if ($Directory -eq 'EXO') {
+            & $make 'Warning' 'The new domain is not verified' "'$NewDomain' is not a verified domain in Microsoft 365, so sign-in names cannot move to it. Add and verify it in the Microsoft 365 admin center first."
+        }
+        else {
+            & $make 'Warning' 'The new domain is not verified in Microsoft 365' "'$NewDomain' is not a verified domain in any Microsoft 365 tenant. If this forest syncs to Microsoft 365, the sync cannot use the new sign-in names: in the cloud each person becomes name@yourtenant.onmicrosoft.com and has to sign in to Microsoft 365 with that. Add and verify the domain in Microsoft 365 before you apply. If this forest does not sync to Microsoft 365, you can ignore this."
+        }
+    }
+    elseif ($NewType -eq 'Federated') {
+        if ($Directory -eq 'EXO') {
+            & $make 'Warning' 'The new domain is federated' "'$NewDomain' sends sign-ins to your organisation's own sign-in service$service. Cloud-only accounts have no account there, so these people could not sign in after the change. Use a managed (not federated) domain for cloud-only accounts."
+        }
+        else {
+            & $make 'Warning' 'The new domain is federated' "'$NewDomain' sends Microsoft 365 sign-ins to your organisation's own sign-in service$service. Before you apply, make sure that service accepts this domain and these accounts (with AD FS: the domain added with multiple-domain support). Otherwise people cannot sign in to Microsoft 365 after the next sync. Change one pilot account first and test its sign-in."
+            if ($OldType -eq 'Federated') {
+                & $make 'Note' 'Both domains are federated' "Moving a sign-in name straight from one federated domain to another does not always reach Microsoft 365. Check the pilot account in Microsoft 365 after the sync ('Compare with Microsoft 365' shows it) before you continue."
+            }
+        }
+    }
+    elseif ($NewType -eq 'Managed' -and $OldType -eq 'Federated') {
+        & $make 'Warning' 'People move from federated to cloud sign-in' "'$OldDomain' signs in through your own sign-in service; '$NewDomain' signs in with a password held by Microsoft 365. Make sure password hash sync or pass-through authentication is turned on in Entra Connect, otherwise these people have no working password after the change. Change one pilot account first and test its sign-in."
+    }
+    elseif ($NewType -eq 'NotChecked') {
+        & $make 'Note' 'Sign-in type not checked' "Could not ask Microsoft whether '$NewDomain' is a managed or a federated domain (this computer may have no internet access). If it is federated, or not yet verified in Microsoft 365, sort that out before you apply, and test one pilot account first."
+    }
+}
+
+function Test-SmtpMigrationCloudSync {
+    <#
+    .SYNOPSIS
+        True when Microsoft Entra Cloud Sync is in use: its service account (provAgentgMSA$) is in
+        Active Directory, or its provisioning agent is installed on this computer. Read-only.
+    #>
+    [CmdletBinding()]
+    param()
+    if ($script:Fake) { return [bool]($script:Fake.ContainsKey('CloudSync') -and $script:Fake.CloudSync) }
+    try {
+        if (@(Get-Service -Name 'AADConnectProvisioningAgent' -ErrorAction SilentlyContinue).Count -gt 0) { return $true }
+        if (@(Get-Service -DisplayName 'Microsoft Azure AD Connect Provisioning Agent' -ErrorAction SilentlyContinue).Count -gt 0) { return $true }
+    }
+    catch { }
+    try {
+        $hits = @(Invoke-MigLdapSearch -Filter '(&(objectClass=msDS-GroupManagedServiceAccount)(sAMAccountName=provAgentgMSA$))' -SizeLimit 5)
+        return ($hits.Count -gt 0)
+    }
+    catch { return $false }
+}

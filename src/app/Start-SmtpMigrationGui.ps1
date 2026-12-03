@@ -99,6 +99,10 @@ public static extern int GetCurrentProcessExplicitAppUserModelID(out System.IntP
 public static extern System.IntPtr GetWindow(System.IntPtr hWnd, uint uCmd);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern bool SetForegroundWindow(System.IntPtr hWnd);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool SetCursorPos(int x, int y);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
 "@
     }
     $script:AppUserModelIdSet = ([SmtpMigrationUtility.Shell]::SetCurrentProcessExplicitAppUserModelID($script:AppUserModelId) -eq 0)
@@ -856,13 +860,28 @@ catch { }
       </TabItem>
 
       <!-- ================================================================ ROLLBACK -->
-      <TabItem Header="Undo a run">
+      <TabItem x:Name="UndoTab" Header="Undo a run">
         <Grid>
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
           <StackPanel Grid.Row="0" Margin="0,0,0,10">
             <TextBlock Text="Undo a run" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,4"/>
             <TextBlock Style="{StaticResource Hint}"
-                       Text="Puts addresses, mail, sign-in names, targetAddress, mailbox types or an added sign-in suffix back exactly as they were, using that run's PreChange-Backup.json. Preview first; nothing changes until you confirm. Connect to the same place(s) first."/>
+                       Text="Puts addresses, mail, sign-in names, targetAddress, mailbox types or an added sign-in suffix back exactly as they were, using that run's backup. Choose a run, then Preview; nothing changes until you confirm. Connect to the same place(s) first."/>
+            <DockPanel Margin="0,10,0,4">
+              <Button x:Name="RunsRefreshButton" DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource Quiet}" Padding="8,2" MinHeight="24" ToolTip="Look in the reports folder again"/>
+              <TextBlock x:Name="RunsText" Style="{StaticResource Label}" Text="Past runs" VerticalAlignment="Center"/>
+            </DockPanel>
+            <DataGrid x:Name="RunsGrid" AutoGenerateColumns="False" Height="158" SelectionMode="Single" ToolTip="Click a run to choose it. Double-click to preview it.">
+              <DataGrid.Columns>
+                <DataGridTextColumn Header="When" Binding="{Binding When}" Width="140"/>
+                <DataGridTextColumn Header="What" Binding="{Binding Type}" Width="160"/>
+                <DataGridTextColumn Header="Where" Binding="{Binding Where}" Width="200"/>
+                <DataGridTextColumn Header="Accounts" Binding="{Binding Accounts}" Width="80"/>
+                <DataGridTextColumn Header="Changed" Binding="{Binding Changed}" Width="80"/>
+                <DataGridTextColumn Header="State" Binding="{Binding State}" Width="230"/>
+                <DataGridTextColumn Header="Folder" Binding="{Binding Folder}" Width="220"/>
+              </DataGrid.Columns>
+            </DataGrid>
           </StackPanel>
           <DockPanel Grid.Row="1" Margin="0,0,0,10">
             <TextBlock Style="{StaticResource Label}" Text="Backup file" DockPanel.Dock="Left"/>
@@ -1032,7 +1051,9 @@ $state = @{
     NoticePath   = $null
     Reconciliation  = $null
     RollbackResults = $null
+    Runs = $null
     SyncServers     = $null
+    SignInWarnings  = @()
     NoticeOptions   = $null
     ThemeName    = 'Light'
     Closing      = $false
@@ -1384,7 +1405,7 @@ function Copy-TextToClipboard([string]$Text, [string]$What) {
     else { Set-Status "Could not copy $What because another program is using the clipboard. Try again." 0 }
 }
 
-function New-DomainChip([string]$Text, [string]$Badge) {
+function New-DomainChip([string]$Text, [string]$Badge, [switch]$OldTextBox) {
     $chip = New-Object System.Windows.Controls.Border
     $chip.CornerRadius = New-Object System.Windows.CornerRadius 12
     $chip.BorderThickness = New-Object System.Windows.Thickness 1
@@ -1394,18 +1415,23 @@ function New-DomainChip([string]$Text, [string]$Badge) {
     $chip.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'B.Line')
     $panel = New-Object System.Windows.Controls.StackPanel
     $panel.Orientation = 'Horizontal'
-    # A read-only TextBox so the text can be selected and copied (right-click > Copy works too).
-    $box = New-Object System.Windows.Controls.TextBox
-    $box.Style = New-Object System.Windows.Style ([System.Windows.Controls.TextBox])
+    # Plain text, not a text box. Up to 1.1.3 this was a read-only TextBox: it took hold of the
+    # mouse on the first click and never let go once its text changed to "Copied", so every
+    # later click, on any chip, went to the first one. -OldTextBox builds that old kind, only
+    # so the window test can show that its real mouse clicks would catch the fault.
+    if ($OldTextBox) {
+        $box = New-Object System.Windows.Controls.TextBox
+        $box.Style = New-Object System.Windows.Style ([System.Windows.Controls.TextBox])
+        $box.IsReadOnly = $true
+        $box.BorderThickness = New-Object System.Windows.Thickness 0
+        $box.Background = [System.Windows.Media.Brushes]::Transparent
+        $box.Padding = New-Object System.Windows.Thickness 0
+    }
+    else { $box = New-Object System.Windows.Controls.TextBlock }
     $box.Text = $Text
-    $box.IsReadOnly = $true
-    $box.BorderThickness = New-Object System.Windows.Thickness 0
-    $box.Background = [System.Windows.Media.Brushes]::Transparent
-    $box.Padding = New-Object System.Windows.Thickness 0
     $box.VerticalAlignment = 'Center'
     $box.FontFamily = New-Object System.Windows.Media.FontFamily 'Consolas, Segoe UI'
-    $box.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'B.Text')
-    $box.SetResourceReference([System.Windows.Controls.TextBox]::CaretBrushProperty, 'B.Text')
+    $box.SetResourceReference([System.Windows.Documents.TextElement]::ForegroundProperty, 'B.Text')
     [void]$panel.Children.Add($box)
     if ($Badge) {
         $b = New-Object System.Windows.Controls.Border
@@ -1430,6 +1456,10 @@ function New-DomainChip([string]$Text, [string]$Badge) {
     $chip.Cursor = [System.Windows.Input.Cursors]::Hand
     $box.Cursor = [System.Windows.Input.Cursors]::Hand
     $chip.Add_PreviewMouseLeftButtonUp({ param($src, $e); Invoke-DomainChipCopy $src })
+    if (-not $OldTextBox) {
+        # Nothing inside the chip may keep the mouse after a click.
+        $chip.Add_MouseLeftButtonUp({ param($src, $e) if ([System.Windows.Input.Mouse]::Captured) { [void][System.Windows.Input.Mouse]::Capture($null) } })
+    }
     return $chip
 }
 
@@ -1447,7 +1477,7 @@ function Reset-DomainChip {
         $label = $chip.Child.Children[0]
         $label.Text = [string]$chip.Tag
         $label.MinWidth = 0
-        $label.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'B.Text')
+        $label.SetResourceReference([System.Windows.Documents.TextElement]::ForegroundProperty, 'B.Text')
         $chip.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'B.Line')
     }
     catch { }
@@ -1463,7 +1493,7 @@ function Invoke-DomainChipCopy($Chip) {
     $brush = $(if ($script:LastCopyOk) { 'B.Green' } else { 'B.Amber' })
     $label.Text = $(if ($script:LastCopyOk) { ([string][char]0x2713) + ' Copied' } else { "Couldn't copy" })
     $Chip.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, $brush)
-    $label.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, $brush)
+    $label.SetResourceReference([System.Windows.Documents.TextElement]::ForegroundProperty, $brush)
     $script:ChipShown = $Chip
     if ($null -eq $script:ChipTimer) {
         $script:ChipTimer = New-Object System.Windows.Threading.DispatcherTimer
@@ -2376,15 +2406,15 @@ function Invoke-SmokeAndScreenshots {
             $wasNow = @($ui.PlanGrid.SelectedItems)
             Select-PlanRows { $wasNow -notcontains $_ }
             $inv = $ui.PlanGrid.SelectedItems.Count
-            $log.Add("Summary chips: $($ui.SummaryChips.Children.Count); preview: $(@((Get-ChangePreviewText) -split "`n").Count) line(s)")
-            if ($ui.SummaryChips.Children.Count -ne 5 -or (Get-ChangePreviewText) -notmatch '->') { $ok = $false; $log.Add('The summary chips or the change preview are missing.') }
+            $log.Add("Summary chips: $($ui.SummaryChips.Children.Count); preview: $(@(Get-ChangePreviewRows).Count) row(s)")
+            if ($ui.SummaryChips.Children.Count -ne 5 -or @(Get-ChangePreviewRows | Where-Object { $_.Name -and $_.Before -and $_.After }).Count -lt 1) { $ok = $false; $log.Add('The summary chips or the change preview are missing.') }
             $log.Add("Selection: ready $readySel, left out $left, put back $back, all $all, inverted $inv")
             if ($readySel -lt 1 -or $left -ne $readySel -or $back -ne $readySel -or $all -ne $ui.PlanGrid.Items.Count -or $inv -ne ($all - 1)) { $ok = $false; $log.Add('Selection buttons did not work as expected.') }
             $ui.PlanGrid.UnselectAll()
         }
         catch { $ok = $false; $log.Add("Selection check failed: $($_.Exception.Message)") }
         # 1.1.0: guide, How to fix, reports, sync server detection, comparison, tick-box confirmations.
-        $fixWindow = $null; $guideWindow = $null
+        $fixWindow = $null; $guideWindow = $null; $confirmWindow = $null
         try {
             $topics = @(Get-HelpGuideTopics)
             $drawn = 0
@@ -2480,6 +2510,15 @@ function Invoke-SmokeAndScreenshots {
             if ($whenCalendar -ne ([datetime]::Today.AddDays(3).ToString('dddd d MMMM yyyy') + " at $slot, after hours")) { $ok = $false; $log.Add('Choosing a date in the calendar did not change the notice.') }
             if ($noticeHtml -notmatch '<table' -or -not $noticeHtml.Contains("at $slot, after hours") -or $noticeHtml -match '\{\{' -or -not $noticePlain.Contains("at $slot, after hours")) { $ok = $false; $log.Add('The notice preview did not follow the chosen date.') }
 
+            # The confirmation window in the app's own style.
+            $confirmRows = @(Get-ChangePreviewRows)
+            $confirmWindow = Show-AppDialog -Title "Change $($confirmRows.Count) account(s)?" -Text 'These accounts will be changed in the DEMO data.' -Kind 'Warning' -OkText "Change $($confirmRows.Count) account(s)" -CancelText 'Cancel' -Rows $confirmRows -Path 'C:\Users\Public\Documents\SMTP-Migration\AD-demo\PreChange-Backup.json' -Badge 'DEMO' -NoShow
+            $confirmTexts = @(Get-LogicalText $confirmWindow.Content)
+            $confirmButtons = @(Get-LogicalButtons $confirmWindow.Content)
+            $confirmOk = ($confirmRows.Count -ge 3 -and $confirmTexts -contains 'DEMO' -and $confirmTexts -contains 'Backup saved to' -and $confirmTexts -contains [string]$confirmRows[0].Name -and $confirmTexts -contains [string]$confirmRows[0].After -and $confirmButtons -contains "Change $($confirmRows.Count) account(s)" -and $confirmButtons -contains 'Cancel' -and $confirmButtons -contains 'Copy' -and $confirmButtons -contains 'Open folder')
+            $log.Add("Confirmation window: $($confirmRows.Count) row(s), $($confirmTexts.Count) text(s), complete $confirmOk")
+            if (-not $confirmOk) { $ok = $false; $log.Add("The confirmation window is missing something. Texts: $((@($confirmTexts) | Select-Object -First 14) -join ' | ')") }
+
             $sendWindow = Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -NoShow
             $sendTexts = @(Get-LogicalText $sendWindow.Content)
             $sendWindow.Close()
@@ -2548,6 +2587,54 @@ function Invoke-SmokeAndScreenshots {
             Wait-UiMilliseconds 700
             $revert = ([string]$chipNow.Child.Children[0].Text -eq [string]$chipNow.Tag -and $null -eq $script:ChipShown)
             $script:ClipboardHook = $null; $script:ChipCopiedMs = 1500
+            # The same with the real mouse: move the pointer and click chip A, then within the
+            # 1.5 seconds chip B in another row. (Raised events, as above, cannot show a control
+            # that keeps hold of the mouse; that is how 1.1.1 to 1.1.3 shipped the fault.)
+            $realClick = {
+                param($Target)
+                $pt = $Target.PointToScreen((New-Object System.Windows.Point(($Target.ActualWidth / 2), ($Target.ActualHeight / 2))))
+                [void][SmtpMigrationUtility.Shell]::SetCursorPos([int]$pt.X, [int]$pt.Y)
+                Wait-UiMilliseconds 80
+                [SmtpMigrationUtility.Shell]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+                Wait-UiMilliseconds 60
+                [SmtpMigrationUtility.Shell]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+                Wait-UiMilliseconds 250
+            }
+            $ui.Tabs.SelectedIndex = 0
+            Show-WindowInFront
+            Wait-UiMilliseconds 300
+            $script:SmokeClip = ''
+            $script:ClipboardHook = { param($t) $script:SmokeClip = $t }
+            $chipA = $chips[$chips.Count - 1]; $chipB = $chips[1]
+            & $realClick $chipA
+            $aOn = ([string]$chipA.Child.Children[0].Text -match 'Copied$' -and $script:SmokeClip -eq [string]$chipA.Tag)
+            & $realClick $chipB
+            $bOn = ([string]$chipB.Child.Children[0].Text -match 'Copied$' -and $script:SmokeClip -eq [string]$chipB.Tag)
+            $aBack = ([string]$chipA.Child.Children[0].Text -eq [string]$chipA.Tag)
+            & $realClick $chipA
+            $aAgain = ([string]$chipA.Child.Children[0].Text -match 'Copied$' -and $script:SmokeClip -eq [string]$chipA.Tag -and [string]$chipB.Child.Children[0].Text -eq [string]$chipB.Tag)
+            Wait-UiMilliseconds 1900
+            $allBack = ([string]$chipA.Child.Children[0].Text -eq [string]$chipA.Tag -and $null -eq $script:ChipShown)
+            $log.Add("Real mouse on chips '$($chipA.Tag)' then '$($chipB.Tag)': first shows Copied $aOn, second shows Copied and is on the clipboard $bOn, first went back $aBack, first again $aAgain, all back after the wait $allBack, mouse held by $([System.Windows.Input.Mouse]::Captured)")
+            if (-not ($aOn -and $bOn -and $aBack -and $aAgain -and $allBack)) { $ok = $false; $log.Add('With the real mouse, Copied did not follow the chip that was clicked.') }
+            # Control: two chips of the old kind, clicked the same way, must show the old fault.
+            # If they do not, these clicks are not a test of it.
+            $oldRow = @($ui.DomainInfoGrid.Children | Where-Object { $_ -is [System.Windows.Controls.WrapPanel] })[0]
+            $oldA = New-DomainChip 'first.example.com' -OldTextBox; $oldB = New-DomainChip 'second.example.com' -OldTextBox
+            [void]$oldRow.Children.Add($oldA); [void]$oldRow.Children.Add($oldB)
+            Wait-UiMilliseconds 200
+            & $realClick $oldA
+            & $realClick $oldB
+            $oldFault = ($script:SmokeClip -ne 'second.example.com')
+            $log.Add("Control with the old text-box chips: clicking the second one copied '$script:SmokeClip' (old fault shown: $oldFault), mouse held by $([System.Windows.Input.Mouse]::Captured)")
+            [void][System.Windows.Input.Mouse]::Capture($null)
+            Reset-DomainChip
+            $oldRow.Children.Remove($oldA); $oldRow.Children.Remove($oldB)
+            if (-not $oldFault) { $ok = $false; $log.Add('The control did not show the old fault, so the real-mouse test does not prove the fix.') }
+            $script:ClipboardHook = $null
+            $ui.Tabs.SelectedIndex = 1
+            Update-Ui
+            Set-Status 'Ready.' 0    # the screenshots that follow should not show the simulated failure
             $log.Add("Chips in a row: first went back $firstBack, second shows Copied $secondOn, busy clipboard shows '$busyText', second went back $secondBack, retried until it worked $retried, went back by itself $revert")
             if (-not ($firstBack -and $secondOn -and $secondBack -and $retried -and $revert) -or $busyText -ne "Couldn't copy") { $ok = $false; $log.Add('Copying from the domain chips did not behave as expected.') }
             $areas = @(Get-ScreenAreas)
@@ -2574,9 +2661,10 @@ function Invoke-SmokeAndScreenshots {
             try {
                 if ($guideWindow) { $c = $guideWindow.Content; $guideWindow.Content = $null; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'help-guide.png') -Element $c -Width 940 -Height 700 }
                 if ($fixWindow) { $c = $fixWindow.Content; $fixWindow.Content = $null; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'how-to-fix.png') -Element $c -Width 760 -Height 640 }
+                if ($confirmWindow) { $c = $confirmWindow.Content; $confirmWindow.Content = $null; $shot = New-Object System.Windows.Controls.Border; $shot.Child = $c; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'confirm-changes.png') -Element $shot -Width 760 -Height 570 }
             }
             catch { $ok = $false; $log.Add("Dialog screenshots failed: $($_.Exception.Message)") }
-            try { if ($guideWindow) { $guideWindow.Close() }; if ($fixWindow) { $fixWindow.Close() } } catch { }
+            try { if ($guideWindow) { $guideWindow.Close() }; if ($fixWindow) { $fixWindow.Close() }; if ($confirmWindow) { $confirmWindow.Close() } } catch { }
             Save-WindowImage (Join-Path $ScreenshotDir 'hero.png')
             $ui.Tabs.SelectedIndex = 0
             Save-WindowImage (Join-Path $ScreenshotDir 'connect.png')
@@ -2642,6 +2730,14 @@ function Invoke-SmokeAndScreenshots {
         Set-ConfirmStyle 'Typed'
         $log.Add("Tick box then Apply: button ready $tickArmed, tick kept while busy $keptWhileBusy, accounts changed $changed, tick cleared afterwards $(-not $tickAfter)")
         if (-not $tickArmed -or -not $keptWhileBusy -or $changed -lt 1 -or $tickAfter) { $ok = $false; $log.Add('Applying with the tick box did not work.') }
+        # That run must now be in the list on the Undo page, and choosing it fills in its backup.
+        $ui.UndoTab.IsSelected = $true
+        Update-RunHistory
+        $runNow = @($state.Runs | Where-Object { [string]$_.BackupPath -eq [string]$state.Paths.BackupJson })
+        if ($runNow.Count) { $ui.RunsGrid.SelectedItem = $runNow[0] }
+        $runPicked = ($runNow.Count -eq 1 -and $ui.BackupBox.Text -eq [string]$state.Paths.BackupJson)
+        $log.Add("Past runs: $(@($state.Runs).Count) listed, this run found $($runNow.Count), state '$(if ($runNow.Count) { $runNow[0].State })', where '$(if ($runNow.Count) { $runNow[0].Where })', changed '$(if ($runNow.Count) { $runNow[0].Changed })', choosing it fills the backup box $runPicked")
+        if (-not $runPicked -or $runNow[0].State -ne 'Applied' -or $runNow[0].Where -ne 'Demo' -or [int]$runNow[0].Changed -ne $changed) { $ok = $false; $log.Add('The run just applied is not listed correctly on the Undo page.') }
     }
     catch { $ok = $false; $log.Add("Tick box apply failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
     $log.Insert(0, $(if ($ok) { 'SMOKE PASS' } else { 'SMOKE FAIL' }))
@@ -2674,6 +2770,14 @@ function Get-LogicalText {
         if ($runs.Count) { $runs -join '' } else { $Root.Text }
     }
     foreach ($c in [System.Windows.LogicalTreeHelper]::GetChildren($Root)) { Get-LogicalText $c -Images:$Images }
+}
+
+function Get-LogicalButtons {
+    # The caption of every button under an element.
+    param($Root)
+    if ($null -eq $Root -or -not ($Root -is [System.Windows.DependencyObject])) { return }
+    if ($Root -is [System.Windows.Controls.Button]) { [string]$Root.Content; return }
+    foreach ($c in [System.Windows.LogicalTreeHelper]::GetChildren($Root)) { Get-LogicalButtons $c }
 }
 
 function Get-AllText {
@@ -2711,6 +2815,10 @@ function Set-Status {
 function Show-Message {
     param([string]$Text, [string]$Title = 'SMTP Migration Utility', [string]$Icon = 'Information')
     if ($SmokeTest) { Write-Log "[message] $Text"; return }
+    $kind = $(if (@('Information', 'Warning', 'Error', 'Question') -contains $Icon) { $Icon } else { 'Information' })
+    if ($Title -eq 'SMTP Migration Utility') { $Title = @{ Information = 'Done'; Warning = 'Please check'; Error = 'Something went wrong'; Question = 'Question' }[$kind] }
+    # The app's own window; the plain Windows box only if that cannot be shown.
+    try { if ($window.IsVisible) { [void](Show-AppDialog -Title $Title -Text $Text -Kind $kind); return } } catch { Write-Log "Message window: $($_.Exception.Message)" }
     [void][System.Windows.MessageBox]::Show($window, $Text, $Title, 'OK', $Icon)
 }
 
@@ -2723,8 +2831,14 @@ function Show-Error {
 $script:SmokeConfirm = $false
 
 function Confirm-Action {
-    param([string]$Text, [string]$Title)
+    # A question in the app's own window. -OkText names the action ("Change 7 accounts").
+    param([string]$Text, [string]$Title, [string]$OkText = 'Yes', [string]$CancelText = 'Cancel', [string]$Kind = 'Warning',
+        [switch]$Danger, [object[]]$Rows, [string]$Path, [string]$PathLabel = 'Backup saved to', [string]$Badge, $Owner)
     if ($SmokeTest) { return [bool]$script:SmokeConfirm }    # the window test answers the pop-up itself
+    try {
+        return [bool](Show-AppDialog -Title $Title -Text $Text -Kind $Kind -OkText $OkText -CancelText $CancelText -Danger:$Danger -Rows $Rows -Path $Path -PathLabel $PathLabel -Badge $Badge -Owner $Owner)
+    }
+    catch { Write-Log "Confirmation window: $($_.Exception.Message)" }
     return ([System.Windows.MessageBox]::Show($window, $Text, $Title, 'YesNo', 'Warning') -eq 'Yes')
 }
 
@@ -2911,6 +3025,7 @@ function Clear-Plan {
     $state.Reconciliation = $null
     $state.NoticeOptions = $null
     $state.Paths = $null
+    $state.SignInWarnings = @()
     $ui.ApplyConfirmBox.Text = ''
     $ui.SummaryText.Text = ''
     Show-Plan
@@ -3144,7 +3259,7 @@ $ui.SampleCsvButton.Add_Click({
             $ui.UseCsvRadio.IsChecked = $true
             $ui.CsvBox.Text = $dialog.FileName
             Write-Log "Sample CSV saved: $($dialog.FileName). Replace the example rows with your accounts (the Notes column is ignored)."
-            if (Confirm-Action -Title 'Sample CSV saved' -Text "Saved:`n$($dialog.FileName)`n`nIt has an example row for each way to pick an account. Open it now (Excel or Notepad) to fill it in?") {
+            if (Confirm-Action -Title 'Sample CSV saved' -Text 'It has an example row for each way to pick an account. Open it now (Excel or Notepad) to fill it in?' -OkText 'Open it' -CancelText 'Close' -Kind 'Information' -Path $dialog.FileName -PathLabel 'Saved to') {
                 Start-Process -FilePath $dialog.FileName
             }
         }
@@ -3241,7 +3356,7 @@ $ui.CloudCheckButton.Add_Click({
 
 $ui.CloudInstallButton.Add_Click({
         Invoke-Guarded 'Could not install the Exchange Online module.' {
-            if (-not (Confirm-Action 'Download and install Microsoft''s Exchange Online PowerShell module for your account? This needs internet access.' 'Install module')) { return }
+            if (-not (Confirm-Action 'Download and install Microsoft''s Exchange Online PowerShell module for your account? This needs internet access.' 'Install module' -OkText 'Download and install' -Kind 'Question')) { return }
             Set-Status 'Installing the Exchange Online module (this can take a minute)...'
             Install-SmtpMigrationExchangeModule
             Write-Log 'Exchange Online module installed.'
@@ -3369,6 +3484,18 @@ $ui.PreflightButton.Add_Click({
             Write-Log "Check done: ready $($s.Ready), left out $($s.Excluded), skipped $($s.Skip), errors $($s.Errors). Nothing was changed."
             Write-Log "Backup and plan saved in $($paths.Folder)"
             Set-Status 'Check complete. Review the list (leave out any you do not want), then type APPLY.' 100
+
+            # Sign-in safety: is the new (or old) domain federated, or not verified in Microsoft 365?
+            $state.SignInWarnings = @()
+            if (-not $routing) {
+                try { $state.SignInWarnings = @(Get-SmtpMigrationSignInWarnings -OldDomain $old -NewDomain $new -Directory $dir -ChangesUpn ($upn -or $change -eq 'UpnOnly')) }
+                catch { Write-Log "Sign-in check: $($_.Exception.Message)" }
+                foreach ($w in @($state.SignInWarnings)) { Write-Log "$(([string]$w.Level).ToUpperInvariant()): $($w.Title). $($w.Text)" }
+                $serious = @($state.SignInWarnings | Where-Object { $_.Level -eq 'Warning' })
+                if ($serious.Count -gt 0) {
+                    Show-Message -Title 'Check sign-in before you apply' -Icon 'Warning' -Text ((@($serious | ForEach-Object { "$($_.Title)`n$($_.Text)" }) -join "`n`n") + "`n`nNothing was changed. This is also shown again when you apply.")
+                }
+            }
         }
     })
 
@@ -3463,7 +3590,7 @@ $ui.NoticeButton.Add_Click({
         $state.NoticeOptions = $opts
         Update-ApplyState
         $text = "Saved a filled-in notice for each of $($notice.Count) account(s). To send them, choose 'Send notices...' (through Microsoft 365, best for many people) or 'Create Outlook drafts...' (review and send yourself).`n`nAll in one file:`n$($notice.Filled)`n`nOne .txt and one .eml (opens as an email draft) per person:`n$($notice.Folder)`n`nList for a mail merge and the template:`n$($notice.ListCsv)`n$($notice.Template)`n`nOpen the filled-in notices now?"
-        if ([System.Windows.MessageBox]::Show($window, $text, 'SMTP Migration Utility', 'YesNo', 'Information') -eq 'Yes') { Open-NoticeFile }
+        if (Confirm-Action -Text $text -Title 'Notices saved' -OkText 'Open the notices' -CancelText 'Close' -Kind 'Information') { Open-NoticeFile }
     })
 
 $ui.OutlookDraftsButton.Add_Click({
@@ -3472,7 +3599,7 @@ $ui.OutlookDraftsButton.Add_Click({
         $count = @(Get-SmtpMigrationUserNoticeList -Rows $rows).Count
         if ($count -eq 0) { Show-Message 'No account is marked to change, so there is nobody to notify.'; return }
         if ($state.Demo) { Write-Log "Demo mode: $count Outlook draft(s) would be created now."; Show-Message "Demo mode: no drafts were created. With real accounts this puts $count notice(s) in your Outlook Drafts folder."; return }
-        if (-not (Confirm-Action "Create $count draft(s) in the Drafts folder of Outlook on this computer?`n`nNothing is sent. You review the drafts in Outlook and send them yourself." 'Create Outlook drafts')) { return }
+        if (-not (Confirm-Action "Create $count draft(s) in the Drafts folder of Outlook on this computer?`n`nNothing is sent. You review the drafts in Outlook and send them yourself." 'Create Outlook drafts' -OkText "Create $count draft(s)" -Kind 'Question')) { return }
         Invoke-Guarded 'Could not create the Outlook drafts.' {
             $o = $state.NoticeOptions
             $made = @(New-SmtpMigrationOutlookDrafts -Rows $rows -ChangeDate $o.ChangeDate -Organization $o.Organization -Contact $o.Contact -OnProgress $progressCallback)
@@ -3495,22 +3622,19 @@ function Open-NoticeFile {
 
 $ui.OpenNoticeButton.Add_Click({ Open-NoticeFile })
 
-function Get-ChangePreviewText {
-    # The first accounts that Apply will change, as "name: before -> after", for the confirmation.
-    param([int]$Max = 12)
+function Get-ChangePreviewRows {
+    # The accounts that Apply will change, as Name / Before / After rows for the confirmation.
     $ready = @($state.Preflight.Plan | Where-Object { $_.Status -eq 'READY' })
-    $lines = New-Object System.Collections.Generic.List[string]
-    foreach ($r in @($ready | Select-Object -First $Max)) {
-        $parts = @()
+    foreach ($r in $ready) {
+        $before = @(); $after = @()
         $from = [string]$r.CurrentPrimarySMTP; $to = [string]$r.ProposedPrimarySMTP
-        if ($to -and $to -ne $from) { $parts += "$from -> $to" }
-        if ([string]$r.ProposedUPN) { $parts += "sign-in -> $($r.ProposedUPN)" }
-        if ($r.PSObject.Properties['ProposedTargetAddress'] -and [string]$r.ProposedTargetAddress) { $parts += "targetAddress -> $($r.ProposedTargetAddress)" }
-        if (-not $parts.Count) { $parts += 'see the list' }
-        $lines.Add("  $($r.Name): $($parts -join '; ')")
+        if ($to -and $to -ne $from) { $before += $from; $after += $to }
+        if ([string]$r.ProposedUPN) { $after += "sign-in: $($r.ProposedUPN)" }
+        if ($r.PSObject.Properties['ProposedTargetAddress'] -and [string]$r.ProposedTargetAddress) { $after += "targetAddress: $($r.ProposedTargetAddress)" }
+        if (-not $after.Count) { $after += 'see the list' }
+        if (-not $before.Count) { $before += $from }
+        [pscustomobject]@{ Name = [string]$r.Name; Before = ($before -join '; '); After = ($after -join '; ') }
     }
-    if ($ready.Count -gt $Max) { $lines.Add("  ...and $($ready.Count - $Max) more (all marked 'Will change' in the list).") }
-    return ($lines -join "`n")
 }
 
 $ui.ApplyButton.Add_Click({
@@ -3519,8 +3643,10 @@ $ui.ApplyButton.Add_Click({
         $confirmWord = [string]$ui.ApplyConfirmBox.Text
         $readyCount = @($state.Preflight.Plan | Where-Object { $_.Status -eq 'READY' }).Count
         $where = if ($state.Demo) { 'the DEMO data' } elseif ((Get-Directory) -eq 'EXO') { "Exchange Online ($((Get-SmtpMigrationConnection).Organization))" } else { "Active Directory ($((Get-SmtpMigrationConnection).AdServer))" }
-        $preview = Get-ChangePreviewText
-        if (-not (Confirm-Action "Change $readyCount account(s) in $where now?`n`n$preview`n`nA backup was saved to:`n$($state.Paths.BackupJson)" 'Confirm changes')) {
+        $ask = "These $readyCount account(s) will be changed in $where. Each one is checked again just before it is changed and verified afterwards. You can undo the run from the backup."
+        $signIn = @($state.SignInWarnings | Where-Object { $_ -and $_.Level -eq 'Warning' })
+        if ($signIn.Count -gt 0) { $ask += "`n`nSIGN-IN WARNING: " + (@($signIn | ForEach-Object { $_.Text }) -join "`n`n") }
+        if (-not (Confirm-Action -Text $ask -Title "Change $readyCount account(s)?" -OkText "Change $readyCount account(s)" -Rows @(Get-ChangePreviewRows) -Path $state.Paths.BackupJson -Badge $(if ($state.Demo) { 'DEMO' } else { '' }))) {
             Write-Log 'Apply cancelled. Nothing was changed.'
             return
         }
@@ -3569,6 +3695,30 @@ $ui.BrowseBackupButton.Add_Click({
         if ($file) { $ui.BackupBox.Text = $file }
     })
 
+function Update-RunHistory {
+    # Fills the list of past runs on the Undo page from the reports folder (reads files only).
+    $root = $ui.OutputBox.Text.Trim()
+    $runs = @()
+    try { $runs = @(Get-SmtpMigrationRunHistory -Root $root) } catch { Write-Log "Past runs: $($_.Exception.Message)" }
+    $state.Runs = $runs
+    $ui.RunsGrid.ItemsSource = $runs
+    $ui.RunsText.Text = $(if ($runs.Count) { "Past runs in $root (newest first): choose one, then Preview" } else { "No past runs found in $root. Use Browse... to pick a PreChange-Backup.json from somewhere else." })
+    # Show which run the backup box points at.
+    $now = $ui.BackupBox.Text.Trim().Trim('"')
+    foreach ($r in $runs) { if ($now -and [string]$r.BackupPath -eq $now) { $ui.RunsGrid.SelectedItem = $r } }
+}
+
+$ui.RunsRefreshButton.Add_Click({ Update-RunHistory })
+$ui.RunsGrid.Add_SelectionChanged({
+        $run = $ui.RunsGrid.SelectedItem
+        if ($run -and $ui.BackupBox.Text.Trim().Trim('"') -ne [string]$run.BackupPath) { $ui.BackupBox.Text = [string]$run.BackupPath }
+    })
+$ui.RunsGrid.Add_MouseDoubleClick({
+        if ($ui.RunsGrid.SelectedItem -and $ui.RollbackPreviewButton.IsEnabled) {
+            $ui.RollbackPreviewButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+        }
+    })
+
 $ui.BackupBox.Add_TextChanged({ $state.RollbackPlan = $null; $ui.RollbackGrid.ItemsSource = $null; Update-RollbackState })
 
 $ui.RollbackPreviewButton.Add_Click({
@@ -3599,7 +3749,7 @@ $ui.RollbackButton.Add_Click({
         # Read the word now: while the work runs the box is disabled.
         $confirmWord = [string]$ui.RollbackConfirmBox.Text
         $count = @($state.RollbackPlan | Where-Object { $_.Status -eq 'RESTORE' }).Count
-        if (-not (Confirm-Action "Put $count account(s) back exactly as they were in the backup?" 'Confirm undo')) { Write-Log 'Undo cancelled.'; return }
+        if (-not (Confirm-Action "Put $count account(s) back exactly as they were in the backup?" 'Undo this run?' -OkText "Put $count account(s) back" -Badge $(if ($state.Demo) { 'DEMO' } else { '' }))) { Write-Log 'Undo cancelled.'; return }
 
         Invoke-Guarded 'Undo failed.' {
             $results = @(Invoke-SmtpMigrationRollback -RollbackPlan $state.RollbackPlan -Confirmation $confirmWord -OnProgress $progressCallback)
@@ -3610,6 +3760,7 @@ $ui.RollbackButton.Add_Click({
             $ok = @($results | Where-Object { $_.Result -eq 'RESTORED' }).Count
             $state.RollbackPlan = $null
             $state.RollbackResults = $results
+            Update-RunHistory
             $ui.RollbackConfirmBox.Text = ''
             $ui.RollbackGrid.ItemsSource = $results
             Write-Log "Undo results: $csv"
@@ -3690,7 +3841,7 @@ $ui.MbxApplyButton.Add_Click({
         # Read the word now: while the work runs the box is disabled.
         $confirmWord = [string]$ui.MbxConfirmBox.Text
         $ready = @($state.MbxPlan | Where-Object { $_.Status -eq 'READY' }).Count
-        if (-not (Confirm-Action "Convert $ready mailbox(es) now? A backup is saved first so you can undo it on the 'Undo a run' tab." 'Confirm conversion')) { return }
+        if (-not (Confirm-Action "Convert $ready mailbox(es) now? A backup is saved first so you can undo it on the 'Undo a run' tab." 'Convert the mailboxes?' -OkText "Convert $ready mailbox(es)")) { return }
         Invoke-Guarded 'Conversion failed.' {
             $out = Invoke-SmtpMigrationMailboxTypeChange -Plan $state.MbxPlan -Confirmation $confirmWord -OutputRoot $ui.OutputBox.Text.Trim() -OnProgress $progressCallback
             $state.MbxDone = $true
@@ -3720,7 +3871,7 @@ $ui.ApproveButton.Add_Click({
         # Read the word now: while the work runs the box is disabled.
         $confirmWord = [string]$ui.ApproveConfirmBox.Text
         $count = @($state.Moves | Where-Object { $_.Status -eq 'READY' }).Count
-        if (-not (Confirm-Action "Approve the skipped items of $count mailbox move(s)? Those items will not be copied. This cannot be undone." 'Confirm approval')) { return }
+        if (-not (Confirm-Action "Approve the skipped items of $count mailbox move(s)? Those items will not be copied. This cannot be undone." 'Approve the skipped items?' -OkText 'Approve' -Danger)) { return }
         Invoke-Guarded 'Approval failed.' {
             $results = @(Approve-SmtpMigrationSkippedItems -Moves $state.Moves -Confirmation $confirmWord)
             $state.Moves = $null
@@ -3759,7 +3910,10 @@ Initialize-GuiExtras
 $window.Add_SizeChanged({ Set-ResponsiveLayout })
 $ui.Tabs.Add_SelectionChanged({
         param($sender, $e)
-        if ($e.OriginalSource -eq $ui.Tabs) { Update-AppUpdateViews }
+        if ($e.OriginalSource -eq $ui.Tabs) {
+            Update-AppUpdateViews
+            if ($ui.UndoTab.IsSelected) { Update-RunHistory }
+        }
     })
 $window.Add_Closing({ Save-WindowPlacement; Save-FormSettings })
 $window.Add_Activated({ if ($script:AppStarted) { Start-AppUpdateCheck -Reason Focus } })

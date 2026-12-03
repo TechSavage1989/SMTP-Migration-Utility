@@ -371,3 +371,94 @@ Describe 'Sending notices' {
         { Send-SmtpMigrationNoticeTest -Rows $plan.Plan -TestTo 'not an address' } | Should -Throw '*not an email address*'
     }
 }
+
+Describe 'Past runs' {
+    It 'lists the runs under the reports folder, newest first, with what happened to each' {
+        $root = Join-Path $TestDrive 'runs'
+        $mk = {
+            param($Name, $Json, $Age)
+            $dir = Join-Path $root $Name
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $file = Join-Path $dir 'PreChange-Backup.json'
+            Set-Content -LiteralPath $file -Value $Json -Encoding UTF8
+            (Get-Item -LiteralPath $file).LastWriteTime = (Get-Date).AddMinutes(-$Age)
+            $dir
+        }
+        $checked = & $mk 'AD-1' '{ "Kind": "Addresses", "Settings": { "Mode": "Live", "Server": "dc01.example.com" }, "Objects": [ { "Directory": "AD", "Name": "A" }, { "Directory": "AD", "Name": "B" } ] }' 40
+        $applied = & $mk 'AD-2' '{ "Kind": "Addresses", "Settings": { "Mode": "Demo", "Server": "demo-dc" }, "Objects": [ { "Directory": "AD", "Name": "A" }, { "Directory": "AD", "Name": "B" }, { "Directory": "AD", "Name": "C" } ] }' 30
+        Set-Content -LiteralPath (Join-Path $applied 'PostChange-Results.csv') -Value "Name,Result`r`nA,SUCCESS`r`nB,SUCCESS`r`nC,FAILED"
+        $undone = & $mk 'Cloud-3' '{ "Kind": "Addresses", "Settings": { "Mode": "Live", "Server": "example.onmicrosoft.com" }, "Objects": [ { "Directory": "EXO", "Name": "A" } ] }' 20
+        Set-Content -LiteralPath (Join-Path $undone 'PostChange-Results.csv') -Value "Name,Result`r`nA,SUCCESS"
+        Set-Content -LiteralPath (Join-Path $undone 'Rollback-Results-20261203-090000.csv') -Value "Name,Result`r`nA,RESTORED"
+        [void](& $mk 'UpnSuffix-4' '{ "Kind": "UpnSuffix", "Settings": { "Server": "dc01.example.com", "Domain": "corp.example.com" }, "Objects": [ { "Directory": "AD", "Name": "new.example.com" } ] }' 10)
+        [void](& $mk 'Broken-5' '{ not json' 5)
+        New-Item -ItemType Directory -Path (Join-Path $root 'Report-6') -Force | Out-Null
+
+        $runs = @(Get-SmtpMigrationRunHistory -Root $root)
+        $runs.Count | Should -Be 5
+        @($runs | ForEach-Object { $_.Folder }) | Should -Be @('Broken-5', 'UpnSuffix-4', 'Cloud-3', 'AD-2', 'AD-1')
+        $runs[0].State | Should -Be 'Backup cannot be read'
+        $runs[1].Type | Should -Be 'Sign-in suffix added'; $runs[1].State | Should -Be 'Applied'
+        $runs[2].Where | Should -Be 'Exchange Online'; $runs[2].Undone | Should -BeTrue; $runs[2].State | Should -Match '^Undone '
+        $runs[3].Where | Should -Be 'Demo'; $runs[3].Accounts | Should -Be 3; $runs[3].Changed | Should -Be '2'; $runs[3].State | Should -Be 'Applied'
+        $runs[4].Where | Should -Be 'Active Directory'; $runs[4].State | Should -Be 'Checked only, nothing applied'; $runs[4].Changed | Should -Be ''
+        $runs[3].BackupPath | Should -Be (Join-Path $applied 'PreChange-Backup.json')
+    }
+
+    It 'returns nothing for a missing folder' {
+        @(Get-SmtpMigrationRunHistory -Root (Join-Path $TestDrive 'nope')).Count | Should -Be 0
+        @(Get-SmtpMigrationRunHistory -Root '').Count | Should -Be 0
+    }
+}
+
+Describe 'Sign-in safety (federated and unverified domains)' {
+    BeforeAll {
+        Connect-SmtpMigrationDemo | Out-Null
+        function Get-Warn { param($Old, $New, $Dir = 'AD', [bool]$Upn = $true, $Detail = '') @(Get-SmtpMigrationSignInWarnings -OldDomain 'old.example.com' -NewDomain 'new.example.org' -Directory $Dir -ChangesUpn $Upn -OldType $Old -NewType $New -NewDetail $Detail) }
+    }
+
+    It 'says nothing when both domains are managed' {
+        @(Get-Warn 'Managed' 'Managed').Count | Should -Be 0
+        @(Get-Warn 'Managed' 'Managed' -Upn $false).Count | Should -Be 0
+    }
+    It 'warns when sign-in names move to a domain that is not verified in Microsoft 365' {
+        $w = @(Get-Warn 'Managed' 'Unknown')
+        $w[0].Level | Should -Be 'Warning'
+        $w[0].Text | Should -Match 'onmicrosoft\.com'
+        @(Get-Warn 'Managed' 'Unknown' -Dir 'EXO')[0].Text | Should -Match 'not a verified domain'
+    }
+    It 'warns when sign-in names move to a federated domain and names the sign-in service' {
+        $w = @(Get-Warn 'Managed' 'Federated' -Detail 'sts.example.org')
+        $w[0].Level | Should -Be 'Warning'
+        $w[0].Text | Should -Match 'sts\.example\.org'
+        $w[0].Text | Should -Match 'pilot'
+        @(Get-Warn 'Federated' 'Federated').Count | Should -Be 2
+        @(Get-Warn 'Managed' 'Federated' -Dir 'EXO')[0].Text | Should -Match 'Cloud-only'
+    }
+    It 'warns when people move from federated to cloud sign-in' {
+        $w = @(Get-Warn 'Federated' 'Managed')
+        $w[0].Level | Should -Be 'Warning'
+        $w[0].Text | Should -Match 'password hash sync'
+    }
+    It 'only notes, and does not warn, when the domain could not be checked or only email changes' {
+        @(Get-Warn 'Managed' 'NotChecked')[0].Level | Should -Be 'Note'
+        $w = @(Get-Warn 'Federated' 'Federated' -Upn $false)
+        $w.Count | Should -Be 1
+        $w[0].Level | Should -Be 'Note'
+    }
+    It 'never goes online for the demo directory' {
+        (Get-SmtpMigrationDomainSignIn -Domain 'new.example.org').Type | Should -Be 'Managed'
+        (Get-SmtpMigrationDomainSignIn -Domain 'not a domain').Type | Should -Be 'NotChecked'
+        Test-SmtpMigrationCloudSync | Should -BeFalse
+    }
+    It 'reads the answer of the sign-in service' {
+        InModuleScope SmtpMigration {
+            $f = ConvertTo-MigDomainSignIn -Domain 'example.org' -Data ([pscustomobject]@{ NameSpaceType = 'Federated'; AuthURL = 'https://sts.example.org/adfs/ls/?x=1' })
+            $f.Type | Should -Be 'Federated'
+            $f.Detail | Should -Be 'sts.example.org'
+            (ConvertTo-MigDomainSignIn -Domain 'example.org' -Data ([pscustomobject]@{ NameSpaceType = 'Unknown' })).Type | Should -Be 'Unknown'
+            (ConvertTo-MigDomainSignIn -Domain 'example.org' -Data ([pscustomobject]@{ NameSpaceType = 'Odd' })).Type | Should -Be 'NotChecked'
+            (ConvertTo-MigDomainSignIn -Domain 'example.org' -Data $null).Type | Should -Be 'NotChecked'
+        }
+    }
+}
