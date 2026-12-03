@@ -81,6 +81,25 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
 . (Join-Path $PSScriptRoot 'HelpGuide.ps1')
 . (Join-Path $PSScriptRoot 'GuiExtras.ps1')
 
+# The app runs inside powershell.exe, so without its own identity Windows shows the PowerShell
+# icon on the taskbar and groups the window with other PowerShell windows. An explicit
+# AppUserModelID (set before the first window exists) makes the taskbar treat this as its own
+# app and use the window's icon.
+$script:AppUserModelId = 'TechSavage.SmtpMigrationUtility'
+$script:AppUserModelIdSet = $false
+try {
+    if (-not ('SmtpMigrationUtility.Shell' -as [type])) {
+        Add-Type -Namespace SmtpMigrationUtility -Name Shell -MemberDefinition @"
+[System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+[System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern int GetCurrentProcessExplicitAppUserModelID(out System.IntPtr appId);
+"@
+    }
+    $script:AppUserModelIdSet = ([SmtpMigrationUtility.Shell]::SetCurrentProcessExplicitAppUserModelID($script:AppUserModelId) -eq 0)
+}
+catch { }
+
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -1367,7 +1386,7 @@ function New-DomainChip([string]$Text, [string]$Badge) {
     $chip.ToolTip = 'Click to copy'
     $chip.Cursor = [System.Windows.Input.Cursors]::Hand
     $box.Cursor = [System.Windows.Input.Cursors]::Hand
-    $chip.Add_PreviewMouseLeftButtonUp({ Invoke-DomainChipCopy $this })
+    $chip.Add_PreviewMouseLeftButtonUp({ param($src, $e); Invoke-DomainChipCopy $src })
     return $chip
 }
 
@@ -1385,8 +1404,9 @@ function Invoke-DomainChipCopy($Chip) {
     $timer.Interval = [TimeSpan]::FromMilliseconds(1500)
     $timer.Tag = @{ Chip = $Chip; Label = $label; Value = $value }
     $timer.Add_Tick({
-            $this.Stop()
-            $t = $this.Tag
+            param($src, $e)
+            $src.Stop()
+            $t = $src.Tag
             $t.Label.Text = [string]$t.Value
             $t.Label.Tag = $null
             $t.Label.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'B.Text')
@@ -1432,7 +1452,7 @@ function Add-DomainInfoRow([string]$Label, [object[]]$Chips, [string]$CopyText, 
         $btn.VerticalAlignment = 'Top'
         $btn.ToolTip = "Copy $($Label.ToLowerInvariant())"
         $btn.Tag = @{ Text = $CopyText; What = $Label.ToLowerInvariant() }
-        $btn.Add_Click({ Copy-TextToClipboard $this.Tag.Text $this.Tag.What })
+        $btn.Add_Click({ param($src, $e); Copy-TextToClipboard $src.Tag.Text $src.Tag.What })
         [System.Windows.Controls.Grid]::SetRow($btn, $row)
         [System.Windows.Controls.Grid]::SetColumn($btn, 2)
         [void]$grid.Children.Add($btn)
@@ -1756,8 +1776,20 @@ function New-AppUpdateCard {
     [void]$stack.Children.Add($tagsRow)
 
     if (@('Available', 'Downloading', 'Verifying', 'Ready') -contains $upd.State -or ($upd.State -eq 'Error' -and $upd.ErrorKind -eq 'download')) {
-        $wn = New-WhatsNewCard
-        if ($wn) { [void]$stack.Children.Add($wn) }
+        if ($Variant -eq 'Notice') {
+            # The notice stays compact: the full notes are in Settings (Details) and in the
+            # install review window, so here one line says how much is new.
+            $changes = 0
+            try { $changes = @([string]$upd.Release.Notes -split "`r?`n" | Where-Object { $_ -match '^\s*[-*]\s+\S' }).Count } catch { }
+            $line = $(if ($changes -gt 0) { "$changes change(s) in this version. Details shows what is new." } else { 'Details shows what is new.' })
+            $summary = New-TextBlock $line 12 'B.Muted' -Margin '52,8,0,0'
+            $summary.Name = 'UpdateSummary'
+            [void]$stack.Children.Add($summary)
+        }
+        else {
+            $wn = New-WhatsNewCard
+            if ($wn) { [void]$stack.Children.Add($wn) }
+        }
     }
     if ($upd.State -eq 'Downloading' -or $upd.State -eq 'Verifying') { [void]$stack.Children.Add((New-DownloadBar)) }
 
@@ -2130,6 +2162,15 @@ function Invoke-SmokeAndScreenshots {
         $missing = @($script:XamlNames | Where-Object { $null -eq $ui[$_] })
         if ($missing.Count) { $ok = $false; $log.Add("Missing controls: $($missing -join ', ')") }
         if ($null -eq $window.Icon) { $ok = $false; $log.Add('The window has no icon.') } else { $log.Add("Window icon: $($window.Icon.PixelWidth) px") }
+        # Taskbar identity: the process must carry the app's own ID, not PowerShell's.
+        $idNow = ''
+        try {
+            $ptr = [IntPtr]::Zero
+            if ([SmtpMigrationUtility.Shell]::GetCurrentProcessExplicitAppUserModelID([ref]$ptr) -eq 0) { $idNow = [System.Runtime.InteropServices.Marshal]::PtrToStringUni($ptr); [System.Runtime.InteropServices.Marshal]::FreeCoTaskMem($ptr) }
+        }
+        catch { $log.Add("Taskbar identity check failed: $($_.Exception.Message)") }
+        $log.Add("Taskbar identity: '$idNow' (set: $script:AppUserModelIdSet)")
+        if ($idNow -ne $script:AppUserModelId) { $ok = $false; $log.Add('The taskbar identity was not set, so the taskbar would show the PowerShell icon.') }
         # The demo directory: run a real check so the screenshots show real output.
         $ui.DemoModeBox.IsChecked = $true
         Set-DemoMode $true
@@ -2256,6 +2297,26 @@ function Invoke-SmokeAndScreenshots {
             $log.Add("Send notices: $($sendTexts.Count) text(s); unconfirmed refused $refused; demo run $(@($mailed | Where-Object { $_.Result -eq 'DEMO' }).Count) of $($mailed.Count); second run already sent $(@($mailedAgain | Where-Object { $_.Result -eq 'ALREADY SENT' }).Count). Log saved: $($savedLog.Length) char(s); rows as text: $(@($tabText -split "`r`n").Count) line(s)")
             if ($sendTexts -notcontains '4.  Confirm and send' -or -not $refused -or $mailed.Count -lt 3 -or @($mailed | Where-Object { $_.Result -ne 'DEMO' }).Count -or @($mailedAgain | Where-Object { $_.Result -ne 'ALREADY SENT' }).Count -or $savedLog -notmatch 'Ready\.' -or @($tabText -split "`r`n").Count -ne (@($state.Preflight.Plan).Count + 1)) { $ok = $false; $log.Add('Sending notices, saving the log or copying rows did not work as expected.') }
 
+            # Senders: every handler must act on the control that raised the event, not the first one made.
+            $chips = @($ui.DomainInfoGrid.Children | Where-Object { $_ -is [System.Windows.Controls.WrapPanel] } | ForEach-Object { $_.Children } | Where-Object { $_ -is [System.Windows.Controls.Border] -and $_.Tag })
+            $lastChip = $chips[$chips.Count - 1]
+            $up = New-Object System.Windows.Input.MouseButtonEventArgs([System.Windows.Input.Mouse]::PrimaryDevice, 0, [System.Windows.Input.MouseButton]::Left)
+            $up.RoutedEvent = [System.Windows.UIElement]::PreviewMouseLeftButtonUpEvent
+            $lastChip.RaiseEvent($up)
+            $shown = @($chips | Where-Object { [string]$_.Child.Children[0].Text -match 'Copied$' })
+            $rightChip = ($shown.Count -eq 1 -and [object]::ReferenceEquals($shown[0], $lastChip))
+            $clickNow = New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)
+            Set-ConfirmStyle 'Tick'
+            $ui.RollbackTick.IsChecked = $true; $ui.RollbackTick.RaiseEvent($clickNow)
+            $rightBox = ($ui.RollbackConfirmBox.Text -ceq 'ROLLBACK' -and $ui.ApplyConfirmBox.Text -eq '' -and $ui.MbxConfirmBox.Text -eq '' -and $ui.ApproveConfirmBox.Text -eq '')
+            $ui.RollbackConfirmBox.Text = ''
+            Set-ConfirmStyle 'Typed'
+            $lastCount = $ui.SummaryChips.Children[$ui.SummaryChips.Children.Count - 1]
+            $lastCount.RaiseEvent($clickNow)
+            $rightFilter = ([string]$ui.FilterBox.SelectedItem.Content -eq [string]$lastCount.Tag)
+            $log.Add("Senders: $($chips.Count) domain chip(s), the clicked one shows Copied $rightChip; Undo tick fills only the Undo word $rightBox; last count filter $rightFilter (filter '$($ui.FilterBox.SelectedItem.Content)', tag '$($lastCount.Tag)')")
+            if (-not ($rightChip -and $rightBox -and $rightFilter)) { $ok = $false; $log.Add('A handler acted on the wrong control.') }
+
             $chipNow = New-DomainChip 'old.example.com' '3'
             Invoke-DomainChipCopy $chipNow
             $chipText = [string]$chipNow.Child.Children[0].Text
@@ -2292,6 +2353,9 @@ function Invoke-SmokeAndScreenshots {
             $ui.Tabs.SelectedIndex = 1
             Save-WindowImage (Join-Path $ScreenshotDir 'update-notice.png')
             $progress = Find-NamedElement $ui.UpdateNoticeHost 'UpdateProgress'
+            $noticeTexts = @(Get-LogicalText $ui.UpdateNoticeHost.Content)
+            $log.Add("Notice texts: $($noticeTexts.Count); summary: $(@($noticeTexts | Where-Object { $_ -match 'Details shows' }) -join '')")
+            if ((@($noticeTexts) -match "^What's new") -or -not (@($noticeTexts) -match 'Details shows')) { $ok = $false; $log.Add('The update notice is not compact: it should show a one-line summary, not the release notes.') }
             $log.Add("Notice progress value: $(if ($progress) { $progress.Value } else { 'missing' })")
             if (-not $progress -or [int]$progress.Value -ne 46) { $ok = $false }
             Set-AppUpdatePreview 'Available'
@@ -2577,7 +2641,8 @@ function Show-SummaryChips([object[]]$Chips) {
         [void]$panel.Children.Add($text)
         $btn.Content = $panel
         $btn.Add_Click({
-                $want = [string]$this.Tag
+                param($src, $e)
+                $want = [string]$src.Tag
                 foreach ($item in $ui.FilterBox.Items) { if ([string]$item.Content -eq $want) { $ui.FilterBox.SelectedItem = $item } }
             })
         [void]$ui.SummaryChips.Children.Add($btn)
@@ -3505,7 +3570,8 @@ if ($SmokeTest) {
             $fallback = New-Object System.Windows.Threading.DispatcherTimer
             $fallback.Interval = [TimeSpan]::FromSeconds(20)
             $fallback.Add_Tick({
-                    $this.Stop()
+                    param($src, $e)
+                    $src.Stop()
                     if (-not $script:SmokeStarted) {
                         $script:SmokeStarted = $true
                         Write-Log 'The window loaded but did not report a first render within 20 s; running the checks off-screen.'
