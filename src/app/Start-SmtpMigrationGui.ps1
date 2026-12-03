@@ -173,6 +173,76 @@ catch { }
       <Setter Property="Margin" Value="0,4,18,4"/>
     </Style>
 
+    <!-- Scroll bars in the app's own colours (the Windows ones stay white in dark mode): a slim
+         rounded thumb on a clear track, in every window, list and text box. -->
+    <Style x:Key="ScrollThumb" TargetType="Thumb">
+      <Setter Property="OverridesDefaultStyle" Value="True"/>
+      <Setter Property="IsTabStop" Value="False"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Thumb">
+            <Border Background="Transparent">
+              <Border x:Name="T" Background="{DynamicResource B.Line}" CornerRadius="4" Margin="2"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="T" Property="Background" Value="{DynamicResource B.Muted}"/></Trigger>
+              <Trigger Property="IsDragging" Value="True"><Setter TargetName="T" Property="Background" Value="{DynamicResource B.Muted}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="ScrollPage" TargetType="RepeatButton">
+      <Setter Property="OverridesDefaultStyle" Value="True"/>
+      <Setter Property="IsTabStop" Value="False"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ScrollBar">
+      <Setter Property="OverridesDefaultStyle" Value="True"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Width" Value="12"/>
+      <Setter Property="MinWidth" Value="12"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Border Background="{TemplateBinding Background}">
+              <Track x:Name="PART_Track" IsDirectionReversed="True">
+                <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageUpCommand"/></Track.DecreaseRepeatButton>
+                <Track.Thumb><Thumb Style="{StaticResource ScrollThumb}"/></Track.Thumb>
+                <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageDownCommand"/></Track.IncreaseRepeatButton>
+              </Track>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <Trigger Property="Orientation" Value="Horizontal">
+          <Setter Property="Width" Value="Auto"/>
+          <Setter Property="MinWidth" Value="0"/>
+          <Setter Property="Height" Value="12"/>
+          <Setter Property="MinHeight" Value="12"/>
+          <Setter Property="Template">
+            <Setter.Value>
+              <ControlTemplate TargetType="ScrollBar">
+                <Border Background="{TemplateBinding Background}">
+                  <Track x:Name="PART_Track" IsDirectionReversed="False">
+                    <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageLeftCommand"/></Track.DecreaseRepeatButton>
+                    <Track.Thumb><Thumb Style="{StaticResource ScrollThumb}"/></Track.Thumb>
+                    <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageRightCommand"/></Track.IncreaseRepeatButton>
+                  </Track>
+                </Border>
+              </ControlTemplate>
+            </Setter.Value>
+          </Setter>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
     <Style TargetType="Button">
       <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
       <Setter Property="Background" Value="{DynamicResource B.Surface2}"/>
@@ -579,6 +649,79 @@ catch { }
         </Setter.Value>
       </Setter>
     </Style>
+
+    <!-- A list drawn as cards, one per row, with the selection and keys of any list. -->
+    <Style x:Key="CardRow" TargetType="ListBoxItem">
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Bd" Background="{DynamicResource B.Surface}" BorderBrush="{DynamicResource B.Line}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,6,8" SnapsToDevicePixels="True">
+              <ContentPresenter/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/></Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.AccentSoft}"/>
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="CardList" TargetType="ListBox">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="ItemContainerStyle" Value="{StaticResource CardRow}"/>
+      <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+      <Setter Property="ScrollViewer.CanContentScroll" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBox">
+            <ScrollViewer Focusable="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <ItemsPresenter/>
+            </ScrollViewer>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <!-- A card row: Title, Line (wrapped details) and a Badge coloured by Tone (good, bad, warn or anything else). -->
+    <DataTemplate x:Key="CardRowContent">
+      <DockPanel>
+        <Border x:Name="Badge" DockPanel.Dock="Right" CornerRadius="10" Padding="10,3" Margin="12,0,0,0" VerticalAlignment="Center" Background="{DynamicResource B.Surface2}">
+          <TextBlock x:Name="BadgeText" Text="{Binding Badge}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource B.Muted}"/>
+        </Border>
+        <StackPanel>
+          <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <TextBlock x:Name="Line" Text="{Binding Line}" Foreground="{DynamicResource B.Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+        </StackPanel>
+      </DockPanel>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding Tone}" Value="good">
+          <Setter TargetName="Badge" Property="Background" Value="{DynamicResource B.GreenSoft}"/>
+          <Setter TargetName="BadgeText" Property="Foreground" Value="{DynamicResource B.Green}"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Tone}" Value="bad">
+          <Setter TargetName="Badge" Property="Background" Value="{DynamicResource B.RedSoft}"/>
+          <Setter TargetName="BadgeText" Property="Foreground" Value="{DynamicResource B.Red}"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Tone}" Value="warn">
+          <Setter TargetName="Badge" Property="Background" Value="{DynamicResource B.AmberSoft}"/>
+          <Setter TargetName="BadgeText" Property="Foreground" Value="{DynamicResource B.Amber}"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Badge}" Value="">
+          <Setter TargetName="Badge" Property="Visibility" Value="Collapsed"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Line}" Value="">
+          <Setter TargetName="Line" Property="Visibility" Value="Collapsed"/>
+        </DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
 
     <Style TargetType="DataGrid">
       <Setter Property="Background" Value="{DynamicResource B.Surface}"/>
@@ -1042,8 +1185,8 @@ catch { }
                 <StackPanel MinWidth="240">
                   <TextBlock Style="{StaticResource MenuHead}" Text="A notice for each person"/>
                   <Button x:Name="NoticeButton" Content="Write and save the notices..." Style="{StaticResource MenuItem}"  ToolTip="Writes a filled-in notice for each person (name, old and new address, sign-in change, the date and who to contact), plus a list for a mail merge"/>
-                  <Button x:Name="OutlookDraftsButton" Content="Create Outlook drafts..." Style="{StaticResource MenuItem}" IsEnabled="False" ToolTip="After Save user notice: puts each person's filled-in notice in the Drafts folder of Outlook on this computer, so you can review and send them. Nothing is sent by the app."/>
-                  <Button x:Name="SendNoticesButton" Content="Send the notices..." Style="{StaticResource MenuItem}" IsEnabled="False" ToolTip="After Save user notice: sign in to Microsoft 365 and send each person their notice from the app, with a test message first, a typed confirmation and a send log. Best for hundreds or thousands of people."/>
+                  <Button x:Name="OutlookDraftsButton" Content="Create Outlook drafts..." Style="{StaticResource MenuItem}" IsEnabled="False" ToolTip="Puts each person's filled-in notice in the Drafts folder of Outlook on this computer, so you can review and send them. Nothing is sent by the app."/>
+                  <Button x:Name="SendNoticesButton" Content="Send the notices..." Style="{StaticResource MenuItem}" IsEnabled="False" ToolTip="Nothing has to be saved first. Sign in to Microsoft 365 and send each person their notice from the app, with a test message first, a typed confirmation and a send log. Best for hundreds or thousands of people."/>
                   <Button x:Name="OpenNoticeButton" Content="Open the saved notice" Style="{StaticResource MenuItem}" IsEnabled="False" ToolTip="Open the saved, filled-in notices in their default app"/>
                   <TextBlock Style="{StaticResource MenuHead}" Text="For everyone"/>
                   <Button x:Name="AnnounceButton" Content="Announcement..." Style="{StaticResource MenuItem}"  ToolTip="One general message for anyone or everyone: the addresses are changing, when, and what to expect. Choose who gets it, then save it as Outlook drafts or send it through Microsoft 365"/>
@@ -1851,6 +1994,25 @@ function Show-OuPicker {
     return $null
 }
 
+function New-CardList {
+    # A list drawn as cards (the CardList style). Each row needs Title, Line, Badge and Tone:
+    # see Set-CardRowText. It has ItemsSource, SelectedItem and the usual keys, like any list.
+    $list = New-Object System.Windows.Controls.ListBox
+    $list.Style = $window.FindResource('CardList')
+    $list.ItemTemplate = $window.FindResource('CardRowContent')
+    $list.SelectionMode = 'Single'
+    return $list
+}
+
+function Set-CardRowText {
+    # Gives a row what a card shows: a title, one line of details, and a badge with its colour
+    # (Tone: good, bad, warn or '' for grey).
+    param($Row, [string]$Title, [string]$Line, [string]$Badge, [string]$Tone)
+    foreach ($pair in @(@('Title', $Title), @('Line', $Line), @('Badge', $Badge), @('Tone', $Tone))) {
+        $Row | Add-Member -NotePropertyName $pair[0] -NotePropertyValue ([string]$pair[1]) -Force
+    }
+}
+
 function Show-GroupPicker {
     # Search the directory's groups by name, logon name or email. Returns the chosen group (name or DN) or $null.
     # -NoShow returns the window, already searched, without opening it (window test).
@@ -1870,14 +2032,8 @@ function Show-GroupPicker {
     $info = New-Object System.Windows.Controls.TextBlock
     $info.Margin = '0,8,0,8'; $info.Foreground = Get-Brush 'B.Muted'
     [System.Windows.Controls.Grid]::SetRow($info, 1); [void]$grid.Children.Add($info)
-    $dg = New-Object System.Windows.Controls.DataGrid
-    $dg.AutoGenerateColumns = $false
-    $dg.SelectionMode = 'Single'
-    foreach ($c in @(@('Name', 'Name', 200), @('Logon name', 'SamAccountName', 150), @('Email', 'Mail', 220))) {
-        $col = New-Object System.Windows.Controls.DataGridTextColumn
-        $col.Header = $c[0]; $col.Binding = New-Object System.Windows.Data.Binding($c[1]); $col.Width = $c[2]
-        [void]$dg.Columns.Add($col)
-    }
+    $dg = New-CardList
+    $dg.Name = 'GroupList'
     [System.Windows.Controls.Grid]::SetRow($dg, 2); [void]$grid.Children.Add($dg)
     $buttons = New-Object System.Windows.Controls.StackPanel
     $buttons.Orientation = 'Horizontal'
@@ -1892,6 +2048,11 @@ function Show-GroupPicker {
         try {
             $d.Cursor = [System.Windows.Input.Cursors]::Wait
             $rows = @(Find-SmtpMigrationGroups -Text $search.Text -Max 500)
+            foreach ($r in $rows) {
+                $sam = [string]$r.SamAccountName; $mail = [string]$r.Mail
+                $line = @($(if ($sam) { "Logon name: $sam" }), $(if ($mail) { $mail })) | Where-Object { $_ }
+                Set-CardRowText -Row $r -Title ([string]$r.Name) -Line ($line -join '     ') -Badge '' -Tone ''
+            }
             $found.Rows = $rows
             $dg.ItemsSource = $rows
             $info.Text = $(if ($rows.Count -ge 500) { 'Showing the first 500 groups. Type more of the name to narrow it down.' } elseif ($rows.Count -eq 0) { 'No groups found.' } else { "$($rows.Count) group(s) found. Members of nested groups are included when you use a group." })
@@ -2790,15 +2951,13 @@ function Save-FormSettings {
 }
 
 function Show-AppUpdateInstallDialog {
+    # -NoShow returns the window without opening it (window test).
+    param([switch]$NoShow)
     if ($upd.State -ne 'Ready' -or -not $upd.Release) { return }
     $d = New-DialogWindow -Title 'Install update' -Width 560 -Height 640
     $grid = New-Object System.Windows.Controls.Grid
-    $grid.Margin = '22,20'
     foreach ($h in @('Auto', '*', 'Auto', 'Auto', 'Auto')) { $r = New-Object System.Windows.Controls.RowDefinition; $r.Height = $h; [void]$grid.RowDefinitions.Add($r) }
-    $head = New-Object System.Windows.Controls.StackPanel
-    [void]$head.Children.Add((New-TextBlock "Install SMTP Migration Utility $($upd.Release.Version)?" 18 -SemiBold))
-    [void]$head.Children.Add((New-TextBlock 'Review the update before restarting' 13 'B.Muted' -Margin '0,2,0,0'))
-    [System.Windows.Controls.Grid]::SetRow($head, 0); [void]$grid.Children.Add($head)
+    $head = New-DialogHeading -Title "Install SMTP Migration Utility $($upd.Release.Version)?" -Intro 'Review the update before restarting.'
     $scroll = New-Object System.Windows.Controls.ScrollViewer
     $scroll.VerticalScrollBarVisibility = 'Auto'
     $scroll.Content = New-WhatsNewCard -Full
@@ -2831,13 +2990,13 @@ function Show-AppUpdateInstallDialog {
     $err.Child = $errText
     [System.Windows.Controls.Grid]::SetRow($err, 3); [void]$grid.Children.Add($err)
     $buttons = New-Object System.Windows.Controls.StackPanel
-    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,16,0,0'
+    $buttons.Orientation = 'Horizontal'
     $cancel = New-DialogButton 'Cancel'
     $install = New-DialogButton ([string][char]0x21BB + '  Install and restart') -Primary
     $install.Tag = 'install'
     [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($install)
-    [System.Windows.Controls.Grid]::SetRow($buttons, 4); [void]$grid.Children.Add($buttons)
-    $d.Content = $grid
+    Set-DialogFrame -Dialog $d -Top $head -Body $grid -Footer $buttons
+    if ($NoShow) { return $d }
     $cancel.Add_Click({ $d.DialogResult = $false })
     $install.Add_Click({
             $problem = Start-AppUpdateInstall
@@ -3404,7 +3563,18 @@ function Invoke-SmokeAndScreenshots {
             $shots = @(
                 @('notice-options.png', 1200, 760, { Show-NoticeOptions -Rows $state.Preflight.Plan -NoShow }),
                 @('announcement-options.png', 1200, 760, { Show-NoticeOptions -Rows $state.Preflight.Plan -Announcement (Get-AnnouncementDomains) -NoShow }),
-                @('send-notices.png', 720, 760, { Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -NoShow }),
+                @('send-notices.png', 760, 780, { Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -NoShow }),
+                @('send-both.png', 760, 900, {
+                        $w = Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -About (Get-AnnouncementDomains) -Mode 'Both' -NoShow
+                        $at = (Get-Date).ToString('s')
+                        Set-SendResultsView -Panel $w.Tag.Results -Rows @(
+                            [pscustomobject]@{ Status = 'OK'; Result = 'SENT'; Name = 'one@example.com'; To = 'one@example.com'; Error = ''; Time = $at; What = 'Announcement' },
+                            [pscustomobject]@{ Status = 'OK'; Result = 'ALREADY SENT'; Name = 'two@example.org'; To = 'two@example.org'; Error = ''; Time = $at; What = 'Announcement' },
+                            [pscustomobject]@{ Status = 'OK'; Result = 'SENT'; Name = 'Jane Smith'; To = 'jane.smith@old.example.com'; Error = ''; Time = $at; What = 'Notice' },
+                            [pscustomobject]@{ Status = 'ERROR'; Result = 'FAILED'; Name = 'Front Desk'; To = 'frontdesk@old.example.com'; Error = 'The mailbox is full.'; Time = $at; What = 'Notice' },
+                            [pscustomobject]@{ Status = 'WARN'; Result = 'NOT SENT'; Name = 'Pat Onprem'; To = 'pat@old.example.com'; Error = 'The run was stopped before this one. Send again to continue.'; Time = $at; What = 'Notice' })
+                        $w.Tag.Results.Visibility = 'Visible'
+                        $w }),
                 @('names-editor.png', 900, 640, { Show-NamesEditor -Text "jsmith`r`nalice.doe@old.example.com`r`n# a note`r`nSales Team" -NoShow }),
                 @('rows-window.png', 980, 600, { Show-RowsDialog -Heading 'Microsoft 365 comparison' -Intro 'Rows marked WARN usually mean the directory sync has not run yet. Nothing was changed.' -Rows @($state.Preflight.Plan | Select-Object -First 8) -ReportName 'Check: every account' -NoShow }),
                 @('ou-picker.png', 620, 600, { Show-OuPicker -Ous @(Get-SmtpMigrationOrganizationalUnits) -NoShow }),
@@ -3420,6 +3590,9 @@ function Invoke-SmokeAndScreenshots {
                                 [pscustomobject]@{ Sheet = 'Users Review'; Row = 14; Name = 'Front Desk'; Type = 'User'; CurrentEmail = 'frontdesk@old.example.com'; CurrentSignInName = 'frontdesk@old.example.com'; Reason = 'The email address decision is still needed (not Yes, No or N/A).' },
                                 [pscustomobject]@{ Sheet = 'Users Review'; Row = 19; Name = 'Scanner'; Type = 'User'; CurrentEmail = ''; CurrentSignInName = 'scanner@old.example.com'; Reason = 'The sign-in name decision is still needed (not Yes, No or N/A).' })
                         }) }),
+                @('update-install.png', 560, 640, { $was = [string]$upd.State; $rel = $upd.Release; $null = Set-AppUpdatePreview 'Ready'; $uw = Show-AppUpdateInstallDialog -NoShow; $upd.Release = $rel; $null = Set-AppUpdateState $was; $uw }),
+                @('message.png', 520, 260, { Show-AppDialog -Title 'The report was saved' -Text 'The report has 24 rows. Open the folder to see it, or copy the path.' -Kind 'Information' -Path (Join-Path $state.Paths.Folder 'Report.pdf') -PathLabel 'Saved to' -NoShow }),
+                @('message-error.png', 520, 240, { Show-AppDialog -Title 'Could not connect' -Text 'The directory did not answer. Check the server name in Step 1 and that this computer can reach it, then try again.' -Kind 'Error' -NoShow }),
                 @('typed-confirm.png', 520, 300, { Show-TypedConfirm -Title 'Add a sign-in suffix' -Word 'ADD' -ActionText 'Add suffix' -Text "Add 'new.example.gov' as a sign-in (UPN) suffix for the whole forest?" -NoShow })
             )
             $framed = New-Object System.Collections.Generic.List[string]
@@ -3448,10 +3621,21 @@ function Invoke-SmokeAndScreenshots {
                 }
                 catch { $ok = $false; $log.Add("Menu screenshot $menuShot failed: $($_.Exception.Message)") }
             }
+            try {
+                # The pop-up calendar of the notice window, drawn on its own.
+                $cw = Show-NoticeOptions -Rows $state.Preflight.Plan -NoShow
+                $cp = $cw.Tag.Popup; $c = $cp.Child; $cp.Child = $null
+                foreach ($bare in @(Get-LinkStyleButtons $c)) { $linkLike.Add("calendar: $bare") }
+                $shot = New-Object System.Windows.Controls.Border; $shot.Background = Get-Brush 'B.Bg'; $shot.Child = $c
+                Save-DetachedImage -Path (Join-Path $ScreenshotDir 'calendar.png') -Element $shot -Width 420 -Height 440
+                $shot.Child = $null
+                $cw.Close()
+            }
+            catch { $ok = $false; $log.Add("Calendar screenshot failed: $($_.Exception.Message)") }
             $log.Add("One button design: $($linkLike.Count) action(s) drawn as a bare text link: '$($linkLike -join ', ')'")
             if ($linkLike.Count) { $ok = $false; $log.Add('Every clickable action must look like a button (see AGENTS.md).') }
             $log.Add("Window frames: $($framed.Count) of $($shots.Count) windows drawn with the shared frame and footer: $($framed -join ', ')")
-            foreach ($must in @('review-workbook.png', 'names-editor.png', 'rows-window.png', 'ou-picker.png', 'group-picker.png', 'typed-confirm.png', 'send-notices.png')) { if ($framed -notcontains $must) { $ok = $false; $log.Add("$must is not drawn with the shared frame.") } }
+            foreach ($must in @('update-install.png', 'send-both.png', 'review-workbook.png', 'names-editor.png', 'rows-window.png', 'ou-picker.png', 'group-picker.png', 'typed-confirm.png', 'send-notices.png')) { if ($framed -notcontains $must) { $ok = $false; $log.Add("$must is not drawn with the shared frame.") } }
             try { if ($guideWindow) { $guideWindow.Close() }; if ($fixWindow) { $fixWindow.Close() }; if ($confirmWindow) { $confirmWindow.Close() } } catch { }
             Save-WindowImage (Join-Path $ScreenshotDir 'hero.png')
             $ui.Tabs.SelectedIndex = 0
@@ -3925,7 +4109,7 @@ function Update-ApplyState {
     $ui.ApplyButton.IsEnabled = [bool]($canConfirm -and $ui.ApplyConfirmBox.Text -ceq 'APPLY')
     foreach ($n in @('SelectAllBox', 'SelectReadyButton', 'SelectExcludedButton', 'SelectInvertButton')) { $ui[$n].IsEnabled = [bool]$state.Preflight }
     $ui.OpenNoticeButton.IsEnabled = [bool]($state.NoticePath -and (Test-Path -LiteralPath $state.NoticePath))
-    $ui.OutlookDraftsButton.IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight -and $state.NoticeOptions)
+    $ui.OutlookDraftsButton.IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight)
     $ui.SendNoticesButton.IsEnabled = $ui.OutlookDraftsButton.IsEnabled
     foreach ($n in @('ExcludeButton', 'IncludeButton', 'FirstNButton', 'BatchButton', 'NoticeButton')) {
         $ui[$n].IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight -and (-not $applied))
@@ -4749,8 +4933,9 @@ $ui.AnnounceButton.Add_Click({
         $rows = if ($state.Results) { $state.Results } else { $state.Preflight.Plan }
         $opts = Show-NoticeOptions -Rows $rows -Announcement $about
         if ($null -eq $opts) { return }
-        $text = Get-SmtpMigrationAnnouncementText -OldDomain $about.OldDomain -NewDomain $about.NewDomain -ChangeDate $opts.ChangeDate -Organization $opts.Organization -Contact $opts.Contact -SignIn $about.SignIn -PersonalNoticeFollows:([bool]$opts.PersonalNoticeFollows)
-        Show-SendNotices -Rows $rows -Options $opts -Announcement $text -OldDomain $about.OldDomain
+        $state.NoticeOptions = $opts
+        Update-ApplyState
+        Show-SendNotices -Rows $rows -Options $opts -About $about -Mode 'Announcement'
     })
 
 $ui.BannerButton.Add_Click({
@@ -4759,10 +4944,16 @@ $ui.BannerButton.Add_Click({
     })
 
 $ui.OutlookDraftsButton.Add_Click({
-        if (-not $state.Preflight -or -not $state.NoticeOptions) { return }
+        if (-not $state.Preflight) { return }
         $rows = if ($state.Results) { $state.Results } else { $state.Preflight.Plan }
         $count = @(Get-SmtpMigrationUserNoticeList -Rows $rows).Count
         if ($count -eq 0) { Show-Message 'No account is marked to change, so there is nobody to notify.'; return }
+        if (-not $state.NoticeOptions) {
+            $opts = Show-NoticeOptions -Rows $rows
+            if ($null -eq $opts) { return }
+            $state.NoticeOptions = $opts
+            Update-ApplyState
+        }
         if ($state.Demo) { Write-Log "Demo mode: $count Outlook draft(s) would be created now."; Show-Message "Demo mode: no drafts were created. With real accounts this puts $count notice(s) in your Outlook Drafts folder."; return }
         if (-not (Confirm-Action "Create $count draft(s) in the Drafts folder of Outlook on this computer?`n`nNothing is sent. You review the drafts in Outlook and send them yourself." 'Create Outlook drafts' -OkText "Create $count draft(s)" -Kind 'Question')) { return }
         Invoke-Guarded 'Could not create the Outlook drafts.' {
