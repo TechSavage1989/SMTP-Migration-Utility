@@ -506,3 +506,18 @@ Describe 'Deleting past runs' {
         Test-Path $script:runRoot | Should -BeTrue
     }
 }
+
+Describe 'Time left while sending' {
+    It 'says nothing until there is something to go on, and nothing when finished' {
+        Format-SmtpMigrationTimeLeft -Done 0 -Total 100 -ElapsedSeconds 0 | Should -Be ''
+        Format-SmtpMigrationTimeLeft -Done 100 -Total 100 -ElapsedSeconds 210 | Should -Be ''
+        Format-SmtpMigrationTimeLeft -Done 5 -Total 0 -ElapsedSeconds 10 | Should -Be ''
+    }
+    It 'gives minutes, then hours, from the pace so far' {
+        Format-SmtpMigrationTimeLeft -Done 95 -Total 100 -ElapsedSeconds 200 | Should -Be 'less than a minute left'
+        Format-SmtpMigrationTimeLeft -Done 50 -Total 100 -ElapsedSeconds 60 | Should -Be 'about 1 minute left'
+        Format-SmtpMigrationTimeLeft -Done 30 -Total 330 -ElapsedSeconds 63 | Should -Be 'about 11 minutes left'
+        Format-SmtpMigrationTimeLeft -Done 100 -Total 4000 -ElapsedSeconds 210 | Should -Be 'about 2 hours 17 min left'
+        Format-SmtpMigrationTimeLeft -Done 100 -Total 1800 -ElapsedSeconds 210 | Should -Be 'about 1 hour left'
+    }
+}

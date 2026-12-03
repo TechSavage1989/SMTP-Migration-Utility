@@ -103,6 +103,8 @@ public static extern bool SetForegroundWindow(System.IntPtr hWnd);
 public static extern bool SetCursorPos(int x, int y);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern uint SetThreadExecutionState(uint flags);
 "@
     }
     $script:AppUserModelIdSet = ([SmtpMigrationUtility.Shell]::SetCurrentProcessExplicitAppUserModelID($script:AppUserModelId) -eq 0)
@@ -2679,7 +2681,18 @@ function Invoke-SmokeAndScreenshots {
 
             $sendWindow = Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -NoShow
             $sendTexts = @(Get-LogicalText $sendWindow.Content)
+            # Direct send: the window says to stay open, refuses to close mid-send and says why,
+            # and the computer is kept awake only while sending.
+            $staysOpenSaid = (@($sendTexts | Where-Object { $_ -match 'Keep this window open and the computer on' }).Count -eq 1)
+            $sendWindow.Tag.Sending = $true
             $sendWindow.Close()
+            $closeRefused = ([string]$sendWindow.Tag.Note.Text -match '^Still sending')
+            $sendWindow.Tag.Sending = $false
+            $sendWindow.Close()
+            Set-KeepAwake $true; $awakeOn = $script:KeepAwake
+            Set-KeepAwake $false; $awakeOff = (-not $script:KeepAwake)
+            $log.Add("Direct send safeguards: says to stay open $staysOpenSaid, close refused with a reason while sending $closeRefused, keep awake on $awakeOn then off $awakeOff, time left '$(Format-SmtpMigrationTimeLeft -Done 30 -Total 330 -ElapsedSeconds 63)'")
+            if (-not ($staysOpenSaid -and $closeRefused -and $awakeOn -and $awakeOff)) { $ok = $false; $log.Add('The direct-send safeguards are not all in place.') }
             $demoLog = Join-Path ([IO.Path]::GetTempPath()) ("smoke-sendlog-{0}.csv" -f [Guid]::NewGuid().ToString('N'))
             [void](Connect-SmtpMigrationMailSender)
             $refused = $false
