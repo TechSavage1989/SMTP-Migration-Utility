@@ -203,7 +203,7 @@ function Get-AppReleaseHighlights {
 # -----------------------------------------------------------------------------
 
 function Get-AppDefaultSettings {
-    return @{ AutoCheck = $true; Theme = 'System'; PostponedVersion = ''; LastCheckUtc = ''; LastSuccessUtc = ''; ETag = ''; CachedRelease = ''; BackoffUntilUtc = ''; Form = @{}; ConfirmStyle = 'Typed'; GuideSeen = ''; ReportOrganization = ''; NoticeContact = ''; Window = @{}; Layout = @{}; SettingsVersion = '2' }
+    return @{ AutoCheck = $true; Theme = 'System'; PostponedVersion = ''; LastCheckUtc = ''; LastSuccessUtc = ''; ETag = ''; CachedRelease = ''; BackoffUntilUtc = ''; Form = @{}; ConfirmStyle = 'Typed'; GuideSeen = ''; ReportOrganization = ''; NoticeContact = ''; Window = @{}; Layout = @{}; RunDeleteConfirm = 'Always'; SettingsVersion = '2' }
 }
 
 function Get-AppSettings {
@@ -230,6 +230,7 @@ function Get-AppSettings {
     catch { }
     if (@('System', 'Light', 'Dark') -notcontains $s.Theme) { $s.Theme = 'System' }
     if (@('Typed', 'Tick') -notcontains $s.ConfirmStyle) { $s.ConfirmStyle = 'Typed' }
+    if (@('Always', 'Multiple', 'Never') -notcontains $s.RunDeleteConfirm) { $s.RunDeleteConfirm = 'Always' }
     $s.SettingsVersion = (Get-AppDefaultSettings).SettingsVersion
     return $s
 }

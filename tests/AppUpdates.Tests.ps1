@@ -245,3 +245,16 @@ Describe 'Section sizes' {
         (Get-AppSettings -DataRoot $dir).Layout['SetupHeight'] | Should -Be '260'
     }
 }
+
+Describe 'Confirmation before deleting past runs' {
+    It 'asks by default, remembers the choice and ignores a value it does not know' {
+        $dir = Join-Path $TestDrive 'rundelete'
+        (Get-AppSettings -DataRoot $dir).RunDeleteConfirm | Should -Be 'Always'
+        $s = Get-AppSettings -DataRoot $dir; $s.RunDeleteConfirm = 'Multiple'
+        Save-AppSettings -DataRoot $dir -Settings $s
+        (Get-AppSettings -DataRoot $dir).RunDeleteConfirm | Should -Be 'Multiple'
+        $s.RunDeleteConfirm = 'Whatever'
+        Save-AppSettings -DataRoot $dir -Settings $s
+        (Get-AppSettings -DataRoot $dir).RunDeleteConfirm | Should -Be 'Always'
+    }
+}

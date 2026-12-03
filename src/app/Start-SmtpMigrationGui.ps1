@@ -907,10 +907,12 @@ catch { }
             <TextBlock Style="{StaticResource Hint}"
                        Text="Puts addresses, mail, sign-in names, targetAddress, mailbox types or an added sign-in suffix back exactly as they were, using that run's backup. Choose a run, then Preview; nothing changes until you confirm. Connect to the same place(s) first."/>
             <DockPanel Margin="0,10,0,4">
-              <Button x:Name="RunsRefreshButton" DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource Quiet}" Padding="8,2" MinHeight="24" ToolTip="Look in the reports folder again"/>
+              <Button x:Name="RunsRefreshButton" DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource Quiet}" Padding="8,2" MinHeight="24" Margin="0" ToolTip="Look in the reports folder again"/>
+              <Button x:Name="RunsDeleteAllButton" DockPanel.Dock="Right" Content="Delete all..." Style="{StaticResource Quiet}" Padding="8,2" MinHeight="24" Margin="0,0,4,0" IsEnabled="False" ToolTip="Deletes every past run in the list: its reports and its backup. A deleted run can no longer be undone."/>
+              <Button x:Name="RunsDeleteButton" DockPanel.Dock="Right" Content="Delete selected..." Style="{StaticResource Quiet}" Padding="8,2" MinHeight="24" Margin="0,0,4,0" IsEnabled="False" ToolTip="Deletes the selected past runs: their reports and their backups. Select several with Ctrl or Shift. A deleted run can no longer be undone."/>
               <TextBlock x:Name="RunsText" Style="{StaticResource Label}" Text="Past runs" VerticalAlignment="Center"/>
             </DockPanel>
-            <DataGrid x:Name="RunsGrid" AutoGenerateColumns="False" Height="158" SelectionMode="Single" ToolTip="Click a run to choose it. Double-click to preview it.">
+            <DataGrid x:Name="RunsGrid" AutoGenerateColumns="False" Height="158" SelectionMode="Extended" ToolTip="Click a run to choose it. Double-click to preview it. Select several with Ctrl or Shift to delete them.">
               <DataGrid.Columns>
                 <DataGridTextColumn Header="When" Binding="{Binding When}" Width="140"/>
                 <DataGridTextColumn Header="What" Binding="{Binding Type}" Width="160"/>
@@ -995,6 +997,14 @@ catch { }
                 <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,8" Text="How you confirm a change (apply, undo, convert mailboxes, approve moves, add a sign-in suffix). Either way you first see a preview, and a pop-up asks once more before anything changes."/>
                 <RadioButton GroupName="ConfirmStyle" x:Name="ConfirmTypedRadio" Content="Type the word (APPLY, ROLLBACK, ...)" IsChecked="True" Margin="0,0,0,6"/>
                 <RadioButton GroupName="ConfirmStyle" x:Name="ConfirmTickRadio" Content="Tick a box, then confirm in the pop-up"/>
+                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                  <TextBlock Style="{StaticResource Label}" Text="Deleting past runs"/>
+                  <ComboBox x:Name="RunDeleteConfirmBox" MinWidth="300" SelectedIndex="0" ToolTip="When the app asks before it deletes past runs on the Undo page. A deleted run can no longer be undone.">
+                    <ComboBoxItem Content="Always ask first" Tag="Always"/>
+                    <ComboBoxItem Content="Ask only for several runs or all of them" Tag="Multiple"/>
+                    <ComboBoxItem Content="Never ask" Tag="Never"/>
+                  </ComboBox>
+                </StackPanel>
               </StackPanel>
             </Border>
             <Border Style="{StaticResource Card}">
@@ -2935,6 +2945,34 @@ function Invoke-SmokeAndScreenshots {
         $runPicked = ($runNow.Count -eq 1 -and $ui.BackupBox.Text -eq [string]$state.Paths.BackupJson)
         $log.Add("Past runs: $(@($state.Runs).Count) listed, this run found $($runNow.Count), state '$(if ($runNow.Count) { $runNow[0].State })', where '$(if ($runNow.Count) { $runNow[0].Where })', changed '$(if ($runNow.Count) { $runNow[0].Changed })', choosing it fills the backup box $runPicked")
         if (-not $runPicked -or $runNow[0].State -ne 'Applied' -or $runNow[0].Where -ne 'Demo' -or [int]$runNow[0].Changed -ne $changed) { $ok = $false; $log.Add('The run just applied is not listed correctly on the Undo page.') }
+        # Deleting past runs: a throw-away run is listed, kept when the question is answered No,
+        # deleted on Yes, and with "Never ask" deleted without a question. The open run is never deleted.
+        try {
+            $runRoot = $ui.OutputBox.Text.Trim()
+            $mkRun = { param($Name) $dir = Join-Path $runRoot $Name; New-Item -ItemType Directory -Path $dir -Force | Out-Null; Set-Content -LiteralPath (Join-Path $dir 'PreChange-Backup.json') -Value '{ "Kind": "Addresses", "Settings": { "Mode": "Demo" }, "Objects": [] }' -Encoding UTF8; $Name }
+            $find = { param($Name) @($state.Runs | Where-Object { [string]$_.Folder -eq $Name }) }
+            $a = & $mkRun 'ZZ-window-test-run-1'; $b = & $mkRun 'ZZ-window-test-run-2'
+            Update-RunHistory
+            $listed = (@(& $find $a).Count -eq 1 -and @(& $find $b).Count -eq 1)
+            $ui.RunsGrid.SelectedItems.Clear(); [void]$ui.RunsGrid.SelectedItems.Add(@(& $find $a)[0]); [void]$ui.RunsGrid.SelectedItems.Add(@(& $find $b)[0])
+            $armed = ($ui.RunsDeleteButton.IsEnabled -and [string]$ui.RunsDeleteButton.Content -eq 'Delete 2 selected...')
+            $wasConfirm = $script:SmokeConfirm; $wasMode = $script:AppSettings.RunDeleteConfirm
+            $script:AppSettings.RunDeleteConfirm = 'Always'; $script:SmokeConfirm = $false
+            Remove-PastRuns -Runs @(& $find $a)
+            $keptOnNo = (Test-Path -LiteralPath (Join-Path $runRoot $a))
+            $script:SmokeConfirm = $true
+            Remove-PastRuns -Runs @(& $find $a)
+            $goneOnYes = (-not (Test-Path -LiteralPath (Join-Path $runRoot $a)) -and @(& $find $a).Count -eq 0)
+            $script:AppSettings.RunDeleteConfirm = 'Never'; $script:SmokeConfirm = $false
+            Remove-PastRuns -Runs @(& $find $b)
+            $goneNoQuestion = (-not (Test-Path -LiteralPath (Join-Path $runRoot $b)))
+            Remove-PastRuns -Runs @($state.Runs | Where-Object { [string]$_.BackupPath -eq [string]$state.Paths.BackupJson })
+            $openKept = (Test-Path -LiteralPath ([string]$state.Paths.BackupJson))
+            $script:SmokeConfirm = $wasConfirm; $script:AppSettings.RunDeleteConfirm = $wasMode
+            $log.Add("Delete past runs: listed $listed, button for two $armed, kept on No $keptOnNo, deleted on Yes $goneOnYes, deleted without a question when set to never ask $goneNoQuestion, open run kept $openKept")
+            if (-not ($listed -and $armed -and $keptOnNo -and $goneOnYes -and $goneNoQuestion -and $openKept)) { $ok = $false; $log.Add('Deleting past runs did not work as expected.') }
+        }
+        catch { $ok = $false; $log.Add("Delete past runs failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
     }
     catch { $ok = $false; $log.Add("Tick box apply failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
     $log.Insert(0, $(if ($ok) { 'SMOKE PASS' } else { 'SMOKE FAIL' }))
@@ -3928,16 +3966,71 @@ function Update-RunHistory {
     try { $runs = @(Get-SmtpMigrationRunHistory -Root $root) } catch { Write-Log "Past runs: $($_.Exception.Message)" }
     $state.Runs = $runs
     $ui.RunsGrid.ItemsSource = $runs
+    $ui.RunsDeleteAllButton.IsEnabled = ($runs.Count -gt 0)
+    $ui.RunsDeleteButton.IsEnabled = $false
     $ui.RunsText.Text = $(if ($runs.Count) { "Past runs in $root (newest first): choose one, then Preview" } else { "No past runs found in $root. Use Browse... to pick a PreChange-Backup.json from somewhere else." })
     # Show which run the backup box points at.
     $now = $ui.BackupBox.Text.Trim().Trim('"')
     foreach ($r in $runs) { if ($now -and [string]$r.BackupPath -eq $now) { $ui.RunsGrid.SelectedItem = $r } }
 }
 
+function Remove-PastRuns {
+    # Deletes past runs (their folders go to the Recycle Bin). Asks first unless Settings says otherwise.
+    param([object[]]$Runs, [switch]$All)
+    $picked = @($Runs | Where-Object { $_ })
+    # The run that is open on the Migrate page stays: Apply still needs its folder.
+    $open = ''
+    if ($state.Paths -and $state.Paths.Folder) { $open = [string](Split-Path -Leaf ([string]$state.Paths.Folder)) }
+    $kept = @($picked | Where-Object { $open -and [string]$_.Folder -eq $open })
+    $picked = @($picked | Where-Object { -not $open -or [string]$_.Folder -ne $open })
+    if ($picked.Count -eq 0) {
+        if ($kept.Count) { Set-Status 'The run that is open on the Migrate page was kept. Run a new check or restart the app to delete it.' 0 }
+        return
+    }
+    $n = $picked.Count
+    $mode = [string]$script:AppSettings.RunDeleteConfirm
+    $ask = ($mode -eq 'Always') -or ($mode -eq 'Multiple' -and ($All -or $n -gt 1))
+    if ($ask) {
+        $live = @($picked | Where-Object { [string]$_.State -eq 'Applied' -and [string]$_.Where -ne 'Demo' }).Count
+        $lines = @($picked | Select-Object -First 8 | ForEach-Object { "$($_.When)   $($_.Type), $($_.Where): $($_.State)" })
+        if ($n -gt 8) { $lines += "... and $($n - 8) more" }
+        $text = "Each run's folder, with its reports and its backup, goes to the Recycle Bin. A deleted run can no longer be undone from the app."
+        if ($live) { $text += "`n`n$live of these changed real accounts and has not been undone. Without its backup the app cannot put those accounts back." }
+        $text += "`n`n" + ($lines -join "`n")
+        if ($kept.Count) { $text += "`n`nThe run that is open on the Migrate page is kept." }
+        if (-not (Confirm-Action -Text $text -Title $(if ($n -eq 1) { 'Delete this past run?' } else { "Delete $n past runs?" }) -OkText $(if ($n -eq 1) { 'Delete run' } else { "Delete $n runs" }) -Danger)) {
+            Write-Log 'Delete cancelled. No run was deleted.'
+            return
+        }
+    }
+    $done = @(Remove-SmtpMigrationRun -Root $ui.OutputBox.Text.Trim() -Folder @($picked | ForEach-Object { [string]$_.Folder }))
+    $removed = @($done | Where-Object { $_.Removed })
+    $failed = @($done | Where-Object { -not $_.Removed })
+    foreach ($d in $removed) { Write-Log "Past run deleted (Recycle Bin): $($d.Folder)" }
+    foreach ($d in $failed) { Write-Log "Past run NOT deleted: $($d.Folder): $($d.Error)" }
+    $box = $ui.BackupBox.Text.Trim().Trim('"')
+    if ($box -and -not (Test-Path -LiteralPath $box)) { $ui.BackupBox.Text = '' }
+    Update-RunHistory
+    Set-Status "$($removed.Count) past run(s) deleted$(if ($failed.Count) { ", $($failed.Count) could not be deleted" })." 100
+    if ($failed.Count) { Show-Message -Icon 'Warning' -Text ("$($failed.Count) run(s) could not be deleted:`n`n" + (@($failed | ForEach-Object { "$($_.Folder): $($_.Error)" }) -join "`n")) }
+}
+
 $ui.RunsRefreshButton.Add_Click({ Update-RunHistory })
+$ui.RunsDeleteButton.Add_Click({ if (-not $state.Busy) { Remove-PastRuns -Runs @($ui.RunsGrid.SelectedItems) } })
+$ui.RunsDeleteAllButton.Add_Click({ if (-not $state.Busy) { Remove-PastRuns -Runs @($state.Runs) -All } })
 $ui.RunsGrid.Add_SelectionChanged({
+        $count = $ui.RunsGrid.SelectedItems.Count
+        $ui.RunsDeleteButton.IsEnabled = ($count -gt 0)
+        $ui.RunsDeleteButton.Content = $(if ($count -gt 1) { "Delete $count selected..." } else { 'Delete selected...' })
         $run = $ui.RunsGrid.SelectedItem
-        if ($run -and $ui.BackupBox.Text.Trim().Trim('"') -ne [string]$run.BackupPath) { $ui.BackupBox.Text = [string]$run.BackupPath }
+        if ($count -eq 1 -and $run -and $ui.BackupBox.Text.Trim().Trim('"') -ne [string]$run.BackupPath) { $ui.BackupBox.Text = [string]$run.BackupPath }
+    })
+$ui.RunDeleteConfirmBox.Add_SelectionChanged({
+        $choice = Get-ComboTag $ui.RunDeleteConfirmBox 'Always'
+        if ([string]$script:AppSettings.RunDeleteConfirm -ne $choice) {
+            $script:AppSettings.RunDeleteConfirm = $choice
+            if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }
+        }
     })
 $ui.RunsGrid.Add_MouseDoubleClick({
         if ($ui.RunsGrid.SelectedItem -and $ui.RollbackPreviewButton.IsEnabled) {
@@ -4119,6 +4212,7 @@ $window.Add_Loaded({ Set-ConsoleVisible $false })
 
 # Settings, theme and remembered entries.
 $script:AppSettings = Get-AppSettings -DataRoot $DataRoot
+foreach ($item in $ui.RunDeleteConfirmBox.Items) { if ([string]$item.Tag -eq [string]$script:AppSettings.RunDeleteConfirm) { $ui.RunDeleteConfirmBox.SelectedItem = $item } }
 $ui.AppVersionText.Text = $(if ($AppVersion -eq 'dev') { 'dev' } else { "v$AppVersion" })
 $ui.DataFolderText.Text = "Settings, update downloads and the previous version (for recovery) are kept in $DataRoot. Reports and backups are saved where 'Save reports to' points (by default Documents\SMTP-Migration)."
 $ui.AutoCheckBox.IsChecked = [bool]$script:AppSettings.AutoCheck
