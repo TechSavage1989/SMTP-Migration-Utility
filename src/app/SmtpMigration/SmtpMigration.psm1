@@ -1661,7 +1661,75 @@ function Get-SmtpMigrationUserNoticeText {
     )
     if ($Organization) { $lines += @('', $Organization) }
     $html = Get-MigNoticeHtml -Name $name -Old $old -New $new -SignIn $signIn -ChangeDate $ChangeDate -Organization $Organization -Help $help
-    return [pscustomobject]@{ To = $old; Subject = "Your email address is changing $when"; Body = ($lines -join "`r`n"); Html = $html }
+    return [pscustomobject]@{ To = $old; Subject = "Your email address is changing $when"; Body = ($lines -join "`r`n"); Html = $html; Logo = (Get-SmtpMigrationNoticeLogo) }
+}
+
+$script:NoticeLogo = $null
+
+function Set-SmtpMigrationNoticeLogo {
+    <#
+    .SYNOPSIS
+        Sets the logo shown at the top of the user notice, or removes it (no -Path). The file must
+        be a PNG, as made by ConvertTo-SmtpMigrationNoticeLogo. It is shown at up to 240 x 80.
+    #>
+    param([string]$Path)
+    if (-not $Path) { $script:NoticeLogo = $null; return }
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    $png = @(137, 80, 78, 71, 13, 10, 26, 10)
+    $isPng = ($bytes.Length -gt 33)
+    for ($i = 0; $isPng -and $i -lt 8; $i++) { if ($bytes[$i] -ne $png[$i]) { $isPng = $false } }
+    if (-not $isPng) { throw 'The logo must be a PNG picture.' }
+    if ($bytes.Length -gt 400KB) { throw 'The logo file is too large for an email (over 400 KB).' }
+    $w = ([int]$bytes[16] -shl 24) -bor ([int]$bytes[17] -shl 16) -bor ([int]$bytes[18] -shl 8) -bor [int]$bytes[19]
+    $h = ([int]$bytes[20] -shl 24) -bor ([int]$bytes[21] -shl 16) -bor ([int]$bytes[22] -shl 8) -bor [int]$bytes[23]
+    if ($w -lt 1 -or $h -lt 1) { throw 'The logo picture could not be read.' }
+    $scale = [Math]::Min(1.0, [Math]::Min(240.0 / $w, 80.0 / $h))
+    $script:NoticeLogo = @{
+        Path = $Path; Bytes = $bytes; ContentId = 'notice-logo'
+        Width = [Math]::Max(1, [int][Math]::Round($w * $scale)); Height = [Math]::Max(1, [int][Math]::Round($h * $scale))
+    }
+}
+
+function Get-SmtpMigrationNoticeLogo {
+    <#
+    .SYNOPSIS
+        The logo of the user notice (Path, ContentId, Width, Height, Base64, DataUri), or nothing.
+    #>
+    if (-not $script:NoticeLogo) { return $null }
+    $b64 = [Convert]::ToBase64String($script:NoticeLogo.Bytes)
+    return [pscustomobject]@{ Path = $script:NoticeLogo.Path; ContentId = $script:NoticeLogo.ContentId; Width = $script:NoticeLogo.Width; Height = $script:NoticeLogo.Height; Base64 = $b64; DataUri = "data:image/png;base64,$b64" }
+}
+
+function ConvertTo-SmtpMigrationNoticeLogo {
+    <#
+    .SYNOPSIS
+        Turns a picture (PNG, JPG, GIF, BMP) into the PNG the notice uses: at most 480 x 160
+        pixels, which is shown at up to 240 x 80 and stays sharp on high-resolution screens.
+        Returns the path of the new file.
+    #>
+    param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$OutFile)
+    if ($Path -match '(?i)\.svgz?$') { throw 'SVG pictures do not show in Outlook and most mail programs. Save the logo as PNG or JPG and choose that file.' }
+    Add-Type -AssemblyName PresentationCore, WindowsBase
+    $in = $null; $out = $null
+    try {
+        try {
+            $in = [System.IO.File]::OpenRead($Path)
+            $decoder = [System.Windows.Media.Imaging.BitmapDecoder]::Create($in, [System.Windows.Media.Imaging.BitmapCreateOptions]::PreservePixelFormat, [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad)
+            $frame = $decoder.Frames[0]
+        }
+        catch { throw "This file could not be read as a picture. Use a PNG or JPG. ($($_.Exception.Message))" }
+        $scale = [Math]::Min(1.0, [Math]::Min(480.0 / $frame.PixelWidth, 160.0 / $frame.PixelHeight))
+        $picture = $frame
+        if ($scale -lt 1.0) { $picture = New-Object System.Windows.Media.Imaging.TransformedBitmap($frame, (New-Object System.Windows.Media.ScaleTransform($scale, $scale))) }
+        $encoder = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
+        $encoder.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($picture))
+        $folder = Split-Path -Parent $OutFile
+        if ($folder -and -not (Test-Path -LiteralPath $folder)) { New-Item -ItemType Directory -Path $folder -Force | Out-Null }
+        $out = [System.IO.File]::Create($OutFile)
+        $encoder.Save($out)
+    }
+    finally { if ($in) { $in.Dispose() }; if ($out) { $out.Dispose() } }
+    return $OutFile
 }
 
 function Format-SmtpMigrationNoticeDate {
@@ -1701,7 +1769,7 @@ function Get-MigNoticeHtml {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#eef1f6;">
 <tr><td align="center" style="padding:24px 12px;">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:100%;background-color:#ffffff;border:1px solid #d9dee7;">
-<tr><td bgcolor="#14213d" style="background-color:#14213d;padding:22px 28px;font-family:'Segoe UI',Arial,sans-serif;">
+{{Logo}}<tr><td bgcolor="#14213d" style="background-color:#14213d;padding:22px 28px;font-family:'Segoe UI',Arial,sans-serif;">
 <div style="font-size:12px;line-height:16px;letter-spacing:1px;text-transform:uppercase;color:#7fd6c8;font-weight:bold;">{{Header}}</div>
 <div style="font-size:22px;line-height:28px;color:#ffffff;font-weight:bold;padding-top:4px;">Your email address is changing</div>
 </td></tr>
@@ -1754,7 +1822,14 @@ function Get-MigNoticeHtml {
         }) -join "`r`n"
     $signature = ''
     if ($Organization) { $signature = '<div style="padding-top:10px;color:#1b2330;font-weight:bold;">' + (ConvertTo-MigHtmlText $Organization) + '</div>' }
+    # The organization's logo, on white above the heading. It travels inside the message
+    # (cid:), so nothing is fetched from the internet when the mail is opened.
+    $logoRow = ''
+    if ($script:NoticeLogo) {
+        $logoRow = '<tr><td bgcolor="#ffffff" style="background-color:#ffffff;padding:18px 28px 14px 28px;"><img src="cid:' + $script:NoticeLogo.ContentId + '" width="' + [int]$script:NoticeLogo.Width + '" height="' + [int]$script:NoticeLogo.Height + '" alt="' + (ConvertTo-MigHtmlText $(if ($Organization) { $Organization } else { 'Logo' })) + '" style="display:block;border:0;outline:none;"></td></tr>' + "`r`n"
+    }
     $values = @{
+        Logo      = $logoRow
         Header    = ConvertTo-MigHtmlText $(if ($Organization) { $Organization } else { 'IT notice' })
         Name      = ConvertTo-MigHtmlText $Name
         Old       = ConvertTo-MigHtmlText $Old
@@ -1832,10 +1907,22 @@ function Export-SmtpMigrationUserNotice {
         $html64 = [Convert]::ToBase64String($utf8.GetBytes([string]$n.Html), 'InsertLineBreaks')
         # Designed HTML with a plain-text version for mail programs that do not show HTML.
         $edge = '=_SmtpMigrationNotice_' + [Guid]::NewGuid().ToString('N')
-        $eml = "To: $to`r`nSubject: =?utf-8?B?${subject64}?=`r`nX-Unsent: 1`r`nMIME-Version: 1.0`r`nContent-Type: multipart/alternative; boundary=`"$edge`"`r`n`r`n" +
-            "--$edge`r`nContent-Type: text/plain; charset=utf-8`r`nContent-Transfer-Encoding: base64`r`n`r`n$body64`r`n" +
+        $both = "--$edge`r`nContent-Type: text/plain; charset=utf-8`r`nContent-Transfer-Encoding: base64`r`n`r`n$body64`r`n" +
             "--$edge`r`nContent-Type: text/html; charset=utf-8`r`nContent-Transfer-Encoding: base64`r`n`r`n$html64`r`n--$edge--`r`n"
-        [System.IO.File]::WriteAllText((Join-Path $each "$base.html"), [string]$n.Html, $utf8)
+        $head = "To: $to`r`nSubject: =?utf-8?B?${subject64}?=`r`nX-Unsent: 1`r`nMIME-Version: 1.0`r`n"
+        $page = [string]$n.Html
+        if ($n.Logo) {
+            # The logo rides inside the message, referenced by the HTML as cid:.
+            $outer = '=_SmtpMigrationNoticeRel_' + [Guid]::NewGuid().ToString('N')
+            $logo64 = [Convert]::ToBase64String([Convert]::FromBase64String([string]$n.Logo.Base64), 'InsertLineBreaks')
+            $eml = $head + "Content-Type: multipart/related; boundary=`"$outer`"; type=`"multipart/alternative`"`r`n`r`n" +
+                "--$outer`r`nContent-Type: multipart/alternative; boundary=`"$edge`"`r`n`r`n" + $both +
+                "--$outer`r`nContent-Type: image/png; name=`"logo.png`"`r`nContent-Transfer-Encoding: base64`r`nContent-ID: <$($n.Logo.ContentId)>`r`nContent-Disposition: inline; filename=`"logo.png`"`r`n`r`n$logo64`r`n--$outer--`r`n"
+            # The .html beside it stands alone, so it carries the picture itself.
+            $page = $page.Replace("cid:$($n.Logo.ContentId)", [string]$n.Logo.DataUri)
+        }
+        else { $eml = $head + "Content-Type: multipart/alternative; boundary=`"$edge`"`r`n`r`n" + $both }
+        [System.IO.File]::WriteAllText((Join-Path $each "$base.html"), $page, $utf8)
         [System.IO.File]::WriteAllText((Join-Path $each "$base.eml"), $eml, (New-Object System.Text.ASCIIEncoding))
     }
     if ($list.Count -eq 0) { [void]$all.AppendLine('No accounts are marked to change, so there is nobody to notify.') }
@@ -1876,7 +1963,15 @@ function New-SmtpMigrationOutlookDrafts {
             $mail.To = [string]$n.To
             $mail.Subject = [string]$n.Subject
             # Outlook writes the plain-text version itself from the HTML.
-            try { $mail.HTMLBody = [string]$n.Html } catch { $mail.Body = [string]$n.Body }
+            try {
+                if ($n.Logo) {
+                    # Attached and marked with the id the HTML refers to, so Outlook shows it in place.
+                    $picture = $mail.Attachments.Add([string]$n.Logo.Path)
+                    $picture.PropertyAccessor.SetProperty('http://schemas.microsoft.com/mapi/proptag/0x3712001F', [string]$n.Logo.ContentId)
+                }
+                $mail.HTMLBody = [string]$n.Html
+            }
+            catch { $mail.Body = [string]$n.Body }
             $mail.Save()
         }
         catch { $result = 'FAILED'; $problem = $_.Exception.Message }
@@ -1999,7 +2094,7 @@ Export-ModuleMember -Function @(
     'New-SmtpMigrationOutlookDrafts',
     'Get-SmtpMigrationMailSender', 'Install-SmtpMigrationMailModule', 'Connect-SmtpMigrationMailSender', 'Disconnect-SmtpMigrationMailSender',
     'Get-SmtpMigrationFakeSentMail', 'Get-SmtpMigrationNoticeSendLog', 'Send-SmtpMigrationNoticeTest', 'Send-SmtpMigrationUserNotices',
-    'Get-SmtpMigrationUserNoticeText', 'Format-SmtpMigrationNoticeDate', 'Format-SmtpMigrationTimeLeft', 'Get-SmtpMigrationRunHistory', 'Remove-SmtpMigrationRun',
+    'Get-SmtpMigrationUserNoticeText', 'Format-SmtpMigrationNoticeDate', 'Format-SmtpMigrationTimeLeft', 'Get-SmtpMigrationRunHistory', 'Remove-SmtpMigrationRun', 'Set-SmtpMigrationNoticeLogo', 'Get-SmtpMigrationNoticeLogo', 'ConvertTo-SmtpMigrationNoticeLogo',
     'Save-SmtpMigrationBatchSet', 'Get-SmtpMigrationBatchSettings', 'Get-SmtpMigrationBatchSets', 'Get-SmtpMigrationBatches', 'Get-SmtpMigrationBatchProgress', 'Set-SmtpMigrationBatchMark', 'Add-SmtpMigrationBatchRun', 'New-SmtpMigrationBatchRetry', 'Remove-SmtpMigrationBatchFile',
     'Get-SmtpMigrationDomainSignIn', 'Get-SmtpMigrationSignInWarnings', 'Test-SmtpMigrationCloudSync',
     'Invoke-SmtpMigrationDeltaSync',

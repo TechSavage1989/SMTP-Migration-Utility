@@ -78,12 +78,16 @@ function Get-SmtpMigrationFakeSentMail {
 function Send-MigMailMessage {
     # One message. Throws on failure; waits and retries when Microsoft 365 says "slow down".
     # -Html sends the designed notice; Microsoft 365 adds the plain-text version itself.
-    param([string]$From, [string[]]$To, [string]$Subject, [string]$Body, [string]$Html, [scriptblock]$OnIdle)
+    param([string]$From, [string[]]$To, [string]$Subject, [string]$Body, [string]$Html, [scriptblock]$OnIdle, $Logo)
     $recipients = @($To | Where-Object { $_ } | ForEach-Object { @{ emailAddress = @{ address = [string]$_ } } })
     if ($recipients.Count -eq 0) { throw 'There is no address to send to.' }
     $payload = @{
         message         = @{ subject = $Subject; body = $(if ($Html) { @{ contentType = 'HTML'; content = $Html } } else { @{ contentType = 'Text'; content = $Body } }); toRecipients = $recipients }
         saveToSentItems = $true
+    }
+    if ($Html -and $Logo) {
+        # The logo goes inside the message as an inline picture; the HTML refers to it by its id.
+        $payload.message.attachments = @(@{ '@odata.type' = '#microsoft.graph.fileAttachment'; name = 'logo.png'; contentType = 'image/png'; contentBytes = [string]$Logo.Base64; contentId = [string]$Logo.ContentId; isInline = $true })
     }
     $uri = 'https://graph.microsoft.com/v1.0/me/sendMail'
     if ($From) { $uri = 'https://graph.microsoft.com/v1.0/users/{0}/sendMail' -f [uri]::EscapeDataString($From) }
@@ -93,7 +97,7 @@ function Send-MigMailMessage {
         if (-not $script:Fake.ContainsKey('SentMail')) { $script:Fake.SentMail = New-Object System.Collections.Generic.List[object] }
         $failKey = "mail|$($To[0])"
         if ($script:Fake.FailOn.ContainsKey($failKey)) { $script:Fake.FailOn.Remove($failKey); throw 'Simulated send failure.' }
-        $script:Fake.SentMail.Add([pscustomobject]@{ From = $From; To = ($To -join '; '); Subject = $Subject; Body = $Body; Html = $Html })
+        $script:Fake.SentMail.Add([pscustomobject]@{ From = $From; To = ($To -join '; '); Subject = $Subject; Body = $Body; Html = $Html; Logo = [bool]($Html -and $Logo) })
         return
     }
     for ($attempt = 1; ; $attempt++) {
@@ -216,7 +220,7 @@ function Send-SmtpMigrationUserNotices {
         if ($sentNow -gt 0 -and $DelayMilliseconds -gt 0 -and -not $script:Fake) { Wait-MigMail -Milliseconds $DelayMilliseconds -OnIdle $OnIdle }
         $n = Get-SmtpMigrationUserNoticeText -Person $person -ChangeDate $ChangeDate -Organization $Organization -Contact $Contact
         try {
-            Send-MigMailMessage -From $From -To $to -Subject $n.Subject -Body $n.Body -Html $n.Html -OnIdle $OnIdle
+            Send-MigMailMessage -From $From -To $to -Subject $n.Subject -Body $n.Body -Html $n.Html -OnIdle $OnIdle -Logo $n.Logo
             $row.Result = $(if ($script:Fake) { 'DEMO' } else { 'SENT' })
             $done[$toText.ToLowerInvariant()] = $true
         }

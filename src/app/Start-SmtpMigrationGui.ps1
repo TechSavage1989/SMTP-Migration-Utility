@@ -2793,7 +2793,18 @@ function Invoke-SmokeAndScreenshots {
             $nst.TimeBox.SelectedIndex = 38
             $nst.NoteBox.Text = 'after hours'
             $whenPicked = Get-NoticeOptionsDate $nst
-            $nst.Calendar.SelectedDate = [datetime]::Today.AddDays(3)
+            # The pop-up calendar: it opens from the button, shows big day buttons in the app's
+            # colours, and choosing a day sets the date and closes it.
+            $nst.PickButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+            $calendarOpened = [bool]$nst.Popup.IsOpen
+            $wanted = [datetime]::Today.AddDays(3)
+            if ($wanted.Month -ne [datetime]::Today.Month) { $nst.Month = (Get-Date -Year $wanted.Year -Month $wanted.Month -Day 1).Date; Update-NoticeCalendar $nst }
+            $dayButton = @($nst.DayButtons | Where-Object { $_.Tag.Date -eq $wanted })[0]
+            $dayBig = ([double]$dayButton.Height -ge 40)
+            $dayButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+            $calendarClosed = (-not $nst.Popup.IsOpen)
+            $log.Add("Pop-up calendar: opened $calendarOpened, 42 day buttons $($nst.DayButtons.Count -eq 42), big $dayBig, closed after a pick $calendarClosed, month '$($nst.MonthText.Text)'")
+            if (-not ($calendarOpened -and $nst.DayButtons.Count -eq 42 -and $dayBig -and $calendarClosed)) { $ok = $false; $log.Add('The pop-up calendar of the notice window did not work as expected.') }
             $whenCalendar = Get-NoticeOptionsDate $nst
             $noticeHtml = [string]$nst.Html
             $noticePlain = [string]$nst.PlainBox.Text
@@ -4454,6 +4465,7 @@ $window.Add_Loaded({ Set-ConsoleVisible $false })
 
 # Settings, theme and remembered entries.
 $script:AppSettings = Get-AppSettings -DataRoot $DataRoot
+Restore-NoticeLogo
 foreach ($item in $ui.RunDeleteConfirmBox.Items) { if ([string]$item.Tag -eq [string]$script:AppSettings.RunDeleteConfirm) { $ui.RunDeleteConfirmBox.SelectedItem = $item } }
 $ui.AppVersionText.Text = $(if ($AppVersion -eq 'dev') { 'dev' } else { "v$AppVersion" })
 $ui.DataFolderText.Text = "Settings, update downloads and the previous version (for recovery) are kept in $DataRoot. Reports and backups are saved where 'Save reports to' points (by default Documents\SMTP-Migration)."

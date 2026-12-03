@@ -909,6 +909,8 @@ function Update-NoticeOptionsView {
     else { $St.WhenText.Text = 'No date chosen. The notice will say: soon' }
     $n = Get-SmtpMigrationUserNoticeText -Person $St.Sample -ChangeDate $text -Organization $St.OrgBox.Text.Trim() -Contact $St.ContactBox.Text.Trim()
     $St.Html = [string]$n.Html
+    # The preview has no message to take the logo from, so it gets the picture itself.
+    if ($n.Logo) { $St.Html = $St.Html.Replace("cid:$($n.Logo.ContentId)", [string]$n.Logo.DataUri) }
     $St.PlainBox.Text = "To: $($n.To)`r`nSubject: $($n.Subject)`r`n`r`n$($n.Body)"
     $St.SubjectText.Text = "To: $($n.To)     Subject: $($n.Subject)"
     # The designed preview is redrawn a moment after the last keystroke, not on every one.
@@ -921,8 +923,7 @@ function Set-NoticeOptionsDate {
     $St.Busy = $true
     try {
         $St.Date = $Date
-        $St.Calendar.SelectedDate = $Date
-        if ($null -ne $Date) { $St.Calendar.DisplayDate = [datetime]$Date }
+        if ($null -ne $Date) { $St.Month = (Get-Date -Year ([datetime]$Date).Year -Month ([datetime]$Date).Month -Day 1).Date }
         if (-not $KeepTime) {
             if ($St.CustomTime) { $St.TimeBox.Items.Remove($St.CustomTime); $St.CustomTime = $null }
             if ($null -ne $Time) {
@@ -938,9 +939,147 @@ function Set-NoticeOptionsDate {
         }
     }
     finally { $St.Busy = $false }
-    $St.Calendar.Visibility = 'Collapsed'
-    $St.PickButton.Content = 'Calendar...'
+    $St.Popup.IsOpen = $false
+    Update-NoticeCalendar $St
     Update-NoticeOptionsView $St
+}
+
+function Update-NoticeCalendar {
+    # Draws the month shown in the pop-up calendar: the chosen day filled in, today outlined,
+    # days of the months before and after in grey.
+    param($St)
+    $first = [datetime]$St.Month
+    $St.MonthText.Text = $first.ToString('MMMM yyyy')
+    $firstDay = [int][System.Globalization.CultureInfo]::CurrentCulture.DateTimeFormat.FirstDayOfWeek
+    $start = $first.AddDays( - (([int]$first.DayOfWeek - $firstDay + 7) % 7))
+    for ($i = 0; $i -lt 42; $i++) {
+        $day = $start.AddDays($i)
+        $b = $St.DayButtons[$i]
+        $b.Content = [string]$day.Day
+        $b.Tag = @{ St = $St; Date = $day }
+        $picked = ($null -ne $St.Date -and ([datetime]$St.Date).Date -eq $day)
+        $isToday = ($day -eq [datetime]::Today)
+        foreach ($property in @([System.Windows.FrameworkElement]::StyleProperty, [System.Windows.Controls.Control]::BorderThicknessProperty, [System.Windows.Controls.Control]::BorderBrushProperty)) { $b.ClearValue($property) }
+        if ($picked) { $b.Style = $window.Resources['Primary'] }
+        elseif ($isToday) { $b.BorderBrush = Get-Brush 'B.Accent'; $b.BorderThickness = New-Object System.Windows.Thickness 2 }
+        $b.Opacity = $(if ($day.Month -eq $first.Month) { 1.0 } else { 0.4 })
+        $b.FontWeight = $(if ($isToday) { 'Bold' } else { 'Normal' })
+        $b.ToolTip = $(if ($isToday) { 'Today' } else { $day.ToString('D') })
+    }
+}
+
+function New-NoticeCalendarPopup {
+    # A large calendar that opens under the "Calendar..." button, in the app's colours, and
+    # closes when a day is picked. Everything it needs later sits in $St and the buttons' Tags.
+    param($St)
+    $St.Month = (Get-Date -Day 1).Date
+    $pop = New-Object System.Windows.Controls.Primitives.Popup
+    $pop.PlacementTarget = $St.PickButton
+    $pop.Placement = 'Bottom'
+    $pop.VerticalOffset = 6
+    $pop.StaysOpen = $false
+    $pop.AllowsTransparency = $true
+    $pop.Tag = $St
+    $frame = New-Object System.Windows.Controls.Border
+    $frame.Background = Get-Brush 'B.Surface'
+    $frame.BorderBrush = Get-Brush 'B.Line'
+    $frame.BorderThickness = '1'; $frame.CornerRadius = '10'; $frame.Padding = '14'; $frame.Margin = '0,0,12,12'
+    $shadow = New-Object System.Windows.Media.Effects.DropShadowEffect
+    $shadow.BlurRadius = 16; $shadow.ShadowDepth = 3; $shadow.Opacity = 0.35
+    $frame.Effect = $shadow
+    $panel = New-Object System.Windows.Controls.StackPanel
+    $panel.Width = 364
+    $head = New-Object System.Windows.Controls.DockPanel
+    $head.Margin = '0,0,0,8'
+    $mkNav = { param($Text, $Tip, $Dock) $b = New-Object System.Windows.Controls.Button; $b.Content = $Text; $b.ToolTip = $Tip; $b.Width = 44; $b.Height = 38; $b.Padding = '0'; $b.Margin = '0'; $b.FontSize = 16; $b.Tag = $St; [System.Windows.Controls.DockPanel]::SetDock($b, $Dock); $b }
+    $prev = & $mkNav '<' 'Previous month' 'Left'
+    $next = & $mkNav '>' 'Next month' 'Right'
+    $St.MonthText = New-GuiText -Value '' -Size 17 -Weight 'SemiBold'
+    $St.MonthText.HorizontalAlignment = 'Center'; $St.MonthText.VerticalAlignment = 'Center'
+    [void]$head.Children.Add($prev); [void]$head.Children.Add($next); [void]$head.Children.Add($St.MonthText)
+    [void]$panel.Children.Add($head)
+    $days = New-Object System.Windows.Controls.Primitives.UniformGrid
+    $days.Columns = 7
+    $format = [System.Globalization.CultureInfo]::CurrentCulture.DateTimeFormat
+    for ($i = 0; $i -lt 7; $i++) {
+        $name = New-GuiText -Value ([string]$format.AbbreviatedDayNames[([int]$format.FirstDayOfWeek + $i) % 7]) -Brush 'B.Muted' -Size 12 -Weight 'SemiBold' -Space '0,0,0,4'
+        $name.TextAlignment = 'Center'
+        [void]$days.Children.Add($name)
+    }
+    $St.DayButtons = New-Object System.Collections.ArrayList
+    for ($i = 0; $i -lt 42; $i++) {
+        $b = New-Object System.Windows.Controls.Button
+        $b.Height = 44; $b.Margin = '2'; $b.Padding = '0'; $b.MinHeight = 0; $b.FontSize = 15
+        $b.Add_Click({ param($src, $e) Set-NoticeOptionsDate -St $src.Tag.St -Date $src.Tag.Date -KeepTime })
+        [void]$St.DayButtons.Add($b)
+        [void]$days.Children.Add($b)
+    }
+    [void]$panel.Children.Add($days)
+    $foot = New-Object System.Windows.Controls.DockPanel
+    $foot.Margin = '0,10,0,0'
+    $today = New-Object System.Windows.Controls.Button
+    $today.Content = 'Today'; $today.Tag = $St; $today.HorizontalAlignment = 'Left'
+    $today.Add_Click({ param($src, $e) Set-NoticeOptionsDate -St $src.Tag -Date ([datetime]::Today) -KeepTime })
+    [void]$foot.Children.Add($today)
+    [void]$panel.Children.Add($foot)
+    $frame.Child = $panel
+    $pop.Child = $frame
+    $prev.Add_Click({ param($src, $e) $src.Tag.Month = ([datetime]$src.Tag.Month).AddMonths(-1); Update-NoticeCalendar $src.Tag })
+    $next.Add_Click({ param($src, $e) $src.Tag.Month = ([datetime]$src.Tag.Month).AddMonths(1); Update-NoticeCalendar $src.Tag })
+    # A click on the button while the calendar is open closes it (the click outside does that);
+    # remembering when it closed stops the same click from opening it again.
+    $pop.Add_Closed({ param($src, $e) $src.Tag.PopupClosed = [DateTime]::UtcNow })
+    $St.Popup = $pop
+    $St.PopupClosed = [DateTime]::MinValue
+    Update-NoticeCalendar $St
+    return $pop
+}
+
+function Set-NoticeLogoView {
+    # Shows the chosen logo (or that there is none) in the notice window.
+    param($St)
+    $logo = Get-SmtpMigrationNoticeLogo
+    $St.LogoRemove.IsEnabled = [bool]$logo
+    $St.LogoImage.Source = $null
+    if ($logo) {
+        try {
+            $bmp = New-Object System.Windows.Media.Imaging.BitmapImage
+            $bmp.BeginInit(); $bmp.CacheOption = 'OnLoad'; $bmp.StreamSource = (New-Object System.IO.MemoryStream(, [Convert]::FromBase64String([string]$logo.Base64))); $bmp.EndInit()
+            $St.LogoImage.Source = $bmp
+        }
+        catch { }
+        $St.LogoText.Text = "Shown at the top of every notice, $($logo.Width) x $($logo.Height)."
+    }
+    else { $St.LogoText.Text = 'None. Optional: a PNG or JPG, shown at the top of every notice.' }
+    $St.LogoFrame.Visibility = $(if ($logo) { 'Visible' } else { 'Collapsed' })
+}
+
+function Set-NoticeLogo {
+    # Takes a picture as the logo of the notice (it is copied, made small enough for email and
+    # remembered), or removes the logo when no path is given. Returns $true when it worked.
+    param([string]$Path)
+    $kept = Join-Path $DataRoot 'notice-logo.png'
+    try {
+        if ($Path) {
+            [void](ConvertTo-SmtpMigrationNoticeLogo -Path $Path -OutFile $kept)
+            Set-SmtpMigrationNoticeLogo -Path $kept
+            $script:AppSettings.NoticeLogo = $kept
+        }
+        else {
+            Set-SmtpMigrationNoticeLogo
+            $script:AppSettings.NoticeLogo = ''
+        }
+        if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }
+        return $true
+    }
+    catch { Show-Error "The logo could not be used. $($_.Exception.Message)"; return $false }
+}
+
+function Restore-NoticeLogo {
+    # At startup: the logo remembered from last time, if its file is still there.
+    $kept = [string]$script:AppSettings.NoticeLogo
+    if (-not $kept -or -not (Test-Path -LiteralPath $kept)) { return }
+    try { Set-SmtpMigrationNoticeLogo -Path $kept } catch { Write-Log "Notice logo: $($_.Exception.Message)" }
 }
 
 function Show-NoticeOptions {
@@ -958,6 +1097,8 @@ function Show-NoticeOptions {
     $layout.Margin = '20'
     $root = New-Object System.Windows.Controls.StackPanel
     [System.Windows.Controls.DockPanel]::SetDock($root, 'Top')
+    # The fields keep a readable width when the window is made very wide.
+    $root.MaxWidth = 760; $root.HorizontalAlignment = 'Left'
     [void]$layout.Children.Add($root)
     [void]$root.Children.Add((New-GuiText -Value 'User notice' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
     [void]$root.Children.Add((New-GuiText -Value "Each person's name, old and new address and sign-in change are filled in from the check. Add the details below; leave any blank to keep the wording general." -Brush 'B.Muted' -Space '0,0,0,12'))
@@ -990,10 +1131,8 @@ function Show-NoticeOptions {
     $st.TimeBox = $timeBox
     [void]$quick.Children.Add($timeBox)
     [void]$root.Children.Add($quick)
-    $calendar = New-Object System.Windows.Controls.Calendar
-    $calendar.HorizontalAlignment = 'Left'; $calendar.Margin = '0,0,0,6'; $calendar.Visibility = 'Collapsed'; $calendar.Tag = $st
-    $st.Calendar = $calendar
-    [void]$root.Children.Add($calendar)
+    # The calendar opens over the window, so nothing below moves.
+    [void]$root.Children.Add((New-NoticeCalendarPopup $st))
     [void]$root.Children.Add((New-GuiText -Value 'Extra words about the time (optional, for example: after 6 pm, or: over the weekend)' -Brush 'B.Muted' -Space '0,2,0,4'))
     $noteBox = New-Object System.Windows.Controls.TextBox
     $noteBox.Tag = $st; $st.NoteBox = $noteBox
@@ -1011,6 +1150,27 @@ function Show-NoticeOptions {
     $orgBox.Text = [string]$script:AppSettings.ReportOrganization
     $orgBox.Tag = $st; $st.OrgBox = $orgBox
     [void]$root.Children.Add($orgBox)
+
+    # Logo: optional, shown at the top of the email and carried inside it.
+    [void]$root.Children.Add((New-GuiText -Value 'Logo' -Space '0,10,0,4'))
+    $logoRow = New-Object System.Windows.Controls.WrapPanel
+    $logoPick = New-Object System.Windows.Controls.Button
+    $logoPick.Content = 'Choose a logo...'; $logoPick.Margin = '0,0,8,0'; $logoPick.Tag = $st
+    $logoPick.ToolTip = 'A PNG or JPG picture. It is made small enough for email and remembered for next time.'
+    $logoRemove = New-Object System.Windows.Controls.Button
+    $logoRemove.Content = 'Remove'; $logoRemove.Margin = '0,0,12,0'; $logoRemove.Tag = $st
+    $logoFrame = New-Object System.Windows.Controls.Border
+    $logoFrame.Background = [System.Windows.Media.Brushes]::White
+    $logoFrame.BorderBrush = Get-Brush 'B.Line'; $logoFrame.BorderThickness = '1'; $logoFrame.CornerRadius = '4'; $logoFrame.Padding = '6,3'; $logoFrame.Margin = '0,0,12,0'
+    $logoImage = New-Object System.Windows.Controls.Image
+    $logoImage.MaxHeight = 30; $logoImage.MaxWidth = 120; $logoImage.Stretch = 'Uniform'
+    $logoFrame.Child = $logoImage
+    $logoText = New-GuiText -Value '' -Brush 'B.Muted'
+    $logoText.VerticalAlignment = 'Center'
+    $st.LogoPick = $logoPick; $st.LogoRemove = $logoRemove; $st.LogoImage = $logoImage; $st.LogoFrame = $logoFrame; $st.LogoText = $logoText
+    foreach ($c in @($logoPick, $logoRemove, $logoFrame, $logoText)) { [void]$logoRow.Children.Add($c) }
+    [void]$root.Children.Add($logoRow)
+    Set-NoticeLogoView $st
 
     # Preview: the designed email as people will see it, and the plain-text version.
     $head = New-Object System.Windows.Controls.DockPanel
@@ -1071,17 +1231,17 @@ function Show-NoticeOptions {
         })
     $st.ClearButton.Add_Click({ param($src, $e) Set-NoticeOptionsDate -St $src.Tag -Date $null -Time $null })
     $st.PickButton.Add_Click({ param($src, $e)
-            $cal = $src.Tag.Calendar
-            $open = ($cal.Visibility -ne 'Visible')
-            $cal.Visibility = $(if ($open) { 'Visible' } else { 'Collapsed' })
-            $src.Content = $(if ($open) { 'Hide calendar' } else { 'Calendar...' })
+            $s = $src.Tag
+            if (([DateTime]::UtcNow - [DateTime]$s.PopupClosed).TotalMilliseconds -lt 250) { return }
+            if ($null -ne $s.Date) { $s.Month = (Get-Date -Year ([datetime]$s.Date).Year -Month ([datetime]$s.Date).Month -Day 1).Date }
+            Update-NoticeCalendar $s
+            $s.Popup.IsOpen = $true
         })
-    $calendar.Add_SelectedDatesChanged({ param($src, $e)
-            if ($src.Tag.Busy) { return }
-            # A calendar keeps the mouse after a click; give it back so the next click works.
-            [void][System.Windows.Input.Mouse]::Capture($null)
-            Set-NoticeOptionsDate -St $src.Tag -Date $src.SelectedDate -KeepTime
+    $logoPick.Add_Click({ param($src, $e)
+            $file = Select-File -Filter 'Pictures (*.png;*.jpg;*.jpeg;*.gif;*.bmp)|*.png;*.jpg;*.jpeg;*.gif;*.bmp|All files (*.*)|*.*' -Title 'Choose a logo for the notice'
+            if ($file -and (Set-NoticeLogo -Path $file)) { Set-NoticeLogoView $src.Tag; Update-NoticeOptionsView $src.Tag }
         })
+    $logoRemove.Add_Click({ param($src, $e) if (Set-NoticeLogo) { Set-NoticeLogoView $src.Tag; Update-NoticeOptionsView $src.Tag } })
     $timeBox.Add_SelectionChanged({ param($src, $e)
             if ($src.Tag.Busy) { return }
             $picked = $src.SelectedItem
