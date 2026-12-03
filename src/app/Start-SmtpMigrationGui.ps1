@@ -214,6 +214,36 @@ catch { }
       <Setter Property="Foreground" Value="{DynamicResource B.AccentText}"/>
     </Style>
 
+    <!-- A small round button: the "?" that opens the guide, and icons on a field. -->
+    <Style x:Key="RoundIcon" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource B.AccentText}"/>
+      <Setter Property="Background" Value="{DynamicResource B.Surface2}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource B.Line}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Width" Value="24"/>
+      <Setter Property="Height" Value="24"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="12">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.Hover}"/><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderThickness" Value="2"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter Property="Foreground" Value="{DynamicResource B.OnAccent}"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.45"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style TargetType="TextBox">
       <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
       <Setter Property="Background" Value="{DynamicResource B.Input}"/>
@@ -612,7 +642,7 @@ catch { }
               <Border x:Name="AdCard" Style="{StaticResource Card}" Grid.Column="0" Grid.Row="0">
                 <StackPanel>
                   <DockPanel>
-                    <Button x:Name="HelpTipConnect" Tag="connect" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Top" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                    <Button x:Name="HelpTipConnect" Tag="connect" DockPanel.Dock="Right" Content="?" Style="{StaticResource RoundIcon}" Margin="8,0,0,0" VerticalAlignment="Top" ToolTip="Show the guide for this part"/>
                     <TextBlock Style="{StaticResource CardTitle}" Text="Active Directory (on-premises, synced accounts)"/>
                   </DockPanel>
                   <WrapPanel>
@@ -712,7 +742,7 @@ catch { }
               <Border x:Name="Step2Card" Style="{StaticResource Card}" Grid.Column="0" Grid.Row="0">
                 <StackPanel>
                   <DockPanel Margin="0,0,0,6">
-                    <Button x:Name="HelpTipChange" Tag="change" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                    <Button x:Name="HelpTipChange" Tag="change" DockPanel.Dock="Right" Content="?" Style="{StaticResource RoundIcon}" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Show the guide for this part"/>
                     <TextBlock Style="{StaticResource Step}" Text="STEP 2" VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <TextBlock Style="{StaticResource CardTitle}" Text="What to change" VerticalAlignment="Center" Margin="0"/>
                   </DockPanel>
@@ -787,13 +817,12 @@ catch { }
               <Border x:Name="Step3Card" Style="{StaticResource Card}" Grid.Column="2" Grid.Row="0">
                 <StackPanel>
                   <DockPanel Margin="0,0,0,6">
-                    <Button x:Name="HelpTipAccounts" Tag="accounts" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
-                    <Button x:Name="BatchesButton" DockPanel.Dock="Right" Content="Batches..." Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Saved batches: choose one and check it, see which are done, run the next one or run failures again. Make batches with 'Save batch files...' under the list after a check."/>
+                    <Button x:Name="HelpTipAccounts" Tag="accounts" DockPanel.Dock="Right" Content="?" Style="{StaticResource RoundIcon}" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Show the guide for this part"/>
                     <TextBlock Style="{StaticResource Step}" Text="STEP 3" VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <TextBlock Style="{StaticResource CardTitle}" Text="Which accounts" VerticalAlignment="Center" Margin="0"/>
                   </DockPanel>
                   <DockPanel>
-                    <Button x:Name="NamesExpandButton" DockPanel.Dock="Right" Content="Expand..." Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Opens the list in a large window with line numbers and a count. You can also drag the handle under the box to make it taller."/>
+                    <Button x:Name="BatchesButton" DockPanel.Dock="Right" Content="Batches..." Padding="12,2" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Saved batches: choose one and check it, see which are done, run the next one or run failures again. Make batches with 'Save batch files...' under the list after a check."/>
                     <WrapPanel>
                       <RadioButton GroupName="Source" x:Name="UseCsvRadio" Content="From a CSV list" IsChecked="True"/>
                       <RadioButton GroupName="Source" x:Name="UseListRadio" Content="Type or paste names"/>
@@ -809,8 +838,13 @@ catch { }
                                Text="One column is enough: Username, LogonName, SamAccountName, GroupName or EmailAddress. Optional: Migrate, NewEmailAddress."
                                ToolTip="Optional columns: Migrate (Yes/No) leaves rows out; NewEmailAddress gives someone a specific new address. Not sure? Save the sample CSV and fill it in."/>
                   </StackPanel>
-                  <TextBox x:Name="IdentityListBox" Visibility="Collapsed" AcceptsReturn="True" Height="76" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0"
+                  <Grid>
+                    <TextBox x:Name="IdentityListBox" Visibility="Collapsed" AcceptsReturn="True" Height="76" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0"
                            ToolTip="One per line: logon name, display name, group name or email address. Lines starting with # are ignored."/>
+                    <Button x:Name="NamesExpandButton" Style="{StaticResource RoundIcon}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,9,24,0" Visibility="Collapsed" ToolTip="Opens the list in a large window with line numbers and a count. You can also drag the handle under the box to make it taller.">
+                      <Path Width="11" Height="11" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M9,2 H14 V7 M14,2 L9,7 M7,14 H2 V9 M2,14 L7,9"/>
+                    </Button>
+                  </Grid>
                   <Thumb x:Name="NamesSizer" Style="{StaticResource Grip}" Margin="0,0,0,-4" Visibility="Collapsed" ToolTip="Drag to make the box taller or shorter. Double-click to reset."/>
                   <TextBlock Text="Or find everyone on the old domain, optionally only in one OU or group:" Style="{StaticResource Hint}" Margin="0,6,0,4"/>
                   <DockPanel Margin="0,2,0,2">
@@ -832,13 +866,13 @@ catch { }
           </ScrollViewer>
 
           <!-- Drag to give steps 2 and 3 more or less room (shown while they are open above a list). -->
-          <Thumb x:Name="SetupSizer" Grid.Row="1" Style="{StaticResource Grip}" Margin="0,-6,0,2" Visibility="Collapsed" ToolTip="Drag to share the height between the settings and the list. Double-click to reset."/>
+          <Thumb x:Name="SetupSizer" Grid.Row="1" Style="{StaticResource Grip}" Margin="0,-6,0,2" ToolTip="Drag to share the height between the settings and the area below. Double-click to reset."/>
 
           <DockPanel x:Name="CheckBar" Grid.Row="2" Margin="0,0,0,8">
             <Button x:Name="PreflightButton" DockPanel.Dock="Left" Content="Step 4: Check (no changes)" Style="{StaticResource Primary}" VerticalAlignment="Top"/>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
-              <Button x:Name="SetupHideButton" Content="Hide settings" Style="{StaticResource Quiet}" Margin="4,0,0,0" Visibility="Collapsed" ToolTip="Fold steps 2 and 3 away to give the list more room"/>
-              <Button x:Name="HelpTipCheck" Tag="check" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="4,0,0,0" FontWeight="SemiBold" ToolTip="Show the guide for the check"/>
+              <Button x:Name="SetupHideButton" Content="Hide settings" Style="{StaticResource Quiet}" Margin="4,0,0,0" Visibility="Collapsed" ToolTip="Fold steps 2 and 3 to one line to give the list more room"/>
+              <Button x:Name="HelpTipCheck" Tag="check" Content="?" Style="{StaticResource RoundIcon}" Margin="4,0,0,0" ToolTip="Show the guide for the check"/>
             </StackPanel>
             <WrapPanel VerticalAlignment="Center" Margin="4,0,0,0">
               <ComboBox x:Name="FilterBox" Width="104" SelectedIndex="0" Margin="4,0,10,0" ToolTip="Show every account, or only one group. The coloured counts beside this do the same with one click.">
@@ -948,13 +982,14 @@ catch { }
             <Button x:Name="OpenFolderButton" Content="Open folder" Margin="0,0,8,6" ToolTip="Opens this run's folder with its backup and reports"/>
             <Button x:Name="BatchListButton" Content="Batches..." Margin="0,0,8,6" ToolTip="Saved batches: choose one and check it, see which are done, run the next one or run failures again"/>
             <Button x:Name="FixButton" Content="How to fix..." Margin="0,0,8,6" IsEnabled="False" ToolTip="Explains in plain words why the selected row is skipped or failed, and how to fix it. You can also double-click a row."/>
-            <Button x:Name="HelpTipPilot" Tag="pilot" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="0,0,8,6" FontWeight="SemiBold" ToolTip="Show the guide for pilots, batches and reports"/>
+            <Button x:Name="HelpTipPilot" Tag="pilot" Content="?" Style="{StaticResource RoundIcon}" Margin="0,0,8,6" ToolTip="Show the guide for pilots, batches and reports"/>
           </WrapPanel>
 
+          <Thumb x:Name="Step5Sizer" Grid.Row="5" Style="{StaticResource Grip}" VerticalAlignment="Top" Margin="0,-8,0,0" Panel.ZIndex="5" ToolTip="Drag down to fold Step 5 to one line, drag up to open it again. Double-click to switch."/>
           <Border x:Name="Step5Card" Grid.Row="5" Style="{StaticResource Card}" Padding="16,8" Margin="0,4,0,8">
             <StackPanel>
               <DockPanel>
-                <Button x:Name="HelpTipApply" Tag="apply" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                <Button x:Name="HelpTipApply" Tag="apply" DockPanel.Dock="Right" Content="?" Style="{StaticResource RoundIcon}" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Show the guide for this part"/>
                 <TextBlock DockPanel.Dock="Left" Style="{StaticResource Step}" Text="STEP 5" VerticalAlignment="Center" Margin="0,0,10,0"/>
                 <TextBlock DockPanel.Dock="Left" Style="{StaticResource CardTitle}" Text="Apply, then sync" VerticalAlignment="Center" Margin="0,0,18,0"/>
                 <StackPanel x:Name="ApplyTypedPanel" DockPanel.Dock="Left" Style="{StaticResource Field}">
@@ -965,7 +1000,7 @@ catch { }
                 <Button x:Name="ApplyButton" DockPanel.Dock="Left" Content="Apply changes" Style="{StaticResource Primary}" IsEnabled="False" Margin="0,4,12,4"/>
                 <TextBlock x:Name="ApplyHint" Style="{StaticResource Hint}" Text="Run the check first."/>
               </DockPanel>
-              <WrapPanel>
+              <WrapPanel x:Name="Step5Extra">
                 <StackPanel Style="{StaticResource Field}">
                   <TextBlock Style="{StaticResource Label}" Text="Entra Connect sync server"/>
                   <TextBox x:Name="SyncServerBox" MinWidth="200" ToolTip="The server running Microsoft Entra Connect (Azure AD Connect). Leave blank if it is this computer."/>
@@ -983,7 +1018,7 @@ catch { }
       <!-- ================================================================ REPORTS AND TOOLS -->
       <TabItem Header="Reports and tools">
         <Grid>
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="160"/></Grid.RowDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="160"/></Grid.RowDefinitions>
           <ScrollViewer x:Name="ToolsScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="440">
             <StackPanel>
               <Border Style="{StaticResource Card}">
@@ -1002,7 +1037,7 @@ catch { }
               <Border Style="{StaticResource Card}">
                 <StackPanel>
                   <DockPanel>
-                    <Button x:Name="HelpTipReports" Tag="reports" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Top" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                    <Button x:Name="HelpTipReports" Tag="reports" DockPanel.Dock="Right" Content="?" Style="{StaticResource RoundIcon}" Margin="8,0,0,0" VerticalAlignment="Top" ToolTip="Show the guide for this part"/>
                     <TextBlock Style="{StaticResource CardTitle}" Text="Reports (read-only, saved as CSV)"/>
                   </DockPanel>
                   <WrapPanel>
@@ -1070,8 +1105,9 @@ catch { }
               </Border>
             </StackPanel>
           </ScrollViewer>
-          <TextBlock x:Name="ToolsSummaryText" Grid.Row="1" Margin="0,0,0,6" FontWeight="SemiBold" TextWrapping="Wrap"/>
-          <DataGrid x:Name="ToolsGrid" Grid.Row="2" AutoGenerateColumns="True" RowStyle="{StaticResource StatusRows}" Margin="0,0,0,12"/>
+          <Thumb x:Name="ToolsSizer" Grid.Row="1" Style="{StaticResource Grip}" Margin="0,0,0,4" ToolTip="Drag to share the height between the tools and the results. Double-click to reset."/>
+          <TextBlock x:Name="ToolsSummaryText" Grid.Row="2" Margin="0,0,0,6" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <DataGrid x:Name="ToolsGrid" Grid.Row="3" AutoGenerateColumns="True" RowStyle="{StaticResource StatusRows}" Margin="0,0,0,12"/>
         </Grid>
       </TabItem>
 
@@ -1100,6 +1136,7 @@ catch { }
                 <DataGridTextColumn Header="Folder" Binding="{Binding Folder}" Width="220"/>
               </DataGrid.Columns>
             </DataGrid>
+            <Thumb x:Name="RunsSizer" Style="{StaticResource Grip}" Margin="0,2,0,-6" ToolTip="Drag to make the list of past runs taller or shorter. Double-click to reset."/>
           </StackPanel>
           <DockPanel Grid.Row="1" Margin="0,0,0,10">
             <TextBlock Style="{StaticResource Label}" Text="Backup file" DockPanel.Dock="Left"/>
@@ -1128,7 +1165,7 @@ catch { }
             <Button x:Name="RollbackButton" Content="Undo changes" Style="{StaticResource Primary}" Margin="0,4,12,4" IsEnabled="False"/>
             <Button x:Name="UndoCopyButton" Content="Copy rows" Margin="0,4,12,4" ToolTip="Copies the selected rows, or every row when none is selected"/>
             <Button x:Name="UndoReportButton" Content="Build a report..." Margin="0,4,12,4" ToolTip="Save the undo preview or the undo results as CSV or a printable page"/>
-            <Button x:Name="HelpTipUndo" Tag="undo" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="0,4,12,4" FontWeight="SemiBold" ToolTip="Show the guide for undoing a run"/>
+            <Button x:Name="HelpTipUndo" Tag="undo" Content="?" Style="{StaticResource RoundIcon}" Margin="0,4,12,4" ToolTip="Show the guide for undoing a run"/>
             <TextBlock x:Name="RollbackHint" Style="{StaticResource Hint}" Text="Preview a backup first."/>
           </WrapPanel>
         </Grid>
@@ -1149,6 +1186,10 @@ catch { }
                     <ComboBoxItem Content="Light" Tag="Light"/>
                     <ComboBoxItem Content="Dark" Tag="Dark"/>
                   </ComboBox>
+                </WrapPanel>
+                <WrapPanel Margin="0,10,0,0">
+                  <Button x:Name="ResetLayoutButton" Content="Reset layout" ToolTip="Puts every dragged size and folded section back to how the app first opens: the menu, steps 2 and 3, the box for names, Step 5, the activity log and the lists on the Reports and Undo pages"/>
+                  <TextBlock Style="{StaticResource Hint}" Text="Drag the grips between sections to resize them. Sizes are remembered."/>
                 </WrapPanel>
               </StackPanel>
             </Border>
@@ -1283,6 +1324,7 @@ $state = @{
     SyncServers     = $null
     SignInWarnings  = @()
     SetupCollapsed  = $false
+    SetupFolded     = $false
     NoticeOptions   = $null
     ThemeName    = 'Light'
     Closing      = $false
@@ -1390,7 +1432,7 @@ function Set-ResponsiveLayout {
     }
     Set-StepsSplit
     Set-MigrateLayout
-    $ui.ToolsScroll.MaxHeight = [Math]::Max(200, $h * 0.5)
+    if (Get-Command Set-PageSplits -ErrorAction SilentlyContinue) { Set-PageSplits } else { $ui.ToolsScroll.MaxHeight = [Math]::Max(200, $h * 0.5) }
     $ui.UpdateNoticeHost.Width = [Math]::Min(380, [Math]::Max(260, $w - 40))
 }
 
@@ -1508,13 +1550,17 @@ function Set-MigrateLayout {
     $script:InMigrateLayout = $true
     try {
         $hasPlan = [bool]$state.Preflight
-        $collapsed = $hasPlan -and [bool]$state.SetupCollapsed
+        # Folded after a check, or folded by hand before one. Every handle is there in every state.
+        $collapsed = [bool]$state.SetupCollapsed -and ($hasPlan -or [bool]$state.SetupFolded)
         $both = $hasPlan -and -not $collapsed
+        $setupFixed = [bool]($script:AppSettings.Layout -and $script:AppSettings.Layout.ContainsKey('SetupHeight'))
+        $step5Folded = ((Get-LayoutNumber 'Step5Folded' 0) -gt 0)
+        & $show $ui.Step5Extra (-not $step5Folded)
         $show = { param($element, [bool]$on) $v = $(if ($on) { 'Visible' } else { 'Collapsed' }); if ([string]$element.Visibility -ne $v) { $element.Visibility = $v } }
         & $show $ui.StepsScroll (-not $collapsed)
         & $show $ui.SetupSummaryBar $collapsed
-        & $show $ui.SetupHideButton $both
-        & $show $ui.SetupSizer $both
+        & $show $ui.SetupHideButton (-not $collapsed)
+        & $show $ui.SetupSizer (-not $collapsed)
         & $show $ui.PlanGrid $hasPlan
         & $show $ui.PlanActions $hasPlan
         if ($hasPlan) { & $show $ui.NoPlanHint $false }
@@ -1527,7 +1573,7 @@ function Set-MigrateLayout {
         $namesFixed = ($script:AppSettings.Layout -and $script:AppSettings.Layout.ContainsKey('NamesHeight'))
         $ui.IdentityListBox.Height = Get-NamesHeight
         $ui.MigrateGrid.UpdateLayout()
-        $fixed = [Math]::Max($ui.CheckBar.ActualHeight, 36) + 8 + [Math]::Max($ui.Step5Card.ActualHeight, 100) + 12 + $listMin
+        $fixed = [Math]::Max($ui.CheckBar.ActualHeight, 36) + 8 + [Math]::Max($ui.Step5Card.ActualHeight, $(if ($step5Folded) { 44 } else { 100 })) + 12 + $listMin
         if ($hasPlan) { $fixed += [Math]::Max($ui.PlanActions.ActualHeight, 40) + 8 }
         $room = $view - $fixed
         if ($collapsed) {
@@ -1536,12 +1582,14 @@ function Set-MigrateLayout {
         else {
             $content = $ui.StepsGrid.ActualHeight
             if ($content -le 0) { $content = 340 }
-            if ($both) {
+            if (-not $hasPlan) { $room -= 8 }
+            if ($both -or $setupFixed) {
                 # Whole by default (the page scrolls if the window is short); smaller if dragged smaller.
                 $height = [Math]::Min($content, [Math]::Max(120, (Get-LayoutNumber 'SetupHeight' $content)))
                 $ui.StepsScroll.MaxHeight = [double]::PositiveInfinity
                 $ui.StepsScroll.Height = $height
                 $need = $fixed + $height + 12
+                if (-not $hasPlan) { & $show $ui.NoPlanHint (($view - $need) -ge 64) }
             }
             else {
                 # Nothing to list yet: the box for names takes spare height instead of an empty area.
@@ -1553,7 +1601,7 @@ function Set-MigrateLayout {
                 $max = [Math]::Max(180, $room)
                 $ui.StepsScroll.Height = [double]::NaN
                 $ui.StepsScroll.MaxHeight = $max
-                $need = $fixed + [Math]::Min($content, $max)
+                $need = $fixed + 8 + [Math]::Min($content, $max)
                 # The "run the check" hint only when there is spare room for it.
                 & $show $ui.NoPlanHint (($view - $need) -ge 64)
             }
@@ -3297,8 +3345,8 @@ function Invoke-SmokeAndScreenshots {
                 # between the menu and the page, between steps 2 and 3, under the box for names,
                 # between the settings and the list, and above the activity log.
                 $sideSizer = Get-TabPart 'SideSizer'
-                $grips = @($ui.SetupSizer, $ui.StepsGap, $ui.NamesSizer, $ui.LogSizer, $sideSizer)
-                $gripsOk = (@($grips | Where-Object { $_ -and $_.ToolTip -and ([string]$_.Cursor -match '^Size') }).Count -eq 5)
+                $grips = @($ui.SetupSizer, $ui.StepsGap, $ui.NamesSizer, $ui.LogSizer, $sideSizer, $ui.Step5Sizer, $ui.ToolsSizer, $ui.RunsSizer)
+                $gripsOk = (@($grips | Where-Object { $_ -and $_.ToolTip -and ([string]$_.Cursor -match '^Size') }).Count -eq 8)
                 $gripsShown = [bool]($sideSizer -and $sideSizer.IsVisible -and $ui.SetupSizer.IsVisible -and $ui.StepsGap.IsVisible -and $ui.NamesSizer.IsVisible -and $ui.NamesExpandButton.IsVisible -and $ui.SetupSizer.ActualHeight -ge 10 -and $ui.StepsGap.ActualWidth -ge 10)
                 $namesBefore = $ui.IdentityListBox.ActualHeight
                 $ui.NamesSizer.RaiseEvent((New-Object System.Windows.Controls.Primitives.DragDeltaEventArgs 0, 40))
@@ -3319,11 +3367,26 @@ function Invoke-SmokeAndScreenshots {
                 Set-ReasonWidth; $ui.PlanGrid.UpdateLayout()
                 $listColumns = @($ui.PlanGrid.Columns | Where-Object { [string]$_.Visibility -eq 'Visible' })
                 $reasonFills = (@($listColumns | Where-Object { [string]$_.Header -eq 'Reason' })[0].ActualWidth -ge 279 -and @($listColumns | Where-Object { [string]$_.Header -eq 'Input' })[0].ActualWidth -ge 209 -and @($listColumns | Where-Object { [string]$_.Header -eq 'Name' })[0].ActualWidth -ge 149)
-                $log.Add("Drag handles: all five have a grip, cursor and tooltip $gripsOk, shown $gripsShown, names box $([int]$namesBefore) then $([int]$namesAfter) after a 40 px drag, step 2 dragged to $([int]$step2Dragged), menu dragged to $([int]$menuDragged) and back to $([int]$menuBack), large editor $editorOk, list columns keep their width and the reason column fills $reasonFills")
+                $log.Add("Drag handles: all eight have a grip, cursor and tooltip $gripsOk, shown $gripsShown, names box $([int]$namesBefore) then $([int]$namesAfter) after a 40 px drag, step 2 dragged to $([int]$step2Dragged), menu dragged to $([int]$menuDragged) and back to $([int]$menuBack), large editor $editorOk, list columns keep their width and the reason column fills $reasonFills")
                 if (-not ($gripsOk -and $gripsShown -and [Math]::Abs($namesAfter - $namesBefore - 40) -le 2 -and [Math]::Abs($step2Dragged - 420) -le 2 -and [Math]::Abs($menuDragged - 260) -le 2 -and [Math]::Abs($menuBack - 210) -le 2 -and $editorOk -and $reasonFills)) { $ok = $false; $log.Add('A drag handle, the large editor for names or the list columns are not as expected.') }
                 $keptPlan = $state.Preflight
                 $state.Preflight = $null
                 $beforeCheck = & $fits 'before a check' @($ui.Step2Card, $ui.Step3Card, $ui.PreflightButton, $ui.Step5Card, $ui.ApplyButton, $ui.SyncButton) $false
+                # Every section can be resized or folded before the first check too, and Reset layout undoes it all.
+                $startGrips = [bool]($ui.SetupSizer.IsVisible -and $ui.SetupHideButton.IsVisible -and $ui.Step5Sizer.IsVisible -and $ui.StepsGap.IsVisible)
+                $stepsWhole = $ui.StepsScroll.ActualHeight
+                $ui.SetupSizer.RaiseEvent((New-Object System.Windows.Controls.Primitives.DragDeltaEventArgs 0, -90)); $ui.MigrateGrid.UpdateLayout()
+                $stepsDragged = $ui.StepsScroll.ActualHeight
+                $ui.SetupHideButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent))); $ui.MigrateGrid.UpdateLayout()
+                $foldedStart = [bool]($ui.SetupSummaryBar.IsVisible -and -not $ui.StepsScroll.IsVisible)
+                $ui.Step5Sizer.RaiseEvent((New-Object System.Windows.Controls.Primitives.DragCompletedEventArgs 0, 20, $false)); $ui.MigrateGrid.UpdateLayout()
+                $step5Folded = [bool](-not $ui.Step5Extra.IsVisible -and $ui.ApplyButton.IsVisible)
+                Set-LayoutNumber 'ToolsHeight' 150; Set-LayoutNumber 'RunsHeight' 240; Set-PageSplits
+                $pagesSized = ([int]$ui.ToolsScroll.Height -eq 150 -and [int]$ui.RunsGrid.Height -eq 240)
+                $ui.ResetLayoutButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent))); $ui.MigrateGrid.UpdateLayout(); Update-Ui
+                $resetOk = [bool]($script:AppSettings.Layout.Count -eq 0 -and $ui.StepsScroll.IsVisible -and $ui.Step5Extra.IsVisible -and [Math]::Abs($ui.StepsScroll.ActualHeight - $stepsWhole) -le 2 -and [int]$ui.RunsGrid.Height -eq 158 -and [double]::IsNaN($ui.ToolsScroll.Height))
+                $log.Add("Adjustable from the start: handles and fold button shown before a check $startGrips, steps $([int]$stepsWhole) then $([int]$stepsDragged) after a 90 px drag, folded by hand $foldedStart, Step 5 folded $step5Folded, Reports and Undo sized $pagesSized, Reset layout puts it all back $resetOk")
+                if (-not ($startGrips -and $stepsDragged -lt $stepsWhole - 60 -and $foldedStart -and $step5Folded -and $pagesSized -and $resetOk)) { $ok = $false; $log.Add('A section cannot be adjusted before the first check, or Reset layout did not undo it.') }
                 $sideBySide = ([System.Windows.Controls.Grid]::GetRow($ui.Step3Card) -eq 0)
                 Save-WindowImage (Join-Path $ScreenshotDir 'fit-1280x768-settings.png')
                 $state.Preflight = $keptPlan
@@ -4053,8 +4116,42 @@ $ui.LogToggle.Add_Click({
     })
 $ui.ThemeLightButton.Add_Click({ Select-AppTheme 'Light' })
 # Sections: fold, unfold and drag to resize. Sizes are remembered (Settings file, "Layout").
-$ui.SetupShowButton.Add_Click({ $state.SetupCollapsed = $false; Set-MigrateLayout })
-$ui.SetupHideButton.Add_Click({ $state.SetupCollapsed = $true; Set-MigrateLayout })
+$ui.SetupShowButton.Add_Click({ $state.SetupCollapsed = $false; $state.SetupFolded = $false; Set-MigrateLayout })
+$ui.SetupHideButton.Add_Click({ $state.SetupCollapsed = $true; $state.SetupFolded = $true; Set-MigrateLayout })
+function Set-Step5Folded {
+    param([bool]$Folded)
+    if ($Folded) { Set-LayoutNumber 'Step5Folded' 1 -Save }
+    else { if ($script:AppSettings.Layout) { $script:AppSettings.Layout.Remove('Step5Folded') }; if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings } }
+    Set-MigrateLayout
+}
+$ui.Step5Sizer.Add_DragCompleted({
+        param($src, $e)
+        if ($e.VerticalChange -gt 6) { Set-Step5Folded $true } elseif ($e.VerticalChange -lt -6) { Set-Step5Folded $false }
+    })
+$ui.Step5Sizer.Add_MouseDoubleClick({ Set-Step5Folded (-not ((Get-LayoutNumber 'Step5Folded' 0) -gt 0)) })
+function Set-PageSplits {
+    # Reports and Undo pages: the remembered height of the top part of each.
+    $h = $window.ActualHeight
+    $tools = Get-LayoutNumber 'ToolsHeight' 0
+    if ($tools -gt 0) { $ui.ToolsScroll.MaxHeight = [double]::PositiveInfinity; $ui.ToolsScroll.Height = [Math]::Max(80, [Math]::Min($tools, [Math]::Max(120, $h - 320))) }
+    else { $ui.ToolsScroll.Height = [double]::NaN; $ui.ToolsScroll.MaxHeight = [Math]::Max(200, $h * 0.5) }
+    $ui.RunsGrid.Height = [Math]::Max(70, [Math]::Min((Get-LayoutNumber 'RunsHeight' 158), [Math]::Max(100, $h - 420)))
+}
+$ui.ToolsSizer.Add_DragDelta({ param($src, $e) Set-LayoutNumber 'ToolsHeight' ([Math]::Max(80, $ui.ToolsScroll.ActualHeight + $e.VerticalChange)); Set-PageSplits })
+$ui.ToolsSizer.Add_DragCompleted({ Set-LayoutNumber 'ToolsHeight' ([Math]::Max(80, $ui.ToolsScroll.ActualHeight)) -Save })
+$ui.ToolsSizer.Add_MouseDoubleClick({ $script:AppSettings.Layout.Remove('ToolsHeight'); if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }; Set-PageSplits })
+$ui.RunsSizer.Add_DragDelta({ param($src, $e) Set-LayoutNumber 'RunsHeight' ([Math]::Max(70, $ui.RunsGrid.ActualHeight + $e.VerticalChange)); Set-PageSplits })
+$ui.RunsSizer.Add_DragCompleted({ Set-LayoutNumber 'RunsHeight' ([Math]::Max(70, $ui.RunsGrid.ActualHeight)) -Save })
+$ui.RunsSizer.Add_MouseDoubleClick({ $script:AppSettings.Layout.Remove('RunsHeight'); if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }; Set-PageSplits })
+$ui.ResetLayoutButton.Add_Click({
+        # Every dragged size and fold goes back to how the app first opens.
+        $script:AppSettings.Layout = @{}
+        $state.SetupFolded = $false
+        if (-not $state.Preflight) { $state.SetupCollapsed = $false }
+        if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }
+        Set-ResponsiveLayout; Set-LogHeight
+        Set-Status 'The layout is back to how it first opens.' 0
+    })
 $ui.MigrateScroll.Add_SizeChanged({ Set-MigrateLayout })
 $ui.SetupSizer.Add_DragDelta({
         param($src, $e)
