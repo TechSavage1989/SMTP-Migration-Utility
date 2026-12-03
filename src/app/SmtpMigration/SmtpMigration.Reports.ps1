@@ -125,6 +125,9 @@ function Invoke-MigExCmd {
     $splat = @{}
     foreach ($k in $Parameters.Keys) { $splat[$k] = $Parameters[$k] }
     $splat['ErrorAction'] = 'Stop'
+    # The app has no console, so a hidden "Are you sure?" prompt would hang it. Every change
+    # has already been confirmed in the window.
+    if ($Name -like 'Set-*' -and $command.Parameters -and $command.Parameters.ContainsKey('Confirm')) { $splat['Confirm'] = $false }
     & $command @splat
 }
 

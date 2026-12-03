@@ -702,7 +702,9 @@ function ConvertTo-MigOpathValue {
 function Get-MigCloudUpn {
     param([string]$Identity, [string]$RecipientTypeDetails)
     if ((Get-MigCloudClass -RecipientTypeDetails $RecipientTypeDetails) -ne 'user') { return $null }
-    try { return [string](Get-User -Identity $Identity -ErrorAction Stop).UserPrincipalName } catch { return $null }
+    # A failed read must surface as an error. Returning "no sign-in name" here would let a run
+    # change a sign-in name that was never saved in the backup.
+    return [string](Get-User -Identity $Identity -ErrorAction Stop).UserPrincipalName
 }
 
 function Get-MigCloudSetCommand {
@@ -881,11 +883,14 @@ function Set-MigProxyAndMail {
     if ($Directory -eq 'AD') {
         $entry = Get-MigAdEntryByGuid -ObjectGUID $ObjectGUID
         try {
+            # One replace per attribute, sent together. An attribute that is already empty is not
+            # cleared again, because some domain controllers reject removing a missing attribute.
             $proxyProp = $entry.psbase.Properties['proxyAddresses']
-            $proxyProp.Clear()
             if ($target.Count -gt 0) { $proxyProp.Value = [object[]]$target }
+            elseif ($proxyProp.Count -gt 0) { $proxyProp.Clear() }
             $mailProp = $entry.psbase.Properties['mail']
-            if ([string]::IsNullOrWhiteSpace($Mail)) { $mailProp.Clear() } else { $mailProp.Value = $Mail }
+            if (-not [string]::IsNullOrWhiteSpace($Mail)) { $mailProp.Value = $Mail }
+            elseif ($mailProp.Count -gt 0) { $mailProp.Clear() }
             $entry.psbase.CommitChanges()
         }
         finally { $entry.Dispose() }
@@ -904,16 +909,16 @@ function Set-MigProxyAndMail {
     $removes = @($currentSmtp | Where-Object { $targetSmtp -inotcontains $_ } | ForEach-Object { "smtp:$_" })
 
     if ($adds.Count -gt 0) {
-        $splat = @{ Identity = $ObjectGUID; EmailAddresses = @{ Add = $adds }; ErrorAction = 'Stop' } + $cmd.Extra
+        $splat = @{ Identity = $ObjectGUID; EmailAddresses = @{ Add = $adds }; ErrorAction = 'Stop'; Confirm = $false } + $cmd.Extra
         & $cmd.Command @splat
     }
     if ($current.mail -cne $targetPrimary[0]) {
-        $splat = @{ Identity = $ObjectGUID; ErrorAction = 'Stop' } + $cmd.Extra
+        $splat = @{ Identity = $ObjectGUID; ErrorAction = 'Stop'; Confirm = $false } + $cmd.Extra
         $splat[$cmd.PrimaryParam] = $targetPrimary[0]
         & $cmd.Command @splat
     }
     if ($removes.Count -gt 0) {
-        $splat = @{ Identity = $ObjectGUID; EmailAddresses = @{ Remove = $removes }; ErrorAction = 'Stop' } + $cmd.Extra
+        $splat = @{ Identity = $ObjectGUID; EmailAddresses = @{ Remove = $removes }; ErrorAction = 'Stop'; Confirm = $false } + $cmd.Extra
         & $cmd.Command @splat
     }
 }
@@ -921,14 +926,17 @@ function Set-MigProxyAndMail {
 function Set-MigUpn {
     param(
         [Parameter(Mandatory = $true)][string]$ObjectGUID,
-        [Parameter(Mandatory = $true)][string]$UserPrincipalName,
+        # Empty clears the sign-in name (AD only; used when undoing a run on an account that had none).
+        [Parameter(Mandatory = $true)][AllowEmptyString()][AllowNull()][string]$UserPrincipalName,
         [ValidateSet('AD', 'EXO')][string]$Directory = 'AD'
     )
     Assert-MigConnected -Directory $Directory
+    $clear = [string]::IsNullOrWhiteSpace($UserPrincipalName)
+    if ($clear -and $Directory -ne 'AD') { throw 'A sign-in name (UPN) cannot be cleared in Exchange Online.' }
 
     if ($script:Fake) {
         Test-MigFakeFailure -ObjectGUID $ObjectGUID -Stage Upn
-        (Get-MigFakeStoreObject -ObjectGUID $ObjectGUID).UserPrincipalName = $UserPrincipalName
+        (Get-MigFakeStoreObject -ObjectGUID $ObjectGUID).UserPrincipalName = $(if ($clear) { $null } else { $UserPrincipalName })
         $script:Fake.WriteCount++
         return
     }
@@ -936,7 +944,9 @@ function Set-MigUpn {
     if ($Directory -eq 'AD') {
         $entry = Get-MigAdEntryByGuid -ObjectGUID $ObjectGUID
         try {
-            $entry.psbase.Properties['userPrincipalName'].Value = $UserPrincipalName
+            $upnProp = $entry.psbase.Properties['userPrincipalName']
+            if (-not $clear) { $upnProp.Value = $UserPrincipalName }
+            elseif ($upnProp.Count -gt 0) { $upnProp.Clear() }
             $entry.psbase.CommitChanges()
         }
         finally { $entry.Dispose() }
@@ -945,10 +955,10 @@ function Set-MigUpn {
 
     $current = Get-MigObject -ObjectGUID $ObjectGUID -Directory EXO
     if ($current.RecipientTypeDetails -eq 'MailUser') {
-        Set-MailUser -Identity $ObjectGUID -MicrosoftOnlineServicesID $UserPrincipalName -ErrorAction Stop
+        Set-MailUser -Identity $ObjectGUID -MicrosoftOnlineServicesID $UserPrincipalName -ErrorAction Stop -Confirm:$false
     }
     elseif ($script:CloudMailboxTypes -contains $current.RecipientTypeDetails) {
-        Set-Mailbox -Identity $ObjectGUID -MicrosoftOnlineServicesID $UserPrincipalName -ErrorAction Stop
+        Set-Mailbox -Identity $ObjectGUID -MicrosoftOnlineServicesID $UserPrincipalName -ErrorAction Stop -Confirm:$false
     }
     else {
         throw "UPN changes are not supported for $($current.RecipientTypeDetails)."
@@ -976,7 +986,8 @@ function Set-MigTargetAddress {
     $entry = Get-MigAdEntryByGuid -ObjectGUID $ObjectGUID
     try {
         $prop = $entry.psbase.Properties['targetAddress']
-        if ([string]::IsNullOrWhiteSpace($TargetAddress)) { $prop.Clear() } else { $prop.Value = $TargetAddress }
+        if (-not [string]::IsNullOrWhiteSpace($TargetAddress)) { $prop.Value = $TargetAddress }
+        elseif ($prop.Count -gt 0) { $prop.Clear() }
         $entry.psbase.CommitChanges()
     }
     finally { $entry.Dispose() }

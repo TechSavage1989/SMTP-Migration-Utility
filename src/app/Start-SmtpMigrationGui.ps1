@@ -3079,10 +3079,10 @@ $ui.RunReportButton.Add_Click({
             $source = Get-ComboTag $ui.ReportSourceBox 'EXO'
             if (@('AdMailAccounts', 'AdGroupMembers', 'NameLookup') -contains $report) { $source = 'AD'; Connect-Ad -IfNeeded }
             if (@('SyncStatus', 'MailboxMoves') -contains $report) { $source = 'EXO' }
-            if ($report -eq 'NameLookup' -and (Get-ToolsList).Count -eq 0) { throw 'Type the names to look up in the list box first (one per line).' }
+            if ($report -eq 'NameLookup' -and @(Get-ToolsList).Count -eq 0) { throw 'Type the names to look up in the list box first (one per line).' }
             Write-Log "Report: $report ($source)..."
             $result = Export-SmtpMigrationReport -Report $report -Source $source -OutputRoot $ui.OutputBox.Text.Trim() -OldDomain (Get-OptionalDomain $ui.OldDomainBox.Text) -NewDomain (Get-OptionalDomain $ui.NewDomainBox.Text) `
-                -SearchBase $ui.LimitOuBox.Text.Trim() -Identities (Get-ToolsList) -IncludeStatistics:([bool]$ui.IncludeStatsBox.IsChecked) -OnProgress $progressCallback
+                -SearchBase $ui.LimitOuBox.Text.Trim() -Identities @(Get-ToolsList) -IncludeStatistics:([bool]$ui.IncludeStatsBox.IsChecked) -OnProgress $progressCallback
             $state.Report = $result
             Show-ToolsRows -Rows $result.Rows -Summary $result.Summary
             Write-Log "Report saved in $($result.Folder): $($result.Summary)"
@@ -3097,7 +3097,7 @@ $ui.OpenReportButton.Add_Click({
 $ui.MbxPreviewButton.Add_Click({
         Invoke-Guarded 'Preview failed.' {
             $state.MbxPlan = $null; $state.MbxDone = $false; $ui.MbxConfirmBox.Text = ''
-            $ids = Get-ToolsList
+            $ids = @(Get-ToolsList)    # one line would otherwise arrive as a bare string with no Count
             if ($ids.Count -eq 0) { throw 'Type the mailboxes to convert in the list box (one per line).' }
             $source = Get-ComboTag $ui.MbxSourceBox 'EXO'
             $target = Get-ComboTag $ui.MbxTargetBox 'Shared'
