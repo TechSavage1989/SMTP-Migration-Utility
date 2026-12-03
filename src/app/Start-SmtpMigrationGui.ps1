@@ -3589,6 +3589,25 @@ function Invoke-SmokeAndScreenshots {
                 if ($confirmWindow) { $c = $confirmWindow.Content; $confirmWindow.Content = $null; $shot = New-Object System.Windows.Controls.Border; $shot.Child = $c; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'confirm-changes.png') -Element $shot -Width 760 -Height 570 }
             }
             catch { $ok = $false; $log.Add("Dialog screenshots failed: $($_.Exception.Message)") }
+            # A review workbook can be read through with no connection: every row with its decision.
+            $script:SmokeWorkbookRows = @(
+                (New-Object PSObject -Property ([ordered]@{ Status = 'Will change'; Name = 'Ann Archer'; Type = 'User'; ChangedIn = 'Active Directory'; CurrentAddress = 'ann@old.example.com'; NewAddress = 'ann@new.example.org'; CurrentUPN = 'ann@old.example.com'; ProposedUPN = 'ann@new.example.org'; Reason = ''; Sheet = 'Users Review'; Row = '2' })),
+                (New-Object PSObject -Property ([ordered]@{ Status = 'Will change'; Name = 'Sales Team'; Type = 'Distribution group'; ChangedIn = 'Microsoft 365 (cloud-only)'; CurrentAddress = 'sales@old.example.com'; NewAddress = 'sales@new.example.org'; CurrentUPN = ''; ProposedUPN = ''; Reason = ''; Sheet = 'Groups Review'; Row = '2' })),
+                (New-Object PSObject -Property ([ordered]@{ Status = 'Stays as it is'; Name = 'Bob Baker'; Type = 'User'; ChangedIn = 'Active Directory'; CurrentAddress = 'bob@old.example.com'; NewAddress = ''; CurrentUPN = 'bob@old.example.com'; ProposedUPN = ''; Reason = ''; Sheet = 'Users Review'; Row = '3' })),
+                (New-Object PSObject -Property ([ordered]@{ Status = 'To look at'; Name = 'Front Desk'; Type = 'User'; ChangedIn = 'Active Directory'; CurrentAddress = 'frontdesk@old.example.com'; NewAddress = ''; CurrentUPN = 'frontdesk@old.example.com'; ProposedUPN = ''; Reason = 'The email address decision is still needed (not Yes, No or N/A).'; Sheet = 'Users Review'; Row = '14' })),
+                (New-Object PSObject -Property ([ordered]@{ Status = 'Nothing to change'; Name = 'Printer'; Type = 'User'; ChangedIn = 'Active Directory'; CurrentAddress = ''; NewAddress = ''; CurrentUPN = 'printer@demo.local'; ProposedUPN = ''; Reason = ''; Sheet = 'Users Review'; Row = '15' })))
+            try {
+                $wbResult = [pscustomobject]@{ Folder = $state.Paths.Folder; Workbook = 'Review.xlsx'; OldDomain = 'old.example.com'; NewDomain = 'new.example.org'; UpnMode = 'KeepUpnPrefix'; NotImportedFile = ''; Lists = @(); NotImported = @()
+                    Counts = [pscustomobject]@{ Rows = 5; Yes = 2; No = 1; NotApplicable = 1; NotImported = 1 }; Rows = @($script:SmokeWorkbookRows) }
+                $wbWindow = Show-WorkbookImport -NoShow -Result $wbResult
+                $wbRows = Show-RowsDialog -Heading 'Review workbook: every row' -Intro 'x' -Rows @($wbWindow.Tag.RowsButton.Tag) -NoShow
+                $wbFilters = @($wbRows.Tag.Filters | ForEach-Object { [string]$_.Content })
+                $wbOk = ($null -ne $wbWindow.Tag.RowsButton -and @($wbRows.Tag.Rows).Count -eq 5 -and $wbFilters -contains 'All: 5' -and $wbFilters -contains 'Will change: 2' -and $wbFilters -contains 'To look at: 1' -and
+                    $wbFilters -contains 'Stays as it is: 1' -and $wbFilters -contains 'Nothing to change: 1' -and $ui.WorkbookButton.IsEnabled)
+                $log.Add("Review workbook without a connection: every row can be viewed $wbOk (filters: $($wbFilters -join ' | '))")
+                if (-not $wbOk) { $ok = $false; $log.Add('The rows of a review workbook cannot be viewed as expected.') }
+            }
+            catch { $ok = $false; $log.Add("Review workbook rows failed: $($_.Exception.Message)") }
             # Every other window too, so each can be looked at after a change (one look for every window).
             $shots = @(
                 @('notice-options.png', 1200, 760, { Show-NoticeOptions -Rows $state.Preflight.Plan -NoShow }),
@@ -3609,6 +3628,7 @@ function Invoke-SmokeAndScreenshots {
                 @('rows-window.png', 980, 600, { Show-RowsDialog -Heading 'Microsoft 365 comparison' -Intro 'Rows marked WARN usually mean the directory sync has not run yet. Nothing was changed.' -Rows @($state.Preflight.Plan | Select-Object -First 8) -ReportName 'Check: every account' -NoShow }),
                 @('ou-picker.png', 620, 600, { Show-OuPicker -Ous @(Get-SmtpMigrationOrganizationalUnits) -NoShow }),
                 @('group-picker.png', 720, 600, { Show-GroupPicker -Initial '' -NoShow }),
+                @('workbook-rows.png', 980, 600, { Show-RowsDialog -Heading 'Review workbook: every row' -Intro 'Every row of the workbook with what was decided for it. This is the workbook only: no directory was asked, and nothing is changed.' -Rows @($script:SmokeWorkbookRows) -NoShow }),
                 @('review-workbook.png', 780, 640, { Show-WorkbookImport -NoShow -Result ([pscustomobject]@{
                             Folder = $state.Paths.Folder; Workbook = 'Review.xlsx'; OldDomain = 'old.example.com'; NewDomain = 'new.example.org'; UpnMode = 'KeepUpnPrefix'; NotImportedFile = ''
                             Counts = [pscustomobject]@{ Rows = 24; Yes = 17; No = 3; NotApplicable = 2; NotImported = 2 }
@@ -3619,6 +3639,7 @@ function Invoke-SmokeAndScreenshots {
                             NotImported = @(
                                 [pscustomobject]@{ Sheet = 'Users Review'; Row = 14; Name = 'Front Desk'; Type = 'User'; CurrentEmail = 'frontdesk@old.example.com'; CurrentSignInName = 'frontdesk@old.example.com'; Reason = 'The email address decision is still needed (not Yes, No or N/A).' },
                                 [pscustomobject]@{ Sheet = 'Users Review'; Row = 19; Name = 'Scanner'; Type = 'User'; CurrentEmail = ''; CurrentSignInName = 'scanner@old.example.com'; Reason = 'The sign-in name decision is still needed (not Yes, No or N/A).' })
+                            Rows = @($script:SmokeWorkbookRows)
                         }) }),
                 @('update-install.png', 560, 640, { $was = [string]$upd.State; $rel = $upd.Release; $null = Set-AppUpdatePreview 'Ready'; $uw = Show-AppUpdateInstallDialog -NoShow; $upd.Release = $rel; $null = Set-AppUpdateState $was; $uw }),
                 @('message.png', 520, 260, { Show-AppDialog -Title 'The report was saved' -Text 'The report has 24 rows. Open the folder to see it, or copy the path.' -Kind 'Information' -Path (Join-Path $state.Paths.Folder 'Report.pdf') -PathLabel 'Saved to' -NoShow }),

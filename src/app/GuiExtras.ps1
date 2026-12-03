@@ -636,6 +636,7 @@ function Get-ReportDataSets {
             })
         & $add 'People to notify' $people 'People-To-Notify'
     }
+    if ($state.ContainsKey('WorkbookRows') -and $state.WorkbookRows) { & $add 'Review workbook: every row' @($state.WorkbookRows) 'Review-Workbook-Rows' }
     if ($state.Results) { & $add 'Apply: results' @($state.Results) 'Apply-Results' }
     if ($state.Reconciliation) { & $add 'Microsoft 365 comparison' @($state.Reconciliation) 'Microsoft-365-Comparison' }
     if ($state.RollbackPlan) { & $add 'Undo: preview' @($state.RollbackPlan) 'Undo-Preview' }
@@ -2896,7 +2897,7 @@ function Show-WorkbookImport {
     param($Result, [switch]$NoShow)
     $d = New-DialogWindow -Title 'Review workbook' -Width 780 -Height 640
     $c = $Result.Counts
-    $top = New-DialogHeading -Title 'Review workbook' -Intro "$($c.Rows) row(s) read: $($c.Yes) marked Yes, $($c.No) marked No, $($c.NotApplicable) with nothing to change, $($c.NotImported) to look at. Only rows marked Yes are in the lists below. Load a list, connect to the directory it names, and run the check as usual."
+    $top = New-DialogHeading -Title 'Review workbook' -Intro "$($c.Rows) row(s) read: $($c.Yes) marked Yes, $($c.No) marked No, $($c.NotApplicable) with nothing to change, $($c.NotImported) to look at. Only rows marked Yes are in the lists below. Reading the workbook needs no connection, so it can be reviewed on any computer; to go on, load a list, connect to the directory it names, and run the check as usual."
     $top.Children[1].TextWrapping = 'Wrap'
 
     $scroll = New-Object System.Windows.Controls.ScrollViewer
@@ -2973,6 +2974,21 @@ function Show-WorkbookImport {
 
     $footer = New-Object System.Windows.Controls.StackPanel
     $footer.Orientation = 'Horizontal'
+    # Every row of the workbook as cards, with its decision. Files only: works without a connection.
+    $allRows = @()
+    if ($Result.PSObject.Properties['Rows']) { $allRows = @($Result.Rows) }
+    if ($allRows.Count -gt 0) {
+        $rowsButton = New-DialogButton 'View every row...'
+        $rowsButton.ToolTip = 'Shows every row of the workbook with what was decided for it. Nothing is connected to, checked or changed.'
+        $rowsButton.Margin = '0,0,8,0'
+        $rowsButton.Tag = $allRows
+        $rowsButton.Add_Click({
+                param($src, $e)
+                Show-RowsDialog -Heading 'Review workbook: every row' -Intro 'Every row of the workbook with what was decided for it. This is the workbook only: no directory was asked, and nothing is changed.' -Rows @($src.Tag) -ReportName 'Review workbook: every row'
+            })
+        [void]$footer.Children.Add($rowsButton)
+        $view.RowsButton = $rowsButton
+    }
     $folderButton = New-DialogButton 'Open folder'
     $folderButton.ToolTip = 'The folder that holds the lists made from this workbook.'
     $folderButton.Tag = [string]$Result.Folder
@@ -3005,6 +3021,7 @@ function Import-WorkbookFile {
         Show-Error "The workbook could not be read.`n`n$($_.Exception.Message)"
         return
     }
+    $state.WorkbookRows = @($result.Rows)
     Show-WorkbookImport -Result $result
 }
 
