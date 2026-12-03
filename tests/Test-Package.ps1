@@ -22,6 +22,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $Exe = (Resolve-Path $Exe).Path
+if ($ScreenshotDir) { $ScreenshotDir = [IO.Path]::GetFullPath((Join-Path (Get-Location).Path $ScreenshotDir)) }
 $failures = New-Object System.Collections.Generic.List[string]
 function Check([bool]$Condition, [string]$Text) {
     if ($Condition) { Write-Host "PASS  $Text" -ForegroundColor Green } else { Write-Host "FAIL  $Text" -ForegroundColor Red; $failures.Add($Text) }
@@ -29,8 +30,19 @@ function Check([bool]$Condition, [string]$Text) {
 function Get-Sha([string]$Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
 function Invoke-Exe([string]$Path, [string]$Arguments, [int]$TimeoutSec = 180) {
     $p = Start-Process -FilePath $Path -ArgumentList $Arguments -PassThru
-    if (-not $p.WaitForExit($TimeoutSec * 1000)) { try { $p.Kill() } catch { }; throw "$Path $Arguments did not finish within $TimeoutSec s" }
+    if (-not $p.WaitForExit($TimeoutSec * 1000)) {
+        try { $p.Kill() } catch { }
+        Write-Host "TIMEOUT  $Path $Arguments did not finish within $TimeoutSec s" -ForegroundColor Red
+        return -1
+    }
     return $p.ExitCode
+}
+function Show-AppLogs {
+    # Print the app's own logs so a failure in CI explains itself.
+    foreach ($f in @('launcher.log', 'startup-error.log')) {
+        $p = Join-Path $dataRoot $f
+        if (Test-Path $p) { Write-Host "----- $f -----"; Get-Content $p | Select-Object -Last 40 | ForEach-Object { Write-Host $_ } }
+    }
 }
 
 $work = Join-Path ([IO.Path]::GetTempPath()) ('smtpmig-package-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -70,7 +82,8 @@ try {
     $code = Invoke-Exe $Exe "--smoke-test `"$result`"$shotArgs" 240
     $text = $(if (Test-Path $result) { Get-Content $result -Raw } else { '(no result file)' })
     Write-Host $text
-    Check ($code -eq 0 -and $text.StartsWith('SMOKE PASS')) 'smoke test through the launcher passed'
+    Check ($code -eq 0 -and $text.StartsWith('SMOKE PASS')) "smoke test through the launcher passed (exit $code)"
+    if (-not $text.StartsWith('SMOKE PASS')) { Show-AppLogs }
     Check (@(Get-ChildItem (Join-Path $dataRoot 'app') -Directory | Where-Object { $_.Name -like "$Version-*" }).Count -eq 1) 'the app was unpacked once into the per-user folder'
     Check (Test-Path (Join-Path $dataRoot "update\healthy-$Version.txt")) 'the window reported healthy'
     if ($ScreenshotDir) {
@@ -109,6 +122,11 @@ try {
         Start-Sleep -Seconds 8
         Check (-not (Test-Path ($target + '.old'))) 'the new app removed the .old copy once the helper exited'
     }
+}
+catch {
+    $failures.Add("unexpected error: $($_.Exception.Message)")
+    Write-Host "ERROR  $($_.Exception.Message)" -ForegroundColor Red
+    Show-AppLogs
 }
 finally {
     # Close any copy of the app this test started.

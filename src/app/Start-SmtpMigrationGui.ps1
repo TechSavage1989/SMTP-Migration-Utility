@@ -31,6 +31,7 @@ param(
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+$script:SmokeRendered = $false
 
 # WPF needs a single-threaded apartment. Relaunch if necessary.
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne [System.Threading.ApartmentState]::STA) {
@@ -2833,7 +2834,11 @@ $window.Add_ContentRendered({
                 $v = $_.BaseName -replace '^SmtpMigrationUtility-', ''; (Compare-AppVersion $v $AppVersion) -le 0 } | Remove-Item -Force -ErrorAction SilentlyContinue
         }
         catch { }
-        if ($SmokeTest) { Invoke-SmokeAndScreenshots; return }
+        if ($SmokeTest) {
+            $script:SmokeRendered = $true
+            if (-not $script:SmokeStarted) { $script:SmokeStarted = $true; Invoke-SmokeAndScreenshots }
+            return
+        }
         if ($UpdatePreview) { Set-AppUpdatePreview $UpdatePreview }
         $pump.Start()
         $schedule.Start()
@@ -2859,6 +2864,37 @@ else {
 }
 $script:AppStarted = $false
 
+if ($SmokeTest) {
+    # A smoke run must always end with a result file, even if something blocks
+    # (a dialog, a hang). Dispatcher timers keep running inside modal loops.
+    $watchdog = New-Object System.Windows.Threading.DispatcherTimer
+    $watchdog.Interval = [TimeSpan]::FromSeconds(150)
+    $watchdog.Add_Tick({
+            $watchdog.Stop()
+            $tail = ''
+            try { $tail = $ui.LogBox.Text } catch { }
+            try { [IO.File]::WriteAllText($SmokeTest, "SMOKE FAIL`r`nTimed out after 150 s. Window rendered: $script:SmokeRendered`r`nApp log:`r`n$tail") } catch { }
+            [Environment]::Exit(3)
+        })
+    $watchdog.Start()
+    # If the desktop never reports the first render (some service sessions),
+    # run the checks anyway once the window has loaded; they render off-screen.
+    $script:SmokeStarted = $false
+    $window.Add_Loaded({
+            $fallback = New-Object System.Windows.Threading.DispatcherTimer
+            $fallback.Interval = [TimeSpan]::FromSeconds(20)
+            $fallback.Add_Tick({
+                    $this.Stop()
+                    if (-not $script:SmokeStarted) {
+                        $script:SmokeStarted = $true
+                        Write-Log 'The window loaded but did not report a first render within 20 s; running the checks off-screen.'
+                        Invoke-SmokeAndScreenshots
+                    }
+                })
+            $fallback.Start()
+        })
+}
+
 [void]$window.ShowDialog()
 
 }
@@ -2870,6 +2906,11 @@ catch {
     Write-Host "The SMTP Migration Utility stopped because of an error:" -ForegroundColor Red
     Write-Host "  $message" -ForegroundColor Red
     Write-Host "Details were saved to $startupLog" -ForegroundColor Yellow
+    if ($SmokeTest) {
+        try { [IO.File]::WriteAllText($SmokeTest, "SMOKE FAIL`r`nStartup error: $message`r`n$($_.ScriptStackTrace)") } catch { }
+        exit 1
+    }
+    if ($env:SMTPMIGRATION_NO_DIALOGS -eq '1') { exit 1 }
     try { [void][System.Windows.MessageBox]::Show("The SMTP Migration Utility stopped because of an error:`n`n$message`n`nDetails: $startupLog", 'SMTP Migration Utility', 'OK', 'Error') } catch { }
     exit 1
 }
