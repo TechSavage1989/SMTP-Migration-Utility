@@ -1,0 +1,14 @@
+# Build output
+/dist/
+*.exe
+*.syso
+*.zip
+# Local test output
+/out/
+TestResults*.xml
+# OS and editor junk
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
