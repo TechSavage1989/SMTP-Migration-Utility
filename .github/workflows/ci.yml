@@ -81,6 +81,17 @@ jobs:
           path: screenshots/*.png
           if-no-files-found: ignore
           retention-days: 14
+      - name: Screenshots as text (for tools that can read logs but not artifacts)
+        if: always()
+        shell: powershell
+        run: |
+          foreach ($f in @(Get-ChildItem screenshots -Filter *.png -ErrorAction SilentlyContinue)) {
+            Write-Output "::group::PNG $($f.Name)"
+            Write-Output "BEGIN-PNG $($f.Name) $((Get-FileHash -Algorithm SHA256 $f.FullName).Hash.ToLowerInvariant())"
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName), 'InsertLineBreaks') -split "`r?`n" | ForEach-Object { Write-Output "B64 $_" }
+            Write-Output "END-PNG $($f.Name)"
+            Write-Output '::endgroup::'
+          }
       - name: Upload the unsigned test build
         uses: actions/upload-artifact@v4
         with:

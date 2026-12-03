@@ -1782,7 +1782,7 @@ function Set-AppUpdatePreview {
     $next = '9.9.0'
     $upd.Release = New-Object PSObject -Property @{
         Usable = $true; Version = $next; PublishedAt = ''; HtmlUrl = $script:AppReleasesUrl; AssetUrl = ''; AssetSize = 9437184; Sha256 = ('0' * 64); ShaAssetUrl = ''
-        Notes = "## Highlights`n- **Faster checks** for large directories`n- New ``Save sample CSV`` button`n- OU tree and group search pickers`n- Clearer messages when a domain is missing`n- <img src=x onerror=alert(1)> stays plain text`n## Fixes`n- Minor layout fixes"
+        Notes = "## Highlights`n- **Faster checks** for large directories`n- New ``Save sample CSV`` button`n- OU tree and group search pickers`n- Clearer messages when a domain is missing`n## Fixes`n- Minor layout fixes"
     }
     switch ($Preview) {
         'Downloading' { $upd.Done = 4404019; $upd.Total = 9437184; Set-AppUpdateState 'Downloading' }
@@ -1826,9 +1826,10 @@ function Invoke-SmokeAndScreenshots {
         $ui.Tabs.SelectedIndex = 1
         $ui.PreflightButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
         Update-Ui
-        $plan = @($ui.PlanGrid.ItemsSource)
-        $log.Add("Demo check rows: $($plan.Count)")
-        if ($plan.Count -lt 3) { $ok = $false; $log.Add('The demo check produced too few rows.') }
+        $planRows = $(if ($state.Preflight) { @($state.Preflight.Plan).Count } else { 0 })
+        $gridRows = $ui.PlanGrid.Items.Count
+        $log.Add("Demo check rows: plan $planRows, shown $gridRows")
+        if ($planRows -lt 3 -or $gridRows -ne $planRows) { $ok = $false; $log.Add('The demo check did not show every row.') }
         $ous = @(Get-SmtpMigrationOrganizationalUnits)
         $log.Add("Demo OUs: $($ous.Count)")
         if ($ous.Count -lt 2) { $ok = $false }
@@ -1863,8 +1864,10 @@ function Invoke-SmokeAndScreenshots {
             $log.Add("Narrow layout menu: $($ui.Tabs.TabStripPlacement)")
             if ([string]$ui.Tabs.TabStripPlacement -ne 'Top') { $ok = $false }
         }
-        # Release notes must never become markup.
+        # Release notes must never become markup (checked with an <img onerror> line).
         Set-AppUpdatePreview 'Available'
+        $upd.Release.Notes = "- <img src=x onerror=alert(1)> stays plain text`n- Second line"
+        Update-AppUpdateViews
         $texts = @(Get-AllText $ui.UpdateNoticeHost)
         if (-not ($texts -match 'onerror')) { $ok = $false; $log.Add('The <img> line was not shown as text.') } else { $log.Add('Release notes rendered as plain text.') }
     }
