@@ -603,7 +603,7 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
               <DataGridTextColumn Header="New sign-in" Binding="{Binding ProposedUPN}" Width="170"/>
               <DataGridTextColumn Header="targetAddress now" Binding="{Binding CurrentTargetAddress}" Width="170" Visibility="Collapsed"/>
               <DataGridTextColumn Header="New targetAddress" Binding="{Binding ProposedTargetAddress}" Width="170" Visibility="Collapsed"/>
-              <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="*" MinWidth="200"/>
+              <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="360"/>
             </DataGrid.Columns>
           </DataGrid>
 
@@ -764,7 +764,7 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
               <DataGridTextColumn Header="Current address" Binding="{Binding CurrentPrimarySMTP}" Width="200"/>
               <DataGridTextColumn Header="Restore address" Binding="{Binding RestorePrimarySMTP}" Width="200"/>
               <DataGridTextColumn Header="Will remove" Binding="{Binding AddressesToRemove}" Width="200"/>
-              <DataGridTextColumn Header="Note" Binding="{Binding Note}" Width="*" MinWidth="200"/>
+              <DataGridTextColumn Header="Note" Binding="{Binding Note}" Width="360"/>
             </DataGrid.Columns>
           </DataGrid>
           <WrapPanel Grid.Row="3" Margin="0,10,0,12">
@@ -1487,6 +1487,8 @@ function New-AppUpdateCard {
 function Test-AppUpdateNoticeVisible {
     if ($upd.State -eq 'Installing') { return $false }
     if (-not $upd.Release) { return $false }
+    # Settings shows the same card in its App updates section.
+    if ($ui.SettingsTab.IsSelected) { return $false }
     if ($script:AppSettings.PostponedVersion -and $script:AppSettings.PostponedVersion -eq $upd.Release.Version -and $upd.State -ne 'Downloading' -and $upd.State -ne 'Verifying') { return $false }
     if (@('Available', 'Downloading', 'Verifying', 'Ready') -contains $upd.State) { return $true }
     return ($upd.State -eq 'Error' -and $upd.ErrorKind -eq 'download')
@@ -2842,6 +2844,10 @@ if (-not $DemoMode -and -not $SmokeTest) {
 }
 
 $window.Add_SizeChanged({ Set-ResponsiveLayout })
+$ui.Tabs.Add_SelectionChanged({
+        param($sender, $e)
+        if ($e.OriginalSource -eq $ui.Tabs) { Update-AppUpdateViews }
+    })
 $window.Add_Closing({ Save-FormSettings })
 $window.Add_Activated({ if ($script:AppStarted) { Start-AppUpdateCheck -Reason Focus } })
 
