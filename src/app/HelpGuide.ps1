@@ -61,6 +61,7 @@ function Get-HelpGuideTopics {
             Intro = 'The check reads every account and shows exactly what would happen. It changes nothing, and it saves a backup and the plan to your reports folder.'
             Steps = @(
                 @{ Click = 'Step 4: Check (no changes)'; Text = 'Runs the check. Each account gets a row.' },
+                @{ Click = 'Edit settings'; Text = 'After the check, steps 2 and 3 fold away to one line so the list has room. Click this to see them again; drag the small handle under them to share the height.' },
                 @{ Click = 'This run'; Text = 'The first column: "Will change" (green), "Left out", "No change" or "Cannot change".' },
                 @{ Click = 'Will change: 6'; Text = 'The coloured counts above the list. Click one to show only that group; click "All" to show everything.' },
                 @{ Click = 'How to fix...'; Text = 'Select a row that says "No change" and click this (or double-click the row). It explains the reason in plain words, gives the steps to fix it and, where it helps, finds the accounts involved.' }
