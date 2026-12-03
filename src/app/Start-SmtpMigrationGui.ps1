@@ -1775,8 +1775,20 @@ function New-AppUpdateCard {
     [void]$stack.Children.Add($tagsRow)
 
     if (@('Available', 'Downloading', 'Verifying', 'Ready') -contains $upd.State -or ($upd.State -eq 'Error' -and $upd.ErrorKind -eq 'download')) {
-        $wn = New-WhatsNewCard
-        if ($wn) { [void]$stack.Children.Add($wn) }
+        if ($Variant -eq 'Notice') {
+            # The notice stays compact: the full notes are in Settings (Details) and in the
+            # install review window, so here one line says how much is new.
+            $changes = 0
+            try { $changes = @([string]$upd.Release.Notes -split "`r?`n" | Where-Object { $_ -match '^\s*[-*]\s+\S' }).Count } catch { }
+            $line = $(if ($changes -gt 0) { "$changes change(s) in this version. Details shows what is new." } else { 'Details shows what is new.' })
+            $summary = New-TextBlock $line 12 'B.Muted' -Margin '52,8,0,0'
+            $summary.Name = 'UpdateSummary'
+            [void]$stack.Children.Add($summary)
+        }
+        else {
+            $wn = New-WhatsNewCard
+            if ($wn) { [void]$stack.Children.Add($wn) }
+        }
     }
     if ($upd.State -eq 'Downloading' -or $upd.State -eq 'Verifying') { [void]$stack.Children.Add((New-DownloadBar)) }
 
@@ -2320,6 +2332,9 @@ function Invoke-SmokeAndScreenshots {
             $ui.Tabs.SelectedIndex = 1
             Save-WindowImage (Join-Path $ScreenshotDir 'update-notice.png')
             $progress = Find-NamedElement $ui.UpdateNoticeHost 'UpdateProgress'
+            $noticeTexts = @(Get-LogicalText $ui.UpdateNoticeHost.Content)
+            $log.Add("Notice texts: $($noticeTexts.Count); summary: $(@($noticeTexts | Where-Object { $_ -match 'Details shows' }) -join '')")
+            if ((@($noticeTexts) -match "^What's new") -or -not (@($noticeTexts) -match 'Details shows')) { $ok = $false; $log.Add('The update notice is not compact: it should show a one-line summary, not the release notes.') }
             $log.Add("Notice progress value: $(if ($progress) { $progress.Value } else { 'missing' })")
             if (-not $progress -or [int]$progress.Value -ne 46) { $ok = $false }
             Set-AppUpdatePreview 'Available'
