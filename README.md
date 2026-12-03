@@ -52,6 +52,8 @@ For IT staff who need to change an organization's email domain without scripting
 
 <img src="docs/images/help-guide.png" width="900" alt="Built-in guide showing the Check step">
 
+<img src="docs/images/notice-email.png" width="600" alt="The notice email people receive: old address, new address, date and what it means">
+
 **Settings and app updates**
 
 <img src="docs/images/settings-light.png" width="900" alt="Settings page with the App updates section">
@@ -94,7 +96,7 @@ The **Check this PC** button tells you what is missing. Automated tests run on W
    A row that says **No change**? Select it and click **How to fix...** (or double-click it) for the full reason, what it means and the steps to fix it. **Build a report...** saves any list as CSV or a printable page with the columns and filters you choose.
 5. **Apply.** Type `APPLY` (or tick the box, if you chose tick-box confirmations in Settings), click **Apply changes** and confirm. For AD changes, click **Detect** to find your Entra Connect server, then **Run delta sync now**, or wait for the next sync. **Compare with Microsoft 365** then checks that every account matches in Exchange Online.
 
-**Telling people:** **Save user notice...** writes a filled-in notice for every person. Then choose **Send notices...** (signs in to Microsoft 365 and sends each one from the app, after a test message and a SEND confirmation; best for many people) or **Create Outlook drafts...** (review and send yourself; good for a pilot). **Copy log**, **Save log...** and **Copy rows** let you take any log or list with you.
+**Telling people:** **Save user notice...** writes a filled-in notice for every person: a designed email with the old and new address, the date (pick it from a calendar, with **Today**, **Tomorrow** and **Now**) and who to contact, plus a plain-text version. Then choose **Send notices...** (signs in to Microsoft 365 and sends each one from the app, after a test message and a SEND confirmation; best for many people) or **Create Outlook drafts...** (review and send yourself; good for a pilot). **Copy log**, **Save log...** and **Copy rows** let you take any log or list with you.
 
 **Help** opens the built-in guide (it works offline); the small **?** buttons open the part for that area of the window.
 

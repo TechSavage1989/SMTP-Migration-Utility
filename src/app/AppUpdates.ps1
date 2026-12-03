@@ -203,7 +203,7 @@ function Get-AppReleaseHighlights {
 # -----------------------------------------------------------------------------
 
 function Get-AppDefaultSettings {
-    return @{ AutoCheck = $true; Theme = 'System'; PostponedVersion = ''; LastCheckUtc = ''; LastSuccessUtc = ''; ETag = ''; CachedRelease = ''; BackoffUntilUtc = ''; Form = @{}; ConfirmStyle = 'Typed'; GuideSeen = ''; ReportOrganization = ''; NoticeContact = '' }
+    return @{ AutoCheck = $true; Theme = 'System'; PostponedVersion = ''; LastCheckUtc = ''; LastSuccessUtc = ''; ETag = ''; CachedRelease = ''; BackoffUntilUtc = ''; Form = @{}; ConfirmStyle = 'Typed'; GuideSeen = ''; ReportOrganization = ''; NoticeContact = ''; Window = @{}; SettingsVersion = '2' }
 }
 
 function Get-AppSettings {
@@ -217,10 +217,10 @@ function Get-AppSettings {
             foreach ($k in @($s.Keys)) {
                 $v = Get-AppProp $json $k
                 if ($null -eq $v) { continue }
-                if ($k -eq 'Form') {
+                if ($k -eq 'Form' -or $k -eq 'Window') {
                     $h = @{}
                     foreach ($p in $v.PSObject.Properties) { $h[$p.Name] = [string]$p.Value }
-                    $s.Form = $h
+                    $s[$k] = $h
                 }
                 elseif ($k -eq 'AutoCheck') { $s.AutoCheck = [bool]$v }
                 else { $s[$k] = [string]$v }
@@ -230,6 +230,7 @@ function Get-AppSettings {
     catch { }
     if (@('System', 'Light', 'Dark') -notcontains $s.Theme) { $s.Theme = 'System' }
     if (@('Typed', 'Tick') -notcontains $s.ConfirmStyle) { $s.ConfirmStyle = 'Typed' }
+    $s.SettingsVersion = (Get-AppDefaultSettings).SettingsVersion
     return $s
 }
 
@@ -240,11 +241,64 @@ function Save-AppSettings {
         if (-not (Test-Path -LiteralPath $DataRoot)) { New-Item -ItemType Directory -Path $DataRoot -Force | Out-Null }
         $file = Join-Path $DataRoot 'settings.json'
         $tmp = $file + '.tmp'
-        [System.IO.File]::WriteAllText($tmp, (New-Object PSObject -Property $Settings | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
+        # Merge, never replace: a setting this version does not know (written by a newer
+        # version that is also installed or still open) is kept as it is.
+        $all = @{}
+        try {
+            if (Test-Path -LiteralPath $file) {
+                $old = [System.IO.File]::ReadAllText($file) | ConvertFrom-Json
+                foreach ($p in $old.PSObject.Properties) { if (-not $Settings.ContainsKey($p.Name)) { $all[$p.Name] = $p.Value } }
+            }
+        }
+        catch { }
+        foreach ($k in @($Settings.Keys)) { $all[$k] = $Settings[$k] }
+        [System.IO.File]::WriteAllText($tmp, (New-Object PSObject -Property $all | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
         if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
         Move-Item -LiteralPath $tmp -Destination $file -Force
     }
     catch { }
+}
+
+# -----------------------------------------------------------------------------
+# Window position and size between runs
+# -----------------------------------------------------------------------------
+
+function Get-AppWindowPlacement {
+    # Where to open the window, from the saved position and the screens that exist now.
+    # $Saved: Left, Top, Width, Height (text, invariant) and State. $Screens: one
+    # @{ Left; Top; Width; Height } per monitor's usable area. Returns $null when nothing
+    # usable was saved, else @{ Left; Top; Width; Height; Maximized; Moved }. A window whose
+    # monitor is gone is moved onto the first screen (Moved = $true).
+    param([hashtable]$Saved, [object[]]$Screens, [double]$MinWidth = 760, [double]$MinHeight = 560)
+    if ($null -eq $Saved -or @($Screens).Count -eq 0) { return $null }
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $n = @{}
+    foreach ($k in @('Left', 'Top', 'Width', 'Height')) {
+        $v = 0.0
+        if (-not $Saved.ContainsKey($k) -or -not [double]::TryParse([string]$Saved[$k], [Globalization.NumberStyles]::Float, $inv, [ref]$v)) { return $null }
+        if ([double]::IsNaN($v) -or [double]::IsInfinity($v)) { return $null }
+        $n[$k] = $v
+    }
+    if ($n.Width -lt 100 -or $n.Height -lt 100) { return $null }
+    $midX = $n.Left + ($n.Width / 2); $barY = $n.Top + 15
+    $area = $null
+    foreach ($s in @($Screens)) {
+        if ($midX -ge $s.Left -and $midX -lt ($s.Left + $s.Width) -and $barY -ge $s.Top -and $barY -lt ($s.Top + $s.Height)) { $area = $s; break }
+    }
+    $moved = $false
+    if ($null -eq $area) { $area = @($Screens)[0]; $moved = $true }
+    $w = [Math]::Max([Math]::Min($n.Width, $area.Width), [Math]::Min($MinWidth, $area.Width))
+    $h = [Math]::Max([Math]::Min($n.Height, $area.Height), [Math]::Min($MinHeight, $area.Height))
+    $left = $n.Left; $top = $n.Top
+    if ($moved) { $left = $area.Left + (($area.Width - $w) / 2); $top = $area.Top + (($area.Height - $h) / 2) }
+    else {
+        # Keep the whole window on its screen when it fits there.
+        if ($left + $w -gt $area.Left + $area.Width) { $left = $area.Left + $area.Width - $w }
+        if ($left -lt $area.Left) { $left = $area.Left }
+        if ($top + $h -gt $area.Top + $area.Height) { $top = $area.Top + $area.Height - $h }
+        if ($top -lt $area.Top) { $top = $area.Top }
+    }
+    return @{ Left = [Math]::Round($left); Top = [Math]::Round($top); Width = [Math]::Round($w); Height = [Math]::Round($h); Maximized = ([string]$Saved['State'] -eq 'Maximized'); Moved = $moved }
 }
 
 # -----------------------------------------------------------------------------

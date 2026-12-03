@@ -686,7 +686,9 @@ function Initialize-ConfirmTicks {
                 param($src, $e)
                 $pair = $src.Tag
                 $ui[$pair.Tick].IsEnabled = [bool]$src.IsEnabled
-                if (-not $src.IsEnabled -and $ui[$pair.Tick].IsChecked) { $ui[$pair.Tick].IsChecked = $false; $src.Text = '' }
+                # Not while work is running: starting the work disables the box, and clearing the
+                # tick then would throw away the confirmation that was just given (the 1.1.2 fault).
+                if (-not $state.Busy -and -not $src.IsEnabled -and $ui[$pair.Tick].IsChecked) { $ui[$pair.Tick].IsChecked = $false; $src.Text = '' }
             })
     }
 }
@@ -695,50 +697,217 @@ function Initialize-ConfirmTicks {
 # User notice: the date, contact and organization that go into every notice
 # -----------------------------------------------------------------------------
 
+function Get-NoticeOptionsDate {
+    # The "when" wording from the chosen date, time and extra words in the notice window.
+    param($St)
+    $when = $null; $withTime = $false
+    if ($null -ne $St.Date) {
+        $when = ([datetime]$St.Date).Date
+        if ($null -ne $St.Time) { $when = $when.Add([TimeSpan]$St.Time); $withTime = $true }
+    }
+    return (Format-SmtpMigrationNoticeDate -Date $when -IncludeTime:$withTime -Note $St.NoteBox.Text)
+}
+
+function Update-NoticeOptionsView {
+    # Redraws the "when" line and the preview of the notice window.
+    param($St)
+    $text = Get-NoticeOptionsDate $St
+    if ($text) { $St.WhenText.Text = "The notice will say: on $text" }
+    elseif ($null -ne $St.Time) { $St.WhenText.Text = 'Choose a date as well, or the time is left out. The notice will say: soon' }
+    else { $St.WhenText.Text = 'No date chosen. The notice will say: soon' }
+    $n = Get-SmtpMigrationUserNoticeText -Person $St.Sample -ChangeDate $text -Organization $St.OrgBox.Text.Trim() -Contact $St.ContactBox.Text.Trim()
+    $St.Html = [string]$n.Html
+    $St.PlainBox.Text = "To: $($n.To)`r`nSubject: $($n.Subject)`r`n`r`n$($n.Body)"
+    $St.SubjectText.Text = "To: $($n.To)     Subject: $($n.Subject)"
+    # The designed preview is redrawn a moment after the last keystroke, not on every one.
+    if ($St.Browser) { $St.Timer.Stop(); $St.Timer.Start() }
+}
+
+function Set-NoticeOptionsDate {
+    # Sets the date (and optionally an exact time) from a quick button or the calendar.
+    param($St, $Date, $Time, [switch]$KeepTime)
+    $St.Busy = $true
+    try {
+        $St.Date = $Date
+        $St.Calendar.SelectedDate = $Date
+        if ($null -ne $Date) { $St.Calendar.DisplayDate = [datetime]$Date }
+        if (-not $KeepTime) {
+            if ($St.CustomTime) { $St.TimeBox.Items.Remove($St.CustomTime); $St.CustomTime = $null }
+            if ($null -ne $Time) {
+                $item = New-Object System.Windows.Controls.ComboBoxItem
+                $item.Content = ([datetime]::Today.Add([TimeSpan]$Time)).ToString('t') + ' (now)'
+                $item.Tag = [TimeSpan]$Time
+                $St.TimeBox.Items.Insert(1, $item)
+                $St.CustomTime = $item
+                $St.TimeBox.SelectedItem = $item
+            }
+            else { $St.TimeBox.SelectedIndex = 0 }
+            $St.Time = $Time
+        }
+    }
+    finally { $St.Busy = $false }
+    $St.Calendar.Visibility = 'Collapsed'
+    $St.PickButton.Content = 'Calendar...'
+    Update-NoticeOptionsView $St
+}
+
 function Show-NoticeOptions {
     # Returns @{ ChangeDate; Contact; Organization } or $null when cancelled.
     # $Rows (the plan or the results) gives the first person for the live preview.
-    param($Rows)
-    $sample = @(Get-SmtpMigrationUserNoticeList -Rows @($Rows)) | Select-Object -First 1
-    $d = New-DialogWindow -Title 'User notice' -Width 620 -Height 700
-    $d.SizeToContent = 'Height'
+    # -NoShow returns the window without opening it (window test). Every control carries the
+    # window's state in its Tag, so the handlers also work after this function has returned.
+    param($Rows, [switch]$NoShow)
+    $st = @{ Date = $null; Time = $null; CustomTime = $null; Busy = $false; Html = ''; Browser = $null; Timer = $null; BrowserFrame = $null }
+    $st.Sample = @(Get-SmtpMigrationUserNoticeList -Rows @($Rows)) | Select-Object -First 1
+    # The preview takes whatever height is left, so the window never needs to scroll.
+    $d = New-DialogWindow -Title 'User notice' -Width 700 -Height ([Math]::Max(520, [Math]::Min(880, [System.Windows.SystemParameters]::WorkArea.Height - 40)))
+    $d.Tag = $st
+    $layout = New-Object System.Windows.Controls.DockPanel
+    $layout.Margin = '20'
     $root = New-Object System.Windows.Controls.StackPanel
-    $root.Margin = '20'
+    [System.Windows.Controls.DockPanel]::SetDock($root, 'Top')
+    [void]$layout.Children.Add($root)
     [void]$root.Children.Add((New-GuiText -Value 'User notice' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
     [void]$root.Children.Add((New-GuiText -Value "Each person's name, old and new address and sign-in change are filled in from the check. Add the details below; leave any blank to keep the wording general." -Brush 'B.Muted' -Space '0,0,0,12'))
-    [void]$root.Children.Add((New-GuiText -Value 'When the change happens (for example: Monday 14 December, after 6 pm)' -Space '0,0,0,4'))
-    $dateBox = New-Object System.Windows.Controls.TextBox
-    [void]$root.Children.Add($dateBox)
-    [void]$root.Children.Add((New-GuiText -Value 'Who to contact with questions (for example: the help desk at helpdesk@example.com or 555-0100)' -Space '0,10,0,4'))
+
+    # When: quick buttons, a calendar, a time and optional extra words.
+    [void]$root.Children.Add((New-GuiText -Value 'When the change happens' -Space '0,0,0,4'))
+    $quick = New-Object System.Windows.Controls.WrapPanel
+    $names = @(@('TodayButton', 'Today', 'The change happens today'), @('TomorrowButton', 'Tomorrow', 'The change happens tomorrow'), @('NowButton', 'Now', 'Today, at the current time'), @('PickButton', 'Calendar...', 'Choose any date from a calendar'), @('ClearButton', 'Clear', 'No date: the notice says "soon"'))
+    foreach ($n in $names) {
+        $b = New-Object System.Windows.Controls.Button
+        $b.Content = $n[1]; $b.ToolTip = $n[2]; $b.Margin = '0,0,8,6'; $b.Tag = $st
+        $st[$n[0]] = $b
+        [void]$quick.Children.Add($b)
+    }
+    $timeLabel = New-GuiText -Value 'Time' -Brush 'B.Muted' -Space '8,0,6,6'
+    $timeLabel.VerticalAlignment = 'Center'
+    [void]$quick.Children.Add($timeLabel)
+    $timeBox = New-Object System.Windows.Controls.ComboBox
+    $timeBox.Width = 130; $timeBox.Margin = '0,0,0,6'; $timeBox.Tag = $st; $timeBox.MaxDropDownHeight = 260
+    $timeBox.ToolTip = 'Optional: the time of day the change happens'
+    $none = New-Object System.Windows.Controls.ComboBoxItem; $none.Content = 'No time'
+    [void]$timeBox.Items.Add($none)
+    for ($m = 0; $m -lt 1440; $m += 30) {
+        $item = New-Object System.Windows.Controls.ComboBoxItem
+        $item.Content = [datetime]::Today.AddMinutes($m).ToString('t')
+        $item.Tag = [TimeSpan]::FromMinutes($m)
+        [void]$timeBox.Items.Add($item)
+    }
+    $timeBox.SelectedIndex = 0
+    $st.TimeBox = $timeBox
+    [void]$quick.Children.Add($timeBox)
+    [void]$root.Children.Add($quick)
+    $calendar = New-Object System.Windows.Controls.Calendar
+    $calendar.HorizontalAlignment = 'Left'; $calendar.Margin = '0,0,0,6'; $calendar.Visibility = 'Collapsed'; $calendar.Tag = $st
+    $st.Calendar = $calendar
+    [void]$root.Children.Add($calendar)
+    [void]$root.Children.Add((New-GuiText -Value 'Extra words about the time (optional, for example: after 6 pm, or: over the weekend)' -Brush 'B.Muted' -Space '0,2,0,4'))
+    $noteBox = New-Object System.Windows.Controls.TextBox
+    $noteBox.Tag = $st; $st.NoteBox = $noteBox
+    [void]$root.Children.Add($noteBox)
+    $st.WhenText = New-GuiText -Value '' -Weight 'SemiBold' -Space '0,6,0,0'
+    [void]$root.Children.Add($st.WhenText)
+
+    [void]$root.Children.Add((New-GuiText -Value 'Who to contact with questions (for example: the help desk at helpdesk@example.com or 555-0100)' -Space '0,12,0,4'))
     $contactBox = New-Object System.Windows.Controls.TextBox
     $contactBox.Text = [string]$script:AppSettings.NoticeContact
+    $contactBox.Tag = $st; $st.ContactBox = $contactBox
     [void]$root.Children.Add($contactBox)
-    [void]$root.Children.Add((New-GuiText -Value 'Organization name (signs the notice)' -Space '0,10,0,4'))
+    [void]$root.Children.Add((New-GuiText -Value 'Organization name (heads and signs the notice)' -Space '0,10,0,4'))
     $orgBox = New-Object System.Windows.Controls.TextBox
     $orgBox.Text = [string]$script:AppSettings.ReportOrganization
+    $orgBox.Tag = $st; $st.OrgBox = $orgBox
     [void]$root.Children.Add($orgBox)
-    [void]$root.Children.Add((New-GuiText -Value $(if ($sample) { "Preview for $($sample.Name)" } else { 'Preview (no account is marked to change yet)' }) -Weight 'SemiBold' -Space '0,14,0,4'))
-    $preview = New-GuiSelectableText -Value ''
-    $preview.MaxHeight = 260
-    $preview.FontFamily = New-Object System.Windows.Media.FontFamily 'Consolas, Segoe UI'
-    $preview.FontSize = 12
-    [void]$root.Children.Add($preview)
-    $redraw = {
-        $n = Get-SmtpMigrationUserNoticeText -Person $sample -ChangeDate $dateBox.Text.Trim() -Organization $orgBox.Text.Trim() -Contact $contactBox.Text.Trim()
-        $preview.Text = "To: $($n.To)`r`nSubject: $($n.Subject)`r`n`r`n$($n.Body)"
+
+    # Preview: the designed email as people will see it, and the plain-text version.
+    $head = New-Object System.Windows.Controls.DockPanel
+    $head.Margin = '0,14,0,4'
+    $plainToggle = New-Object System.Windows.Controls.CheckBox
+    $plainToggle.Content = 'Show the plain-text version'; $plainToggle.Tag = $st; $plainToggle.VerticalAlignment = 'Center'
+    [System.Windows.Controls.DockPanel]::SetDock($plainToggle, 'Right')
+    $st.PlainToggle = $plainToggle
+    [void]$head.Children.Add($plainToggle)
+    [void]$head.Children.Add((New-GuiText -Value $(if ($st.Sample) { "Preview for $($st.Sample.Name)" } else { 'Preview (no account is marked to change yet)' }) -Weight 'SemiBold'))
+    [void]$root.Children.Add($head)
+    $st.SubjectText = New-GuiText -Value '' -Brush 'B.Muted' -Space '0,0,0,6'
+    [void]$root.Children.Add($st.SubjectText)
+    $previewArea = New-Object System.Windows.Controls.Grid
+    $previewArea.MinHeight = 120
+    $plain = New-GuiSelectableText -Value ''
+    $plain.MaxHeight = [double]::PositiveInfinity
+    $plain.FontFamily = New-Object System.Windows.Media.FontFamily 'Consolas, Segoe UI'
+    $plain.FontSize = 12
+    $st.PlainBox = $plain
+    try {
+        # Windows' own HTML engine draws the same HTML that is sent.
+        $browser = New-Object System.Windows.Controls.WebBrowser
+        $st.Browser = $browser
+        $timer = New-Object System.Windows.Threading.DispatcherTimer
+        $timer.Interval = [TimeSpan]::FromMilliseconds(350)
+        $timer.Tag = $st; $st.Timer = $timer
+        $timer.Add_Tick({ param($src, $e)
+                $src.Stop()
+                try { $src.Tag.Browser.NavigateToString([string]$src.Tag.Html) } catch { }
+            })
+        $frame = New-Object System.Windows.Controls.Border
+        $frame.BorderThickness = '1'; $frame.BorderBrush = Get-Brush 'B.Line'
+        $frame.Child = $browser
+        $st.BrowserFrame = $frame
+        [void]$previewArea.Children.Add($frame)
+        $plain.Visibility = 'Collapsed'
     }
-    foreach ($b in @($dateBox, $contactBox, $orgBox)) { $b.Add_TextChanged({ & $redraw }) }
-    & $redraw
+    catch { $st.Browser = $null; $st.Timer = $null; $st.BrowserFrame = $null; $plainToggle.Visibility = 'Collapsed' }
+    [void]$previewArea.Children.Add($plain)
+
     $buttons = New-Object System.Windows.Controls.StackPanel
     $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,16,0,0'
     $cancel = New-DialogButton 'Cancel'
     $save = New-DialogButton 'Save notices' -Primary
+    $cancel.Tag = $d; $save.Tag = $d
     [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($save)
-    [void]$root.Children.Add($buttons)
-    $d.Content = $root
-    $cancel.Add_Click({ $d.DialogResult = $false })
-    $save.Add_Click({ $d.DialogResult = $true })
-    $d.Add_ContentRendered({ [void]$dateBox.Focus() })
+    [System.Windows.Controls.DockPanel]::SetDock($buttons, 'Bottom')
+    [void]$layout.Children.Add($buttons)
+    [void]$layout.Children.Add($previewArea)
+    $d.Content = $layout
+
+    $st.TodayButton.Add_Click({ param($src, $e) Set-NoticeOptionsDate -St $src.Tag -Date ([datetime]::Today) -KeepTime })
+    $st.TomorrowButton.Add_Click({ param($src, $e) Set-NoticeOptionsDate -St $src.Tag -Date ([datetime]::Today.AddDays(1)) -KeepTime })
+    $st.NowButton.Add_Click({ param($src, $e)
+            $now = Get-Date
+            Set-NoticeOptionsDate -St $src.Tag -Date $now.Date -Time (New-Object TimeSpan($now.Hour, $now.Minute, 0))
+        })
+    $st.ClearButton.Add_Click({ param($src, $e) Set-NoticeOptionsDate -St $src.Tag -Date $null -Time $null })
+    $st.PickButton.Add_Click({ param($src, $e)
+            $cal = $src.Tag.Calendar
+            $open = ($cal.Visibility -ne 'Visible')
+            $cal.Visibility = $(if ($open) { 'Visible' } else { 'Collapsed' })
+            $src.Content = $(if ($open) { 'Hide calendar' } else { 'Calendar...' })
+        })
+    $calendar.Add_SelectedDatesChanged({ param($src, $e)
+            if ($src.Tag.Busy) { return }
+            # A calendar keeps the mouse after a click; give it back so the next click works.
+            [void][System.Windows.Input.Mouse]::Capture($null)
+            Set-NoticeOptionsDate -St $src.Tag -Date $src.SelectedDate -KeepTime
+        })
+    $timeBox.Add_SelectionChanged({ param($src, $e)
+            if ($src.Tag.Busy) { return }
+            $picked = $src.SelectedItem
+            $src.Tag.Time = $(if ($picked -and $picked.Tag -is [TimeSpan]) { $picked.Tag } else { $null })
+            Update-NoticeOptionsView $src.Tag
+        })
+    foreach ($b in @($noteBox, $contactBox, $orgBox)) { $b.Add_TextChanged({ param($src, $e) Update-NoticeOptionsView $src.Tag }) }
+    $plainToggle.Add_Click({ param($src, $e)
+            $s = $src.Tag
+            $showPlain = [bool]$src.IsChecked
+            $s.PlainBox.Visibility = $(if ($showPlain) { 'Visible' } else { 'Collapsed' })
+            if ($s.BrowserFrame) { $s.BrowserFrame.Visibility = $(if ($showPlain) { 'Collapsed' } else { 'Visible' }) }
+        })
+    $cancel.Add_Click({ param($src, $e) $src.Tag.DialogResult = $false })
+    $save.Add_Click({ param($src, $e) $src.Tag.DialogResult = $true })
+    $d.Add_Closed({ param($src, $e) if ($src.Tag.Timer) { $src.Tag.Timer.Stop() }; if ($src.Tag.Browser) { try { $src.Tag.Browser.Dispose() } catch { } } })
+    Update-NoticeOptionsView $st
+    if ($NoShow) { return $d }
     if (-not $d.ShowDialog()) { return $null }
     $contact = $contactBox.Text.Trim()
     if ([string]$script:AppSettings.NoticeContact -ne $contact) {
@@ -746,7 +915,7 @@ function Show-NoticeOptions {
         Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings
     }
     Save-ReportOrganization $orgBox.Text.Trim()
-    return @{ ChangeDate = $dateBox.Text.Trim(); Contact = $contact; Organization = $orgBox.Text.Trim() }
+    return @{ ChangeDate = (Get-NoticeOptionsDate $st); Contact = $contact; Organization = $orgBox.Text.Trim() }
 }
 
 # -----------------------------------------------------------------------------
