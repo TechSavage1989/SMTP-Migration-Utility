@@ -244,6 +244,7 @@ function Get-MigProposedUpn {
 . (Join-Path $PSScriptRoot 'SmtpMigration.Directories.ps1')
 . (Join-Path $PSScriptRoot 'SmtpMigration.Reports.ps1')
 . (Join-Path $PSScriptRoot 'SmtpMigration.Domains.ps1')
+. (Join-Path $PSScriptRoot 'SmtpMigration.Guidance.ps1')
 
 # =============================================================================
 # Input
@@ -1754,6 +1755,15 @@ Export-ModuleMember -Function @(
     'Get-SmtpMigrationDomainInfo',
     'Test-SmtpMigrationUpnSuffixWritable',
     'Add-SmtpMigrationUpnSuffix',
+    'Get-SmtpMigrationFixGuidance',
+    'Get-SmtpMigrationFixCandidates',
+    'Get-SmtpMigrationReconciliation',
+    'Set-SmtpMigrationFakeCloudView',
+    'Get-SmtpMigrationReportColumns',
+    'Select-SmtpMigrationReportRows',
+    'Export-SmtpMigrationCustomReport',
+    'Find-SmtpMigrationSyncServer',
+    'Get-MigSyncServerFromDescription',
     # Pure helpers exported for testing and scripting
     'New-MigProxyAddressSet',
     'Get-MigNewDomainAddresses',

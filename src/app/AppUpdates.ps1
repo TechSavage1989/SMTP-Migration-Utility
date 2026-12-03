@@ -203,7 +203,7 @@ function Get-AppReleaseHighlights {
 # -----------------------------------------------------------------------------
 
 function Get-AppDefaultSettings {
-    return @{ AutoCheck = $true; Theme = 'System'; PostponedVersion = ''; LastCheckUtc = ''; LastSuccessUtc = ''; ETag = ''; CachedRelease = ''; BackoffUntilUtc = ''; Form = @{} }
+    return @{ AutoCheck = $true; Theme = 'System'; PostponedVersion = ''; LastCheckUtc = ''; LastSuccessUtc = ''; ETag = ''; CachedRelease = ''; BackoffUntilUtc = ''; Form = @{}; ConfirmStyle = 'Typed'; GuideSeen = ''; ReportOrganization = '' }
 }
 
 function Get-AppSettings {
@@ -229,6 +229,7 @@ function Get-AppSettings {
     }
     catch { }
     if (@('System', 'Light', 'Dark') -notcontains $s.Theme) { $s.Theme = 'System' }
+    if (@('Typed', 'Tick') -notcontains $s.ConfirmStyle) { $s.ConfirmStyle = 'Typed' }
     return $s
 }
 

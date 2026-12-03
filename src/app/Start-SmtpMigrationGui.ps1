@@ -78,6 +78,8 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
 . (Join-Path $PSScriptRoot 'Samples\DemoDirectory.ps1')
 . (Join-Path $PSScriptRoot 'SelfTest\Invoke-SelfTest.ps1')
 . (Join-Path $PSScriptRoot 'AppUpdates.ps1')
+. (Join-Path $PSScriptRoot 'HelpGuide.ps1')
+. (Join-Path $PSScriptRoot 'GuiExtras.ps1')
 
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -411,7 +413,10 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
               <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
               <Border x:Name="AdCard" Style="{StaticResource Card}" Grid.Column="0" Grid.Row="0">
                 <StackPanel>
-                  <TextBlock Style="{StaticResource CardTitle}" Text="Active Directory (on-premises, synced accounts)"/>
+                  <DockPanel>
+                    <Button x:Name="HelpTipConnect" Tag="connect" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Top" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                    <TextBlock Style="{StaticResource CardTitle}" Text="Active Directory (on-premises, synced accounts)"/>
+                  </DockPanel>
                   <WrapPanel>
                     <StackPanel Style="{StaticResource Field}">
                       <TextBlock Style="{StaticResource Label}" Text="Domain controller"/>
@@ -498,7 +503,10 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
               <Border x:Name="Step2Card" Style="{StaticResource Card}" Grid.Column="0" Grid.Row="0">
                 <StackPanel>
                   <TextBlock Style="{StaticResource Step}" Text="STEP 2"/>
-                  <TextBlock Style="{StaticResource CardTitle}" Text="What to change"/>
+                  <DockPanel>
+                    <Button x:Name="HelpTipChange" Tag="change" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Top" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                    <TextBlock Style="{StaticResource CardTitle}" Text="What to change"/>
+                  </DockPanel>
                   <WrapPanel>
                     <TextBlock Style="{StaticResource Label}" Text="Accounts in"/>
                     <RadioButton GroupName="Target" x:Name="TargetAdRadio" Content="Active Directory (synced)" IsChecked="True"/>
@@ -561,7 +569,10 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
               <Border x:Name="Step3Card" Style="{StaticResource Card}" Grid.Column="2" Grid.Row="0">
                 <StackPanel>
                   <TextBlock Style="{StaticResource Step}" Text="STEP 3"/>
-                  <TextBlock Style="{StaticResource CardTitle}" Text="Which accounts"/>
+                  <DockPanel>
+                    <Button x:Name="HelpTipAccounts" Tag="accounts" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Top" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                    <TextBlock Style="{StaticResource CardTitle}" Text="Which accounts"/>
+                  </DockPanel>
                   <WrapPanel>
                     <RadioButton GroupName="Source" x:Name="UseCsvRadio" Content="From a CSV list" IsChecked="True"/>
                     <RadioButton GroupName="Source" x:Name="UseListRadio" Content="Type or paste names"/>
@@ -604,6 +615,8 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
             </ComboBox>
             <WrapPanel x:Name="SummaryChips" VerticalAlignment="Center"/>
             <TextBlock x:Name="SummaryText" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <Button x:Name="FixButton" Content="How to fix..." Margin="12,0,0,0" IsEnabled="False" ToolTip="Explains in plain words why the selected row is skipped or failed, and how to fix it. You can also double-click a row."/>
+            <Button x:Name="HelpTipCheck" Tag="check" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="4,0,0,0" FontWeight="SemiBold" ToolTip="Show the guide for the check"/>
           </WrapPanel>
 
           <DataGrid x:Name="PlanGrid" Grid.Row="2" AutoGenerateColumns="False" RowStyle="{StaticResource StatusRows}" SelectionMode="Extended">
@@ -669,18 +682,24 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
             </StackPanel>
             <Button x:Name="NoticeButton" Content="Save user notice" Margin="0,0,8,6"/>
             <Button x:Name="OpenNoticeButton" Content="Open notice" Margin="0,0,8,6" IsEnabled="False" ToolTip="Open the saved notice text in its default app"/>
+            <Button x:Name="ReportButton" Content="Build a report..." Margin="0,0,8,6" ToolTip="Save any list from this run (the plan, skipped rows, results, the Microsoft 365 comparison and more) as CSV or a printable page, with the columns and filters you choose"/>
             <Button x:Name="OpenFolderButton" Content="Open reports folder" Margin="0,0,8,6"/>
+            <Button x:Name="HelpTipPilot" Tag="pilot" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="0,0,8,6" FontWeight="SemiBold" ToolTip="Show the guide for pilots, batches and reports"/>
           </WrapPanel>
 
           <Border Grid.Row="4" Style="{StaticResource Card}" Margin="0,4,0,12">
             <StackPanel>
               <TextBlock Style="{StaticResource Step}" Text="STEP 5"/>
-              <TextBlock Style="{StaticResource CardTitle}" Text="Apply, then sync"/>
+              <DockPanel>
+                <Button x:Name="HelpTipApply" Tag="apply" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Top" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                <TextBlock Style="{StaticResource CardTitle}" Text="Apply, then sync"/>
+              </DockPanel>
               <WrapPanel>
-                <StackPanel Style="{StaticResource Field}">
+                <StackPanel x:Name="ApplyTypedPanel" Style="{StaticResource Field}">
                   <TextBlock Style="{StaticResource Label}" Text="Type APPLY to confirm"/>
                   <TextBox x:Name="ApplyConfirmBox" Width="110" IsEnabled="False"/>
                 </StackPanel>
+                <CheckBox x:Name="ApplyTick" Content="I have reviewed the check and want to apply these changes" Visibility="Collapsed" IsEnabled="False" Margin="0,4,18,4" VerticalAlignment="Center"/>
                 <Button x:Name="ApplyButton" Content="Apply changes" Style="{StaticResource Primary}" IsEnabled="False" Margin="0,4,12,4"/>
                 <TextBlock x:Name="ApplyHint" Style="{StaticResource Hint}" Text="Run the check first."/>
               </WrapPanel>
@@ -688,8 +707,10 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
                 <StackPanel Style="{StaticResource Field}">
                   <TextBlock Style="{StaticResource Label}" Text="Entra Connect sync server"/>
                   <TextBox x:Name="SyncServerBox" MinWidth="200" ToolTip="The server running Microsoft Entra Connect (Azure AD Connect). Leave blank if it is this computer."/>
+                  <Button x:Name="DetectSyncButton" Content="Detect" Margin="6,0,0,0" ToolTip="Looks for your Entra Connect server (from the sync account in Active Directory, or the sync service on this computer) and fills it in. Read-only."/>
                 </StackPanel>
                 <Button x:Name="SyncButton" Content="Run delta sync now" Margin="0,4,12,4"/>
+                <Button x:Name="ReconcileButton" Content="Compare with Microsoft 365" Margin="0,4,12,4" ToolTip="After the sync: compares each account of this run in Active Directory with Exchange Online (main address, aliases, sign-in name) and lists any that do not match yet. Read-only."/>
                 <TextBlock Style="{StaticResource Hint}" Text="Optional. Otherwise the next automatic sync (usually within 30 minutes) picks up the changes."/>
               </WrapPanel>
             </StackPanel>
@@ -718,7 +739,10 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
               </Border>
               <Border Style="{StaticResource Card}">
                 <StackPanel>
-                  <TextBlock Style="{StaticResource CardTitle}" Text="Reports (read-only, saved as CSV)"/>
+                  <DockPanel>
+                    <Button x:Name="HelpTipReports" Tag="reports" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Top" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                    <TextBlock Style="{StaticResource CardTitle}" Text="Reports (read-only, saved as CSV)"/>
+                  </DockPanel>
                   <WrapPanel>
                     <ComboBox x:Name="ReportBox" MinWidth="320" MaxWidth="520" SelectedIndex="0" Margin="0,4,12,4">
                       <ComboBoxItem Content="Active Directory: every mail-enabled account (addresses, UPN, routing)" Tag="AdMailAccounts"/>
@@ -760,19 +784,21 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
                       <ComboBoxItem Content="Exchange server" Tag="OnPrem"/>
                     </ComboBox>
                     <Button x:Name="MbxPreviewButton" Content="Preview" Margin="0,4,12,4"/>
-                    <StackPanel Style="{StaticResource Field}">
+                    <StackPanel x:Name="MbxTypedPanel" Style="{StaticResource Field}">
                       <TextBlock Style="{StaticResource Label}" Text="Type APPLY"/>
                       <TextBox x:Name="MbxConfirmBox" Width="90" IsEnabled="False"/>
                     </StackPanel>
+                    <CheckBox x:Name="MbxTick" Content="I have reviewed the preview" Visibility="Collapsed" IsEnabled="False" Margin="0,4,18,4" VerticalAlignment="Center"/>
                     <Button x:Name="MbxApplyButton" Content="Convert" Style="{StaticResource Primary}" Margin="0,4,8,4" IsEnabled="False"/>
                   </WrapPanel>
                   <WrapPanel Margin="0,6,0,0">
                     <TextBlock Style="{StaticResource Label}" Text="Microsoft 365 mailbox moves stuck in 'NeedsApproval'"/>
                     <Button x:Name="MovesPreviewButton" Content="Show them" Margin="0,4,12,4"/>
-                    <StackPanel Style="{StaticResource Field}">
+                    <StackPanel x:Name="ApproveTypedPanel" Style="{StaticResource Field}">
                       <TextBlock Style="{StaticResource Label}" Text="Type APPROVE"/>
                       <TextBox x:Name="ApproveConfirmBox" Width="90" IsEnabled="False"/>
                     </StackPanel>
+                    <CheckBox x:Name="ApproveTick" Content="I accept that skipped items are not copied" Visibility="Collapsed" IsEnabled="False" Margin="0,4,18,4" VerticalAlignment="Center"/>
                     <Button x:Name="ApproveButton" Content="Approve skipped items" Margin="0,4,8,4" IsEnabled="False"/>
                   </WrapPanel>
                   <TextBlock Style="{StaticResource Hint}" FontSize="12" Text="Approving accepts that the skipped (bad or missing) items are not copied. It cannot be undone."/>
@@ -794,7 +820,7 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
           <StackPanel Grid.Row="0" Margin="0,0,0,10">
             <TextBlock Text="Undo a run" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,4"/>
             <TextBlock Style="{StaticResource Hint}"
-                       Text="Puts addresses, mail, sign-in names, targetAddress, mailbox types or an added sign-in suffix back exactly as they were, using that run's PreChange-Backup.json. Preview first; nothing changes until you type ROLLBACK. Connect to the same place(s) first."/>
+                       Text="Puts addresses, mail, sign-in names, targetAddress, mailbox types or an added sign-in suffix back exactly as they were, using that run's PreChange-Backup.json. Preview first; nothing changes until you confirm. Connect to the same place(s) first."/>
           </StackPanel>
           <DockPanel Grid.Row="1" Margin="0,0,0,10">
             <TextBlock Style="{StaticResource Label}" Text="Backup file" DockPanel.Dock="Left"/>
@@ -815,11 +841,14 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
             </DataGrid.Columns>
           </DataGrid>
           <WrapPanel Grid.Row="3" Margin="0,10,0,12">
-            <StackPanel Style="{StaticResource Field}">
+            <StackPanel x:Name="RollbackTypedPanel" Style="{StaticResource Field}">
               <TextBlock Style="{StaticResource Label}" Text="Type ROLLBACK to confirm"/>
               <TextBox x:Name="RollbackConfirmBox" Width="120" IsEnabled="False"/>
             </StackPanel>
+            <CheckBox x:Name="RollbackTick" Content="I have reviewed the preview and want to undo this run" Visibility="Collapsed" IsEnabled="False" Margin="0,4,18,4" VerticalAlignment="Center"/>
             <Button x:Name="RollbackButton" Content="Undo changes" Style="{StaticResource Primary}" Margin="0,4,12,4" IsEnabled="False"/>
+            <Button x:Name="UndoReportButton" Content="Build a report..." Margin="0,4,12,4" ToolTip="Save the undo preview or the undo results as CSV or a printable page"/>
+            <Button x:Name="HelpTipUndo" Tag="undo" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="0,4,12,4" FontWeight="SemiBold" ToolTip="Show the guide for undoing a run"/>
             <TextBlock x:Name="RollbackHint" Style="{StaticResource Hint}" Text="Preview a backup first."/>
           </WrapPanel>
         </Grid>
@@ -857,6 +886,32 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
                     <Button x:Name="ReleaseHistoryButton" Content="Release history" Style="{StaticResource Quiet}" HorizontalAlignment="Left" Margin="-12,6,0,0"/>
                   </StackPanel>
                 </Expander>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Style="{StaticResource CardTitle}" Text="Confirmations"/>
+                <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,8" Text="How you confirm a change (apply, undo, convert mailboxes, approve moves, add a sign-in suffix). Either way you first see a preview, and a pop-up asks once more before anything changes."/>
+                <RadioButton GroupName="ConfirmStyle" x:Name="ConfirmTypedRadio" Content="Type the word (APPLY, ROLLBACK, ...)" IsChecked="True" Margin="0,0,0,6"/>
+                <RadioButton GroupName="ConfirmStyle" x:Name="ConfirmTickRadio" Content="Tick a box, then confirm in the pop-up"/>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Style="{StaticResource CardTitle}" Text="Reports"/>
+                <WrapPanel>
+                  <TextBlock Style="{StaticResource Label}" Text="Organization name on reports"/>
+                  <TextBox x:Name="ReportOrgBox" Width="280" ToolTip="Shown above the title of every report you build. Optional."/>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Style="{StaticResource CardTitle}" Text="Help"/>
+                <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,8" Text="The guide is built in and works offline. The small ? buttons open the part of it for that area of the window."/>
+                <WrapPanel>
+                  <Button x:Name="OpenGuideButton" Content="Open the guide"/>
+                </WrapPanel>
               </StackPanel>
             </Border>
             <Border Style="{StaticResource Card}">
@@ -928,6 +983,9 @@ $state = @{
     Moves        = $null
     DomainInfo   = $null
     NoticePath   = $null
+    Reconciliation  = $null
+    RollbackResults = $null
+    SyncServers     = $null
     ThemeName    = 'Light'
     Closing      = $false
 }
@@ -1060,6 +1118,15 @@ function Show-TypedConfirm {
     [void]$root.Children.Add($l)
     $box = New-Object System.Windows.Controls.TextBox
     [void]$root.Children.Add($box)
+    if (Test-TickConfirm) {
+        # Settings > Confirmations: a tick box instead of typing. The button still only
+        # unlocks once the box holds the exact word.
+        $l.Visibility = 'Collapsed'; $box.Visibility = 'Collapsed'
+        $tick = New-Object System.Windows.Controls.CheckBox
+        $tick.Content = 'I have read this and want to continue'
+        $tick.Add_Click({ $box.Text = $(if ($tick.IsChecked) { $Word } else { '' }) })
+        [void]$root.Children.Add($tick)
+    }
     $buttons = New-Object System.Windows.Controls.StackPanel
     $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,16,0,0'
     $cancel = New-DialogButton 'Cancel'
@@ -2062,9 +2129,66 @@ function Invoke-SmokeAndScreenshots {
             $ui.PlanGrid.UnselectAll()
         }
         catch { $ok = $false; $log.Add("Selection check failed: $($_.Exception.Message)") }
+        # 1.1.0: guide, How to fix, reports, sync server detection, comparison, tick-box confirmations.
+        $fixWindow = $null; $guideWindow = $null
+        try {
+            $topics = @(Get-HelpGuideTopics)
+            $drawn = 0
+            foreach ($t in $topics) { if (@(Get-LogicalText (New-HelpTopicView -Topic $t)).Count -ge 4) { $drawn++ } }
+            $tips = @($script:XamlNames | Where-Object { $_ -like 'HelpTip*' })
+            $badTips = @($tips | Where-Object { $key = [string]$ui[$_].Tag; @($topics | Where-Object { $_.Key -eq $key }).Count -ne 1 })
+            $guideWindow = Show-HelpGuide -Key 'check' -NoShow
+            $log.Add("Guide: $($topics.Count) topic(s), $drawn drawn, $($tips.Count) ? button(s)")
+            if ($topics.Count -lt 8 -or $drawn -ne $topics.Count -or $tips.Count -lt 6 -or $badTips.Count -or $null -eq $guideWindow -or $null -eq $guideWindow.Content) { $ok = $false; $log.Add("The guide is incomplete. Bad ? buttons: $($badTips -join ', ')") }
+
+            $skipRow = @($state.Preflight.Plan | Where-Object { $_.Status -eq 'SKIP' -and (Get-SmtpMigrationFixGuidance -Row $_).Action }) | Select-Object -First 1
+            if ($null -eq $skipRow) { $skipRow = @($state.Preflight.Plan | Where-Object { $_.Status -ne 'READY' }) | Select-Object -First 1 }
+            $fixWindow = Show-FixDialog -Row $skipRow -NoShow
+            $fixTexts = @(Get-LogicalText $fixWindow.Content)
+            $unknown = @($state.Preflight.Plan | Where-Object { $_.Status -ne 'READY' -and (Get-SmtpMigrationFixGuidance -Row $_).Key -eq 'Other' })
+            $log.Add("How to fix: $($fixTexts.Count) text(s) for '$($skipRow.Reason)'; rows without specific guidance: $($unknown.Count)")
+            if ($fixTexts -notcontains 'How to fix it' -or $fixTexts -notcontains 'What this means' -or $unknown.Count) { $ok = $false; $log.Add("How to fix is incomplete. No guidance for: $(@($unknown | ForEach-Object { $_.Reason }) -join ' | ')") }
+
+            $sets = @(Get-ReportDataSets)
+            $reportFile = Join-Path ([IO.Path]::GetTempPath()) ("smoke-report-{0}.html" -f [Guid]::NewGuid().ToString('N'))
+            $made = Export-SmtpMigrationCustomReport -Rows $sets[0].Rows -Path $reportFile -Format Html -Columns @(Get-SmtpMigrationReportColumns -Rows $sets[0].Rows | Select-Object -First 4) -Title 'Smoke <b>report</b>' -Organization 'Example Org'
+            $html = [IO.File]::ReadAllText($reportFile)
+            Remove-Item -LiteralPath $reportFile -Force -ErrorAction SilentlyContinue
+            $log.Add("Reports: $($sets.Count) list(s): $(@($sets | ForEach-Object { $_.Name }) -join '; '); sample $($made.Rows) row(s)")
+            if ($sets.Count -lt 4 -or $made.Rows -lt 3 -or $html -notmatch 'Example Org' -or $html -match '<b>report</b>') { $ok = $false; $log.Add('The report builder lists or the HTML report are wrong.') }
+
+            $servers = @(Invoke-SyncServerDetection)
+            $log.Add("Sync server detection: $($servers.Count) found, box '$($ui.SyncServerBox.Text)'")
+            if ($servers.Count -lt 1 -or -not $ui.SyncServerBox.Text) { $ok = $false; $log.Add('Entra Connect detection did not fill the box.') }
+
+            if (-not (Get-SmtpMigrationConnection).CloudConnected) { Connect-SmtpMigrationDemoCloud | Out-Null }
+            $compare = @(Invoke-Reconciliation)
+            $log.Add("Microsoft 365 comparison: $($compare.Count) row(s), $(@($compare | Where-Object { $_.Status -eq 'OK' }).Count) OK")
+            if ($compare.Count -lt 1) { $ok = $false; $log.Add('The Microsoft 365 comparison returned nothing.') }
+
+            $click = New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)
+            Set-ConfirmStyle 'Tick'
+            Update-ApplyState
+            $tickShown = ($ui.ApplyTick.Visibility -eq 'Visible' -and $ui.ApplyTypedPanel.Visibility -eq 'Collapsed' -and $ui.ApplyTick.IsEnabled)
+            $ui.ApplyTick.IsChecked = $true; $ui.ApplyTick.RaiseEvent($click)
+            $armed = ($ui.ApplyConfirmBox.Text -ceq 'APPLY' -and $ui.ApplyButton.IsEnabled)
+            $ui.ApplyConfirmBox.Text = ''
+            $cleared = (-not $ui.ApplyTick.IsChecked -and -not $ui.ApplyButton.IsEnabled)
+            Set-ConfirmStyle 'Typed'
+            $typedBack = ($ui.ApplyTick.Visibility -eq 'Collapsed' -and $ui.ApplyTypedPanel.Visibility -eq 'Visible' -and -not $ui.ApplyButton.IsEnabled)
+            $log.Add("Tick-box confirmations: shown $tickShown, armed $armed, cleared $cleared, typed again $typedBack")
+            if (-not ($tickShown -and $armed -and $cleared -and $typedBack)) { $ok = $false; $log.Add('Tick-box confirmations did not behave as expected.') }
+        }
+        catch { $ok = $false; $log.Add("1.1.0 checks failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
         if ($ScreenshotDir) {
             if (-not (Test-Path -LiteralPath $ScreenshotDir)) { New-Item -ItemType Directory -Path $ScreenshotDir -Force | Out-Null }
             Set-AppTheme 'Light'
+            try {
+                if ($guideWindow) { $c = $guideWindow.Content; $guideWindow.Content = $null; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'help-guide.png') -Element $c -Width 940 -Height 700 }
+                if ($fixWindow) { $c = $fixWindow.Content; $fixWindow.Content = $null; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'how-to-fix.png') -Element $c -Width 760 -Height 640 }
+            }
+            catch { $ok = $false; $log.Add("Dialog screenshots failed: $($_.Exception.Message)") }
+            try { if ($guideWindow) { $guideWindow.Close() }; if ($fixWindow) { $fixWindow.Close() } } catch { }
             Save-WindowImage (Join-Path $ScreenshotDir 'hero.png')
             $ui.Tabs.SelectedIndex = 0
             Save-WindowImage (Join-Path $ScreenshotDir 'connect.png')
@@ -2365,6 +2489,7 @@ function Show-SummaryChips([object[]]$Chips) {
 function Clear-Plan {
     $state.Preflight = $null
     $state.Results = $null
+    $state.Reconciliation = $null
     $state.Paths = $null
     $ui.ApplyConfirmBox.Text = ''
     $ui.SummaryText.Text = ''
@@ -2548,11 +2673,6 @@ $ui.UseListRadio.Add_Checked($toggleSource)
 
 $ui.DemoModeBox.Add_Click({
         try { Set-DemoMode ([bool]$ui.DemoModeBox.IsChecked) } catch { Show-Error $_.Exception.Message }
-    })
-
-$ui.GuideButton.Add_Click({
-        try { Start-Process 'https://github.com/TechSavage1989/SMTP-Migration-Utility#how-to-use' }
-        catch { Show-Message 'The guide is at https://github.com/TechSavage1989/SMTP-Migration-Utility (How to use).' }
     })
 
 # --- Connect page extras -------------------------------------------------------
@@ -3035,6 +3155,7 @@ $ui.RollbackButton.Add_Click({
             foreach ($r in $results) { Write-Log ("  {0,-8} {1} {2}" -f $r.Result, $r.Name, $r.Error) }
             $ok = @($results | Where-Object { $_.Result -eq 'RESTORED' }).Count
             $state.RollbackPlan = $null
+            $state.RollbackResults = $results
             $ui.RollbackConfirmBox.Text = ''
             $ui.RollbackGrid.ItemsSource = $results
             Write-Log "Undo results: $csv"
@@ -3174,6 +3295,8 @@ if (-not $DemoMode -and -not $SmokeTest) {
     }
 }
 
+Initialize-GuiExtras
+
 $window.Add_SizeChanged({ Set-ResponsiveLayout })
 $ui.Tabs.Add_SelectionChanged({
         param($sender, $e)
@@ -3212,6 +3335,10 @@ $window.Add_ContentRendered({
         $script:AppStarted = $true
         # The startup check runs in the background and never delays the window.
         Start-AppUpdateCheck -Reason Startup
+        # First use: open the built-in guide once, after the window has settled.
+        if (-not $DemoMode -and -not $UpdatePreview -and $env:SMTPMIGRATION_NO_DIALOGS -ne '1') {
+            [void]$window.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::ApplicationIdle, [action] { try { Show-FirstRunGuide } catch { Write-Log "Guide: $($_.Exception.Message)" } })
+        }
     })
 
 Update-ConnectionText
@@ -3226,7 +3353,7 @@ if ($DemoMode) {
     $ui.Tabs.SelectedIndex = 1
 }
 else {
-    Write-Log 'Step 1: connect. Step 2-3: say what to change and for whom. Step 4: check. Step 5: apply. Nothing changes until you type APPLY.'
+    Write-Log 'Step 1: connect. Step 2-3: say what to change and for whom. Step 4: check. Step 5: apply. Nothing changes until you confirm on Step 5.'
     Write-Log 'New here? Tick "Demo mode" at the top right to practise with sample accounts.'
 }
 $script:AppStarted = $false

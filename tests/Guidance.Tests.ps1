@@ -1,0 +1,214 @@
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
+<#
+    Fix guidance, candidate lookups, reconciliation, custom reports and sync server detection.
+    Everything runs against the in-memory demo directory.
+#>
+
+BeforeAll {
+    $root = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\app'
+    Get-Module SmtpMigration | Remove-Module -Force
+    Import-Module (Join-Path $root 'SmtpMigration\SmtpMigration.psd1') -Force
+    . (Join-Path $root 'Samples\DemoDirectory.ps1')
+
+    function Get-DemoPlan {
+        Connect-SmtpMigrationDemo | Out-Null
+        Connect-SmtpMigrationDemoCloud | Out-Null
+        $targets = @(Import-SmtpMigrationTargets -Identity @($SmtpMigrationDemoIdentifiers -split "`r?`n"))
+        Invoke-SmtpMigrationPreflight -Targets $targets -OldDomain 'old.example.com' -NewDomain 'new.example.gov'
+    }
+    function Get-PlanRow($Plan, [string]$Who) { @($Plan.Plan | Where-Object { $_.InputIdentifier -eq $Who })[0] }
+}
+
+Describe 'Fix guidance' {
+    BeforeAll { $script:plan = Get-DemoPlan }
+
+    It 'explains every row of the demo check with a title and at least one step' {
+        foreach ($row in @($script:plan.Plan)) {
+            $g = Get-SmtpMigrationFixGuidance -Row $row
+            $g.Title | Should -Not -BeNullOrEmpty
+            @($g.Steps).Count | Should -BeGreaterThan 0
+            $g.Key | Should -Not -Be 'Other' -Because "the reason '$($row.Reason)' should have its own guidance"
+        }
+    }
+
+    It 'recognises <Who> as <Key> with action "<Action>"' -TestCases @(
+        @{ Who = 'bwalker'; Key = 'AddressInUse'; Action = 'ShowOwner' }
+        @{ Who = 'mjones'; Key = 'AddressInUse'; Action = 'ShowOwner' }
+        @{ Who = 'ckerr'; Key = 'AlreadyDone'; Action = '' }
+        @{ Who = 'dprice'; Key = 'PrimaryCount'; Action = '' }
+        @{ Who = 'legacy'; Key = 'OtherDomain'; Action = '' }
+        @{ Who = 'Jane Smith'; Key = 'Ambiguous'; Action = 'PickAccount' }
+        @{ Who = 'nobody'; Key = 'NotFound'; Action = 'CloseMatches' }
+        @{ Who = 'jsmith'; Key = 'Ready'; Action = '' }
+    ) {
+        $g = Get-SmtpMigrationFixGuidance -Row (Get-PlanRow $script:plan $Who)
+        $g.Key | Should -Be $Key
+        $g.Action | Should -Be $Action
+    }
+
+    It 'keeps the full reason text' {
+        $row = Get-PlanRow $script:plan 'bwalker'
+        (Get-SmtpMigrationFixGuidance -Row $row).Reason | Should -Be $row.Reason
+    }
+
+    It 'copes with no row, a failed result and a successful result' {
+        (Get-SmtpMigrationFixGuidance -Row $null).Key | Should -Be 'None'
+        (Get-SmtpMigrationFixGuidance -Row ([pscustomobject]@{ Result = 'FAILED'; Error = 'Access is denied.' })).Key | Should -Be 'ApplyFailed'
+        (Get-SmtpMigrationFixGuidance -Row ([pscustomobject]@{ Result = 'SUCCESS' })).Key | Should -Be 'Changed'
+    }
+}
+
+Describe 'Fix candidates (read-only lookups)' {
+    BeforeAll { $script:plan = Get-DemoPlan }
+
+    It 'shows the contact that already has the wanted address' {
+        $c = @(Get-SmtpMigrationFixCandidates -Row (Get-PlanRow $script:plan 'bwalker') -Action ShowOwner)
+        $c.Count | Should -BeGreaterThan 0
+        @($c | Where-Object { $_.Name -eq 'External Ben' }).Count | Should -Be 1
+    }
+
+    It 'shows a cloud-only owner when Exchange Online is connected' {
+        $c = @(Get-SmtpMigrationFixCandidates -Row (Get-PlanRow $script:plan 'mjones') -Action ShowOwner)
+        @($c | Where-Object { $_.Name -eq 'Mary Jones (shared)' }).Count | Should -Be 1
+    }
+
+    It 'lists both accounts for an ambiguous name' {
+        $c = @(Get-SmtpMigrationFixCandidates -Row (Get-PlanRow $script:plan 'Jane Smith') -Action PickAccount)
+        @($c | ForEach-Object { $_.SamAccountName } | Sort-Object) | Should -Be @('jsmith2', 'jsmith3')
+    }
+
+    It 'finds close matches from the words of a name that was not found' {
+        $row = [pscustomobject]@{ Directory = 'AD'; InputIdentifier = 'jon smith'; Status = 'SKIP'; Reason = 'No matching user or group in Active Directory.' }
+        $c = @(Get-SmtpMigrationFixCandidates -Row $row -Action CloseMatches)
+        @($c | Where-Object { $_.SamAccountName -eq 'jsmith' }).Count | Should -Be 1
+    }
+
+    It 'returns nothing, without an error, when there is no match at all' {
+        { Get-SmtpMigrationFixCandidates -Row (Get-PlanRow $script:plan 'nobody') -Action CloseMatches } | Should -Not -Throw
+    }
+
+    It 'never writes to the directory' {
+        $before = (Get-SmtpMigrationFakeObject | ConvertTo-Json -Depth 4)
+        Get-SmtpMigrationFixCandidates -Row (Get-PlanRow $script:plan 'bwalker') -Action ShowOwner | Out-Null
+        Get-SmtpMigrationFixCandidates -Row (Get-PlanRow $script:plan 'Jane Smith') -Action PickAccount | Out-Null
+        (Get-SmtpMigrationFakeObject | ConvertTo-Json -Depth 4) | Should -Be $before
+    }
+}
+
+Describe 'Reconciliation (Active Directory compared with Exchange Online)' {
+    BeforeEach {
+        $script:plan = Get-DemoPlan
+        $script:john = Get-PlanRow $script:plan 'jsmith'
+    }
+
+    It 'needs Exchange Online to be connected' {
+        Connect-SmtpMigrationDemo | Out-Null
+        { Get-SmtpMigrationReconciliation -Rows @($script:john) } | Should -Throw
+    }
+
+    It 'reports a match when Microsoft 365 shows the same addresses' {
+        $r = @(Get-SmtpMigrationReconciliation -Rows @($script:john))
+        $r.Count | Should -Be 1
+        $r[0].Status | Should -Be 'OK'
+        $r[0].AdPrimary | Should -Be 'john.smith@old.example.com'
+    }
+
+    It 'flags an account whose new address has not reached Microsoft 365' {
+        $old = @(Get-SmtpMigrationFakeObject -ObjectGUID $script:john.ObjectGUID)[0]
+        Set-SmtpMigrationFakeCloudView -ObjectGUID $script:john.ObjectGUID -Object $old
+        Invoke-SmtpMigrationApply -Preflight $script:plan -Confirmation 'APPLY' | Out-Null
+        $r = @(Get-SmtpMigrationReconciliation -Rows @($script:john))[0]
+        $r.Status | Should -Be 'WARN'
+        $r.AdPrimary | Should -Be $script:john.ProposedPrimarySMTP
+        $r.CloudPrimary | Should -Be 'john.smith@old.example.com'
+        $r.MissingInCloud | Should -Match ([regex]::Escape($script:john.ProposedPrimarySMTP))
+    }
+
+    It 'reports an account that Microsoft 365 does not have' {
+        Set-SmtpMigrationFakeCloudView -ObjectGUID $script:john.ObjectGUID -Object $null
+        @(Get-SmtpMigrationReconciliation -Rows @($script:john))[0].Status | Should -Be 'NOT FOUND'
+    }
+
+    It 'does not count onmicrosoft.com addresses as differences and skips rows without an object' {
+        $rows = @($script:plan.Plan)
+        $r = @(Get-SmtpMigrationReconciliation -Rows $rows)
+        $r.Count | Should -Be @($rows | Where-Object { $_.ObjectGUID } | ForEach-Object { $_.ObjectGUID } | Select-Object -Unique).Count
+        @($r | Where-Object { $_.Status -ne 'OK' }).Count | Should -Be 0
+    }
+}
+
+Describe 'Custom reports' {
+    BeforeAll {
+        $script:plan = Get-DemoPlan
+        $script:rows = @($script:plan.Plan)
+        $script:out = Join-Path ([IO.Path]::GetTempPath()) ("smtpmig-report-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $script:out | Out-Null
+    }
+    AfterAll { Remove-Item -LiteralPath $script:out -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'lists the available columns' {
+        $cols = @(Get-SmtpMigrationReportColumns -Rows $script:rows)
+        $cols | Should -Contain 'Status'
+        $cols | Should -Contain 'ProposedPrimarySMTP'
+    }
+
+    It 'filters by status and by text' {
+        @(Select-SmtpMigrationReportRows -Rows $script:rows -Status @('READY') | Where-Object { $_.Status -ne 'READY' }).Count | Should -Be 0
+        $hits = @(Select-SmtpMigrationReportRows -Rows $script:rows -Contains 'ben walker')
+        $hits.Count | Should -Be 1
+        $hits[0].InputIdentifier | Should -Be 'bwalker'
+        @(Select-SmtpMigrationReportRows -Rows $script:rows -Status @() -Contains '').Count | Should -Be $script:rows.Count
+    }
+
+    It 'writes a CSV with only the chosen columns and rows' {
+        $path = Join-Path $script:out 'ready.csv'
+        $r = Export-SmtpMigrationCustomReport -Rows $script:rows -Path $path -Format Csv -Columns @('Name', 'ProposedPrimarySMTP', 'NoSuchColumn') -Status @('READY')
+        $csv = @(Import-Csv -LiteralPath $path)
+        $csv.Count | Should -Be $r.Rows
+        $csv.Count | Should -Be @($script:rows | Where-Object { $_.Status -eq 'READY' }).Count
+        @($csv[0].PSObject.Properties | ForEach-Object { $_.Name }) | Should -Be @('Name', 'ProposedPrimarySMTP')
+    }
+
+    It 'writes a header-only CSV when nothing matches' {
+        $path = Join-Path $script:out 'none.csv'
+        (Export-SmtpMigrationCustomReport -Rows $script:rows -Path $path -Columns @('Name') -Contains 'zzz-no-such-text').Rows | Should -Be 0
+        (Get-Content -LiteralPath $path -Raw) | Should -Match '"Name"'
+    }
+
+    It 'writes a self-contained HTML page with the title, organization and escaped values' {
+        $path = Join-Path $script:out 'plan.html'
+        $evil = [pscustomobject]@{ Status = 'SKIP'; Name = '<script>alert(1)</script>'; Reason = 'a & b "quoted"' }
+        Export-SmtpMigrationCustomReport -Rows (@($script:rows) + $evil) -Path $path -Format Html -Columns @('Status', 'Name', 'Reason') -Title 'Check <plan>' -Organization 'Example & Co' | Out-Null
+        $html = Get-Content -LiteralPath $path -Raw
+        $html | Should -Match 'Check &lt;plan&gt;'
+        $html | Should -Match 'Example &amp; Co'
+        $html | Should -Not -Match '<script'
+        $html | Should -Match '&lt;script&gt;alert\(1\)&lt;/script&gt;'
+        $html | Should -Not -Match 'https?://'
+        $html | Should -Match 'SKIP: \d+'
+    }
+
+    It 'joins lists instead of printing System.Object[]' {
+        $path = Join-Path $script:out 'list.csv'
+        Export-SmtpMigrationCustomReport -Rows @([pscustomobject]@{ Name = 'x'; Addresses = @('a@example.com', 'b@example.com') }) -Path $path | Out-Null
+        (Get-Content -LiteralPath $path -Raw) | Should -Match 'a@example\.com; b@example\.com'
+    }
+}
+
+Describe 'Entra Connect server detection' {
+    It 'reads the server name from the sync account description' -TestCases @(
+        @{ Text = 'Account created by Microsoft Azure Active Directory Connect with installation identifier 0a1b2c running on computer SYNC01 configured to synchronize to tenant example.onmicrosoft.com. This account must have directory replication permissions.'; Expected = 'SYNC01' }
+        @{ Text = 'Account created by the Windows Azure Active Directory Synchronization tool with installation identifier x running on computer aadc-02.demo.local.'; Expected = 'aadc-02.demo.local' }
+        @{ Text = 'Some other service account'; Expected = '' }
+        @{ Text = ''; Expected = '' }
+    ) {
+        Get-MigSyncServerFromDescription -Description $Text | Should -Be $Expected
+    }
+
+    It 'returns the demo server in demo mode and needs a connection otherwise' {
+        Connect-SmtpMigrationDemo | Out-Null
+        $found = @(Find-SmtpMigrationSyncServer)
+        $found.Count | Should -Be 1
+        $found[0].Server | Should -Be 'demo-sync01'
+    }
+}

@@ -83,11 +83,14 @@ The **Check this PC** button tells you what is missing. Automated tests run on W
    - **Type or paste names**, one per line.
    - **Find all on the old domain**, optionally limited to an OU (**Browse OUs...** opens the OU tree with search) or a group's members (**Search groups...** finds groups by name).
 4. **Check (no changes).** Every account shows as READY, SKIP (with the reason) or ERROR. A backup and the plan are saved to `Documents\SMTP-Migration\...`. For a pilot, keep only the first few, or leave out selected rows. Each row says **Will change**, **Left out** or **No change**, and the coloured counts above the list filter it. **Save batch files...** saves the accounts that will change as separate CSV files you can load and apply one at a time; **Save user notice** writes who is affected and a message for them.
-5. **Apply.** Type `APPLY`, click **Apply changes** and confirm. For AD changes, click **Run delta sync now** or wait for the next sync.
+   A row that says **No change**? Select it and click **How to fix...** (or double-click it) for the full reason, what it means and the steps to fix it. **Build a report...** saves any list as CSV or a printable page with the columns and filters you choose.
+5. **Apply.** Type `APPLY` (or tick the box, if you chose tick-box confirmations in Settings), click **Apply changes** and confirm. For AD changes, click **Detect** to find your Entra Connect server, then **Run delta sync now**, or wait for the next sync. **Compare with Microsoft 365** then checks that every account matches in Exchange Online.
+
+**Help** opens the built-in guide (it works offline); the small **?** buttons open the part for that area of the window.
 
 > ⚠️ Run a check and a small pilot first. Keep each run's `PreChange-Backup.json`: it is what **Undo a run** uses.
 
-**To undo:** on **Undo a run**, pick the run's `PreChange-Backup.json`, click **Preview**, type `ROLLBACK` and click **Undo changes**. This covers address changes, routing changes, mailbox conversions and an added sign-in suffix (a suffix still used by accounts is not removed).
+**To undo:** on **Undo a run**, pick the run's `PreChange-Backup.json`, click **Preview**, type `ROLLBACK` (or tick the box) and click **Undo changes**. This covers address changes, routing changes, mailbox conversions and an added sign-in suffix (a suffix still used by accounts is not removed).
 
 ### What it does to each account
 
