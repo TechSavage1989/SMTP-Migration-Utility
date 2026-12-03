@@ -214,6 +214,47 @@ catch { }
       <Setter Property="Foreground" Value="{DynamicResource B.AccentText}"/>
     </Style>
 
+    <!-- The small menus of the bar under the list: a card that opens above its button. -->
+    <Style x:Key="MenuCard" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource B.Surface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource B.Line}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="Padding" Value="0,8"/>
+      <Setter Property="Margin" Value="8"/>
+      <Setter Property="TextElement.Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="Effect"><Setter.Value><DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity="0.28"/></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="MenuHead" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{DynamicResource B.Muted}"/>
+      <Setter Property="Margin" Value="12,6,12,4"/>
+    </Style>
+    <Style x:Key="MenuItem" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Padding" Value="12,7"/>
+      <Setter Property="Margin" Value="4,0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.Hover}"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.Hover}"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.45"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <!-- A small round button: the "?" that opens the guide, and icons on a field. -->
     <Style x:Key="RoundIcon" TargetType="Button">
       <Setter Property="Foreground" Value="{DynamicResource B.AccentText}"/>
@@ -951,37 +992,77 @@ catch { }
             </DataGrid.Columns>
           </DataGrid>
 
+          <!-- One line of grouped commands under the list. Each group opens a small menu; what acts on the
+               ticked rows, and How to fix for the selected row, stay on the bar. -->
           <WrapPanel x:Name="PlanActions" Grid.Row="4" Margin="0,8,0,0" Visibility="Collapsed">
-            <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
-              <TextBlock Style="{StaticResource Label}" Text="Select" FontWeight="SemiBold"/>
-              <Button x:Name="SelectReadyButton" Content="Ready" Margin="0,0,6,0" ToolTip="Select only READY rows"/>
-              <Button x:Name="SelectExcludedButton" Content="Left out" Margin="0,0,6,0" ToolTip="Select only rows you left out"/>
-              <Button x:Name="SelectInvertButton" Content="Invert" Margin="0,0,8,0" ToolTip="Select the rows that are not selected"/>
-              <TextBlock x:Name="SelectionText" Style="{StaticResource Hint}" VerticalAlignment="Center" Text="0 selected"/>
-            </StackPanel>
-            <Button x:Name="ExcludeButton" Content="Leave out selected" Margin="0,0,8,6"/>
-            <Button x:Name="IncludeButton" Content="Put back selected" Margin="0,0,8,6"/>
-            <StackPanel Orientation="Horizontal" Margin="0,0,8,6">
-              <TextBlock Style="{StaticResource Label}" Text="Only the first"/>
-              <TextBox x:Name="FirstNBox" Width="56" Text="5"/>
-              <Button x:Name="FirstNButton" Content="Keep" Margin="6,0,0,0"/>
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" Margin="0,0,8,6">
-              <TextBlock Style="{StaticResource Label}" Text="Batches of"/>
-              <TextBox x:Name="BatchSizeBox" Width="56" Text="100" ToolTip="How many accounts go in each batch file"/>
-              <Button x:Name="BatchButton" Content="Save batch files..." Margin="6,0,0,0" ToolTip="Saves the accounts marked 'Will change' as separate CSV files (Batch-01.csv, Batch-02.csv, ...). Nothing is changed. Then choose 'Batches...' to check and apply them one at a time, so you can migrate in stages."/>
-            </StackPanel>
-            <Button x:Name="NoticeButton" Content="Save user notice..." Margin="0,0,8,6" ToolTip="Writes a filled-in notice for each person (name, old and new address, sign-in change, the date and who to contact), plus a list for a mail merge"/>
-            <Button x:Name="OutlookDraftsButton" Content="Create Outlook drafts..." Margin="0,0,8,6" IsEnabled="False" ToolTip="After Save user notice: puts each person's filled-in notice in the Drafts folder of Outlook on this computer, so you can review and send them. Nothing is sent by the app."/>
-            <Button x:Name="SendNoticesButton" Content="Send notices..." Margin="0,0,8,6" IsEnabled="False" ToolTip="After Save user notice: sign in to Microsoft 365 and send each person their notice from the app, with a test message first, a typed confirmation and a send log. Best for hundreds or thousands of people."/>
-            <Button x:Name="AnnounceButton" Content="Announcement..." Margin="0,0,8,6" ToolTip="One general message for anyone or everyone: the addresses are changing, when, and what to expect. Choose who gets it, then save it as Outlook drafts or send it through Microsoft 365"/>
-            <Button x:Name="BannerButton" Content="Notice on outgoing mail..." Margin="0,0,8,6" ToolTip="Exchange Online adds a short notice to mail your people send to outside recipients, saying the address is new. One mail flow rule, with a backup, a confirmation and an undo"/>
-            <Button x:Name="OpenNoticeButton" Content="Open notice" Margin="0,0,8,6" IsEnabled="False" ToolTip="Open the saved, filled-in notices in their default app"/>
-            <Button x:Name="CopyRowsButton" Content="Copy rows" Margin="0,0,8,6" ToolTip="Copies the selected rows, or every row when none is selected, so you can paste them into Excel or an email"/>
-            <Button x:Name="ReportButton" Content="Build a report..." Margin="0,0,8,6" ToolTip="Save any list from this run (the plan, skipped rows, results, the Microsoft 365 comparison and more) as CSV or a printable page, with the columns and filters you choose"/>
-            <Button x:Name="OpenFolderButton" Content="Open folder" Margin="0,0,8,6" ToolTip="Opens this run's folder with its backup and reports"/>
-            <Button x:Name="BatchListButton" Content="Batches..." Margin="0,0,8,6" ToolTip="Saved batches: choose one and check it, see which are done, run the next one or run failures again"/>
-            <Button x:Name="FixButton" Content="How to fix..." Margin="0,0,8,6" IsEnabled="False" ToolTip="Explains in plain words why the selected row is skipped or failed, and how to fix it. You can also double-click a row."/>
+            <Button x:Name="SelectMenuButton" Margin="0,0,8,6" ToolTip="Tick rows by group: the ones that will change, the ones left out, or the opposite of what is ticked">
+              <StackPanel Orientation="Horizontal"><TextBlock Text="Select"/><Path Data="M0,0 L4,4 L8,0" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="8,2,0,0" VerticalAlignment="Center"/></StackPanel>
+            </Button>
+            <Popup x:Name="SelectMenu" PlacementTarget="{Binding ElementName=SelectMenuButton}" Placement="Top" StaysOpen="False" AllowsTransparency="True" VerticalOffset="-2" HorizontalOffset="-8">
+              <Border Style="{StaticResource MenuCard}">
+                <StackPanel MinWidth="240">
+                  <TextBlock Style="{StaticResource MenuHead}" Text="Tick rows"/>
+                  <Button x:Name="SelectReadyButton" Content="Rows that will change" Style="{StaticResource MenuItem}"  ToolTip="Select only READY rows"/>
+                  <Button x:Name="SelectExcludedButton" Content="Rows that are left out" Style="{StaticResource MenuItem}"  ToolTip="Select only rows you left out"/>
+                  <Button x:Name="SelectInvertButton" Content="The opposite of what is ticked" Style="{StaticResource MenuItem}"  ToolTip="Select the rows that are not selected"/>
+                </StackPanel>
+              </Border>
+            </Popup>
+            <TextBlock x:Name="SelectionText" Style="{StaticResource Hint}" VerticalAlignment="Center" Text="0 selected" Margin="2,0,10,6"/>
+            <Button x:Name="ExcludeButton" Content="Leave out" Margin="0,0,6,6" />
+            <Button x:Name="IncludeButton" Content="Put back" Margin="0,0,18,6" />
+            <Button x:Name="PilotMenuButton" Margin="0,0,8,6" ToolTip="Try a few accounts first, or split the run into batches">
+              <StackPanel Orientation="Horizontal"><TextBlock Text="Pilot and batches"/><Path Data="M0,0 L4,4 L8,0" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="8,2,0,0" VerticalAlignment="Center"/></StackPanel>
+            </Button>
+            <Popup x:Name="PilotMenu" PlacementTarget="{Binding ElementName=PilotMenuButton}" Placement="Top" StaysOpen="False" AllowsTransparency="True" VerticalOffset="-2" HorizontalOffset="-8">
+              <Border Style="{StaticResource MenuCard}">
+                <StackPanel MinWidth="240">
+                  <TextBlock Style="{StaticResource MenuHead}" Text="Pilot"/>
+                  <StackPanel Orientation="Horizontal" Margin="12,2,12,8">
+                    <TextBlock Style="{StaticResource Label}" Text="Only the first"/>
+                    <TextBox x:Name="FirstNBox" Width="56" Text="5"/>
+                    <Button x:Name="FirstNButton" Content="Keep" Margin="6,0,0,0" />
+                  </StackPanel>
+                  <TextBlock Style="{StaticResource MenuHead}" Text="Batches"/>
+                  <StackPanel Orientation="Horizontal" Margin="12,2,12,4">
+                    <TextBlock Style="{StaticResource Label}" Text="Batches of"/>
+                    <TextBox x:Name="BatchSizeBox" Width="56" Text="100" ToolTip="How many accounts go in each batch file"/>
+                    <Button x:Name="BatchButton" Content="Save batch files..." Margin="6,0,0,0" ToolTip="Saves the accounts marked 'Will change' as separate CSV files (Batch-01.csv, Batch-02.csv, ...). Nothing is changed. Then choose 'Batches...' to check and apply them one at a time, so you can migrate in stages."/>
+                  </StackPanel>
+                  <Button x:Name="BatchListButton" Content="Saved batches..." Style="{StaticResource MenuItem}"  ToolTip="Saved batches: choose one and check it, see which are done, run the next one or run failures again"/>
+                </StackPanel>
+              </Border>
+            </Popup>
+            <Button x:Name="NotifyMenuButton" Margin="0,0,8,6" ToolTip="Tell people about the change: a notice for each person, one announcement for everyone, or a notice on outgoing mail">
+              <StackPanel Orientation="Horizontal"><TextBlock Text="Notify people"/><Path Data="M0,0 L4,4 L8,0" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="8,2,0,0" VerticalAlignment="Center"/></StackPanel>
+            </Button>
+            <Popup x:Name="NotifyMenu" PlacementTarget="{Binding ElementName=NotifyMenuButton}" Placement="Top" StaysOpen="False" AllowsTransparency="True" VerticalOffset="-2" HorizontalOffset="-8">
+              <Border Style="{StaticResource MenuCard}">
+                <StackPanel MinWidth="240">
+                  <TextBlock Style="{StaticResource MenuHead}" Text="A notice for each person"/>
+                  <Button x:Name="NoticeButton" Content="Write and save the notices..." Style="{StaticResource MenuItem}"  ToolTip="Writes a filled-in notice for each person (name, old and new address, sign-in change, the date and who to contact), plus a list for a mail merge"/>
+                  <Button x:Name="OutlookDraftsButton" Content="Create Outlook drafts..." Style="{StaticResource MenuItem}" IsEnabled="False" ToolTip="After Save user notice: puts each person's filled-in notice in the Drafts folder of Outlook on this computer, so you can review and send them. Nothing is sent by the app."/>
+                  <Button x:Name="SendNoticesButton" Content="Send the notices..." Style="{StaticResource MenuItem}" IsEnabled="False" ToolTip="After Save user notice: sign in to Microsoft 365 and send each person their notice from the app, with a test message first, a typed confirmation and a send log. Best for hundreds or thousands of people."/>
+                  <Button x:Name="OpenNoticeButton" Content="Open the saved notice" Style="{StaticResource MenuItem}" IsEnabled="False" ToolTip="Open the saved, filled-in notices in their default app"/>
+                  <TextBlock Style="{StaticResource MenuHead}" Text="For everyone"/>
+                  <Button x:Name="AnnounceButton" Content="Announcement..." Style="{StaticResource MenuItem}"  ToolTip="One general message for anyone or everyone: the addresses are changing, when, and what to expect. Choose who gets it, then save it as Outlook drafts or send it through Microsoft 365"/>
+                  <Button x:Name="BannerButton" Content="Notice on outgoing mail..." Style="{StaticResource MenuItem}"  ToolTip="Exchange Online adds a short notice to mail your people send to outside recipients, saying the address is new. One mail flow rule, with a backup, a confirmation and an undo"/>
+                </StackPanel>
+              </Border>
+            </Popup>
+            <Button x:Name="ExportMenuButton" Margin="0,0,8,6" ToolTip="Copy the rows, build a report or open the folder of this run">
+              <StackPanel Orientation="Horizontal"><TextBlock Text="Export"/><Path Data="M0,0 L4,4 L8,0" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="8,2,0,0" VerticalAlignment="Center"/></StackPanel>
+            </Button>
+            <Popup x:Name="ExportMenu" PlacementTarget="{Binding ElementName=ExportMenuButton}" Placement="Top" StaysOpen="False" AllowsTransparency="True" VerticalOffset="-2" HorizontalOffset="-8">
+              <Border Style="{StaticResource MenuCard}">
+                <StackPanel MinWidth="240">
+                  <Button x:Name="CopyRowsButton" Content="Copy rows" Style="{StaticResource MenuItem}"  ToolTip="Copies the selected rows, or every row when none is selected, so you can paste them into Excel or an email"/>
+                  <Button x:Name="ReportButton" Content="Build a report..." Style="{StaticResource MenuItem}"  ToolTip="Save any list from this run (the plan, skipped rows, results, the Microsoft 365 comparison and more) as CSV or a printable page, with the columns and filters you choose"/>
+                  <Button x:Name="OpenFolderButton" Content="Open folder" Style="{StaticResource MenuItem}"  ToolTip="Opens this run's folder with its backup and reports"/>
+                </StackPanel>
+              </Border>
+            </Popup>
+            <Button x:Name="FixButton" Content="How to fix..." Margin="10,0,8,6" IsEnabled="False" ToolTipService.ShowOnDisabled="True" ToolTip="Explains in plain words why the selected row is skipped or failed, and how to fix it. You can also double-click a row."/>
             <Button x:Name="HelpTipPilot" Tag="pilot" Content="?" Style="{StaticResource RoundIcon}" Margin="0,0,8,6" ToolTip="Show the guide for pilots, batches and reports"/>
           </WrapPanel>
 
@@ -3342,6 +3423,15 @@ function Invoke-SmokeAndScreenshots {
                 }
                 catch { $ok = $false; $log.Add("Window screenshot $($one[0]) failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
             }
+            foreach ($menuShot in @('Select', 'Pilot', 'Notify', 'Export')) {
+                try {
+                    $mp = $ui["${menuShot}Menu"]; $c = $mp.Child; $mp.Child = $null
+                    $shot = New-Object System.Windows.Controls.Border; $shot.Background = Get-Brush 'B.Bg'; $shot.Child = $c
+                    Save-DetachedImage -Path (Join-Path $ScreenshotDir "menu-$($menuShot.ToLower()).png") -Element $shot -Width 340 -Height 300
+                    $shot.Child = $null; $mp.Child = $c
+                }
+                catch { $ok = $false; $log.Add("Menu screenshot $menuShot failed: $($_.Exception.Message)") }
+            }
             $log.Add("Window frames: $($framed.Count) of $($shots.Count) windows drawn with the shared frame and footer: $($framed -join ', ')")
             foreach ($must in @('names-editor.png', 'rows-window.png', 'ou-picker.png', 'group-picker.png', 'typed-confirm.png', 'send-notices.png')) { if ($framed -notcontains $must) { $ok = $false; $log.Add("$must is not drawn with the shared frame.") } }
             try { if ($guideWindow) { $guideWindow.Close() }; if ($fixWindow) { $fixWindow.Close() }; if ($confirmWindow) { $confirmWindow.Close() } } catch { }
@@ -3388,6 +3478,27 @@ function Invoke-SmokeAndScreenshots {
                 $state.SetupCollapsed = $true
                 $afterCheck = & $fits 'after a check' @($ui.SetupShowButton, $ui.PreflightButton, $ui.FixButton, $ui.PlanGrid, $ui.PlanActions, $ui.Step5Card, $ui.ApplyButton, $ui.SyncButton, $ui.ReconcileButton) $false
                 $listRoom = $ui.PlanGrid.ActualHeight -ge 150
+                # The commands under the list: one line of groups at this width, and menus that open and close.
+                $barOneLine = ($ui.PlanActions.ActualHeight -le 46)
+                $menusOk = $true
+                foreach ($menuName in @('Select', 'Pilot', 'Notify', 'Export')) {
+                    $mb = [System.Windows.Controls.Button]$ui["${menuName}MenuButton"]; $mp = $ui["${menuName}Menu"]
+                    $menuClick = New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent)
+                    $mb.RaiseEvent($menuClick); Update-Ui
+                    $opened = [bool]$mp.IsOpen
+                    $mp.IsOpen = $false; Update-Ui
+                    if (-not $opened -or $mp.IsOpen) { $menusOk = $false }
+                }
+                $ui.SelectMenu.IsOpen = $true; Update-Ui
+                $invertClick = New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent)
+                ([System.Windows.Controls.Button]$ui.SelectInvertButton).RaiseEvent($invertClick); Update-Ui
+                $closesOnChoice = (-not $ui.SelectMenu.IsOpen)
+                $ui.PlanGrid.UnselectAll()
+                $ui.NotifyMenu.IsOpen = $true; Update-Ui
+                Save-WindowImage (Join-Path $ScreenshotDir 'action-bar.png')
+                $ui.NotifyMenu.IsOpen = $false; Update-Ui
+                $log.Add("Action bar: one line at 1280 wide $barOneLine ($([int]$ui.PlanActions.ActualHeight) px), every menu opens and closes $menusOk, a menu closes when something in it is chosen $closesOnChoice")
+                if (-not ($barOneLine -and $menusOk -and $closesOnChoice)) { $ok = $false; $log.Add('The bar under the list is not on one line, or a menu did not open and close.') }
                 Save-WindowImage (Join-Path $ScreenshotDir 'fit-1280x768.png')
                 $state.SetupCollapsed = $false
                 # With both open the page may scroll on a screen this small, but steps 2 and 3 are shown whole.
@@ -4183,6 +4294,20 @@ $ui.LogToggle.Add_Click({
     })
 $ui.ThemeLightButton.Add_Click({ Select-AppTheme 'Light' })
 # Sections: fold, unfold and drag to resize. Sizes are remembered (Settings file, "Layout").
+# The menus of the bar under the list: a click opens one above its button, and choosing
+# something in it (or clicking anywhere else) closes it. Handlers read only the sender and its Tag.
+foreach ($menuName in @('Select', 'Pilot', 'Notify', 'Export')) {
+    $menuButton = $ui["${menuName}MenuButton"]
+    $menuPopup = $ui["${menuName}Menu"]
+    $menuButton.Tag = $menuPopup
+    $menuPopup.Tag = $menuButton
+    $menuPopup.Child.Tag = $menuPopup
+    $menuButton.Add_Click({ param($src, $e) $src.Tag.IsOpen = $true })
+    # While it is open the button ignores the mouse, so a click on it closes the menu instead of reopening it.
+    $menuPopup.Add_Opened({ param($src, $e) $src.Tag.IsHitTestVisible = $false })
+    $menuPopup.Add_Closed({ param($src, $e) $src.Tag.IsHitTestVisible = $true })
+    $menuPopup.Child.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, [System.Windows.RoutedEventHandler] { param($src, $e) $src.Tag.IsOpen = $false })
+}
 $ui.SetupShowButton.Add_Click({ $state.SetupCollapsed = $false; $state.SetupFolded = $false; Set-MigrateLayout })
 $ui.SetupHideButton.Add_Click({ $state.SetupCollapsed = $true; $state.SetupFolded = $true; Set-MigrateLayout })
 function Set-Step5Folded {
