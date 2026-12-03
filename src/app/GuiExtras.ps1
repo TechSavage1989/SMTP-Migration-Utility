@@ -919,7 +919,7 @@ function Show-SendNotices {
             if ($run.Sending -or $confirmBox.Text -cne 'SEND') { return }
             $from = $fromBox.Text.Trim()
             $fromText = $(if ($from) { $from } else { (Get-SmtpMigrationMailSender).Account })
-            $ask = "Send the notices now from $fromText?`n`nPeople who already got theirs (per the send log) are skipped. This cannot be undone: a sent email cannot be recalled."
+            $ask = "Send the notices now from ${fromText}?`n`nPeople who already got theirs (per the send log) are skipped. This cannot be undone: a sent email cannot be recalled."
             if ($state.Demo) { $ask = 'Demo mode: run through sending now? Nothing is sent.' }
             if ([System.Windows.MessageBox]::Show($d, $ask, 'Confirm sending', 'YesNo', 'Warning') -ne 'Yes') { return }
             $run.Sending = $true; $run.Stop = $false

@@ -1712,7 +1712,7 @@ function Export-SmtpMigrationUserNotice {
         $subject64 = [Convert]::ToBase64String($utf8.GetBytes([string]$n.Subject))
         $body64 = [Convert]::ToBase64String($utf8.GetBytes([string]$n.Body), 'InsertLineBreaks')
         $to = ([string]$n.To) -replace '[\r\n]', ''
-        $eml = "To: $to`r`nSubject: =?utf-8?B?$subject64?=`r`nX-Unsent: 1`r`nMIME-Version: 1.0`r`nContent-Type: text/plain; charset=utf-8`r`nContent-Transfer-Encoding: base64`r`n`r`n$body64`r`n"
+        $eml = "To: $to`r`nSubject: =?utf-8?B?${subject64}?=`r`nX-Unsent: 1`r`nMIME-Version: 1.0`r`nContent-Type: text/plain; charset=utf-8`r`nContent-Transfer-Encoding: base64`r`n`r`n$body64`r`n"
         [System.IO.File]::WriteAllText((Join-Path $each "$base.eml"), $eml, (New-Object System.Text.ASCIIEncoding))
     }
     if ($list.Count -eq 0) { [void]$all.AppendLine('No accounts are marked to change, so there is nobody to notify.') }
