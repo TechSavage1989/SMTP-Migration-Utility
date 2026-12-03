@@ -105,6 +105,14 @@ jobs:
           .\scripts\build.ps1 -Version $next -OutputDir dist-next
           "VERSION_NOW=$v" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           "VERSION_NEXT=$next" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Screen size for the window test (it checks the layout at 1280 x 768)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "Set-DisplayResolution: $($_.Exception.Message)" }
+          Add-Type -AssemblyName System.Windows.Forms
+          Write-Host "Screen: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
+          exit 0
       - name: Package test (launcher, real window, screenshots, update install)
         shell: powershell
         run: .\tests\Test-Package.ps1 -Exe dist\SmtpMigrationUtility.exe -Version $env:VERSION_NOW -NextExe dist-next\SmtpMigrationUtility.exe -NextVersion $env:VERSION_NEXT -ScreenshotDir screenshots

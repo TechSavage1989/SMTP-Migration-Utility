@@ -203,7 +203,7 @@ function Get-AppReleaseHighlights {
 # -----------------------------------------------------------------------------
 
 function Get-AppDefaultSettings {
-    return @{ AutoCheck = $true; Theme = 'System'; PostponedVersion = ''; LastCheckUtc = ''; LastSuccessUtc = ''; ETag = ''; CachedRelease = ''; BackoffUntilUtc = ''; Form = @{}; ConfirmStyle = 'Typed'; GuideSeen = ''; ReportOrganization = ''; NoticeContact = ''; Window = @{}; SettingsVersion = '2' }
+    return @{ AutoCheck = $true; Theme = 'System'; PostponedVersion = ''; LastCheckUtc = ''; LastSuccessUtc = ''; ETag = ''; CachedRelease = ''; BackoffUntilUtc = ''; Form = @{}; ConfirmStyle = 'Typed'; GuideSeen = ''; ReportOrganization = ''; NoticeContact = ''; Window = @{}; Layout = @{}; SettingsVersion = '2' }
 }
 
 function Get-AppSettings {
@@ -217,7 +217,7 @@ function Get-AppSettings {
             foreach ($k in @($s.Keys)) {
                 $v = Get-AppProp $json $k
                 if ($null -eq $v) { continue }
-                if ($k -eq 'Form' -or $k -eq 'Window') {
+                if ($k -eq 'Form' -or $k -eq 'Window' -or $k -eq 'Layout') {
                     $h = @{}
                     foreach ($p in $v.PSObject.Properties) { $h[$p.Name] = [string]$p.Value }
                     $s[$k] = $h

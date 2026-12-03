@@ -521,91 +521,111 @@ catch { }
 
       <!-- ================================================================ MIGRATE -->
       <TabItem Header="2  Migrate">
+        <ScrollViewer x:Name="MigrateScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <Grid x:Name="MigrateGrid">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*" MinHeight="160"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*" MinHeight="120"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
 
-          <ScrollViewer x:Name="StepsScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="420">
+          <!-- Steps 2 and 3 fold away to this one line once a check has run. -->
+          <Border x:Name="SetupSummaryBar" Grid.Row="0" Style="{StaticResource Card}" Padding="14,8" Margin="0,0,0,8" Visibility="Collapsed">
+            <DockPanel>
+              <Button x:Name="SetupShowButton" DockPanel.Dock="Right" Content="Edit settings" Margin="12,0,0,0" ToolTip="Show steps 2 and 3 again to change the domains or the list of accounts"/>
+              <TextBlock Style="{StaticResource Step}" Text="STEPS 2 AND 3" VerticalAlignment="Center" Margin="0,0,12,0"/>
+              <TextBlock x:Name="SetupSummaryText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+          </Border>
+
+          <ScrollViewer x:Name="StepsScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <Grid x:Name="StepsGrid">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
               <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
               <Border x:Name="Step2Card" Style="{StaticResource Card}" Grid.Column="0" Grid.Row="0">
                 <StackPanel>
-                  <TextBlock Style="{StaticResource Step}" Text="STEP 2"/>
-                  <DockPanel>
-                    <Button x:Name="HelpTipChange" Tag="change" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Top" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
-                    <TextBlock Style="{StaticResource CardTitle}" Text="What to change"/>
+                  <DockPanel Margin="0,0,0,6">
+                    <Button x:Name="HelpTipChange" Tag="change" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                    <TextBlock Style="{StaticResource Step}" Text="STEP 2" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock Style="{StaticResource CardTitle}" Text="What to change" VerticalAlignment="Center" Margin="0"/>
                   </DockPanel>
-                  <WrapPanel>
-                    <TextBlock Style="{StaticResource Label}" Text="Accounts in"/>
-                    <RadioButton GroupName="Target" x:Name="TargetAdRadio" Content="Active Directory (synced)" IsChecked="True"/>
-                    <RadioButton GroupName="Target" x:Name="TargetCloudRadio" Content="Exchange Online (cloud-only)"/>
-                  </WrapPanel>
-                  <WrapPanel>
-                    <StackPanel Style="{StaticResource Field}">
-                      <TextBlock Style="{StaticResource Label}" Text="Old domain"/>
-                      <TextBox x:Name="OldDomainBox" MinWidth="190"/>
-                      <ComboBox x:Name="OldDomainPick" Width="34" Margin="4,0,0,0" ToolTip="Domains found in your directory" IsEnabled="False"/>
-                    </StackPanel>
-                    <StackPanel Style="{StaticResource Field}">
-                      <TextBlock Style="{StaticResource Label}" Text="New domain"/>
-                      <TextBox x:Name="NewDomainBox" MinWidth="190"/>
-                      <ComboBox x:Name="NewDomainPick" Width="34" Margin="4,0,0,0" ToolTip="Sign-in suffixes and accepted domains found" IsEnabled="False"/>
-                    </StackPanel>
-                  </WrapPanel>
-                  <Border x:Name="UpnSuffixNote" Background="{DynamicResource B.AmberSoft}" CornerRadius="7" Padding="10,6" Margin="0,2,0,6" Visibility="Collapsed">
-                    <DockPanel>
-                      <Button x:Name="AddUpnSuffixButton" DockPanel.Dock="Right" Content="Add sign-in suffix..." Margin="8,0,0,0"/>
-                      <TextBlock x:Name="UpnSuffixText" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource B.Amber}"/>
+                  <!-- One label column, one field column: everything lines up. -->
+                  <Grid x:Name="Step2Form">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" MinWidth="104"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                      <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                      <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Style="{StaticResource Label}" Text="Accounts in"/>
+                    <WrapPanel Grid.Row="0" Grid.Column="1">
+                      <RadioButton GroupName="Target" x:Name="TargetAdRadio" Content="Active Directory (synced)" IsChecked="True"/>
+                      <RadioButton GroupName="Target" x:Name="TargetCloudRadio" Content="Exchange Online (cloud-only)"/>
+                    </WrapPanel>
+                    <TextBlock Grid.Row="1" Style="{StaticResource Label}" Text="Old domain"/>
+                    <DockPanel Grid.Row="1" Grid.Column="1" Margin="0,3">
+                      <ComboBox x:Name="OldDomainPick" DockPanel.Dock="Right" Width="34" Margin="4,0,0,0" ToolTip="Domains found in your directory" IsEnabled="False"/>
+                      <TextBox x:Name="OldDomainBox"/>
                     </DockPanel>
-                  </Border>
-                  <WrapPanel>
-                    <TextBlock Style="{StaticResource Label}" Text="Change"/>
-                    <RadioButton GroupName="Change" x:Name="ChangeSmtpRadio" Content="Email addresses" IsChecked="True"/>
-                    <RadioButton GroupName="Change" x:Name="ChangeUpnRadio" Content="Sign-in names only (UPN suffix)" ToolTip="Changes only the part after @ in people's sign-in names. Email addresses are not touched."/>
-                    <RadioButton GroupName="Change" x:Name="ChangeRoutingRadio" Content="Hybrid mail routing" ToolTip="Hybrid Exchange only: routing addresses and targetAddress for accounts whose mailbox is (or is not) in Microsoft 365."/>
-                  </WrapPanel>
-                  <WrapPanel>
-                    <ComboBox x:Name="NewLocalPartBox" MinWidth="280" Margin="0,4,12,4" SelectedIndex="0" ToolTip="What goes before the @ in the new address.">
+                    <TextBlock Grid.Row="2" Style="{StaticResource Label}" Text="New domain"/>
+                    <DockPanel Grid.Row="2" Grid.Column="1" Margin="0,3">
+                      <ComboBox x:Name="NewDomainPick" DockPanel.Dock="Right" Width="34" Margin="4,0,0,0" ToolTip="Sign-in suffixes and accepted domains found" IsEnabled="False"/>
+                      <TextBox x:Name="NewDomainBox"/>
+                    </DockPanel>
+                    <Border x:Name="UpnSuffixNote" Grid.Row="3" Grid.ColumnSpan="2" Background="{DynamicResource B.AmberSoft}" CornerRadius="7" Padding="10,6" Margin="0,3" Visibility="Collapsed">
+                      <DockPanel>
+                        <Button x:Name="AddUpnSuffixButton" DockPanel.Dock="Right" Content="Add sign-in suffix..." Margin="8,0,0,0"/>
+                        <TextBlock x:Name="UpnSuffixText" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource B.Amber}"/>
+                      </DockPanel>
+                    </Border>
+                    <TextBlock Grid.Row="4" Style="{StaticResource Label}" Text="Change"/>
+                    <WrapPanel Grid.Row="4" Grid.Column="1">
+                      <RadioButton GroupName="Change" x:Name="ChangeSmtpRadio" Content="Email addresses" IsChecked="True"/>
+                      <RadioButton GroupName="Change" x:Name="ChangeUpnRadio" Content="Sign-in names only (UPN suffix)" ToolTip="Changes only the part after @ in people's sign-in names. Email addresses are not touched."/>
+                      <RadioButton GroupName="Change" x:Name="ChangeRoutingRadio" Content="Hybrid mail routing" ToolTip="Hybrid Exchange only: routing addresses and targetAddress for accounts whose mailbox is (or is not) in Microsoft 365."/>
+                    </WrapPanel>
+                    <TextBlock x:Name="NewLocalPartLabel" Grid.Row="5" Style="{StaticResource Label}" Text="New address"/>
+                    <ComboBox x:Name="NewLocalPartBox" Grid.Row="5" Grid.Column="1" Margin="0,3" SelectedIndex="0" ToolTip="What goes before the @ in the new address.">
                       <ComboBoxItem Content="New address keeps the current name (jane.doe@)" Tag="Current"/>
                       <ComboBoxItem Content="New address uses the logon name (jdoe@)" Tag="Username"/>
                     </ComboBox>
-                    <CheckBox x:Name="UpdateUpnBox" Content="Also change sign-in names (UPN)" ToolTip="Off by default. Changes how people sign in; leave off unless it was agreed."/>
-                    <ComboBox x:Name="UpnModeBox" MinWidth="300" Margin="0,4,0,4" IsEnabled="False" SelectedIndex="0">
-                      <ComboBoxItem Content="Keep the current name, change only the domain" Tag="KeepUpnPrefix"/>
-                      <ComboBoxItem Content="Make the sign-in name match the new email address" Tag="SmtpPrefix"/>
-                    </ComboBox>
-                  </WrapPanel>
-                  <WrapPanel x:Name="RoutingPanel" Visibility="Collapsed">
-                    <ComboBox x:Name="RoutingActionBox" MinWidth="300" MaxWidth="560" Margin="0,4,12,4" SelectedIndex="0">
-                      <ComboBoxItem Content="Add the Microsoft 365 routing address (alias@tenant.mail.onmicrosoft.com)" Tag="RoutingAddress"/>
-                      <ComboBoxItem Content="Point mail to Microsoft 365 (set targetAddress) for accounts with no on-prem mailbox" Tag="TargetAddress"/>
-                      <ComboBoxItem Content="Repair: remove a wrong Microsoft 365 targetAddress from on-prem mailboxes" Tag="ClearTargetAddress"/>
-                    </ComboBox>
-                    <StackPanel Style="{StaticResource Field}">
-                      <TextBlock Style="{StaticResource Label}" Text="Routing domain"/>
-                      <TextBox x:Name="RoutingDomainBox" MinWidth="240" ToolTip="Your tenant's routing domain, for example contoso.mail.onmicrosoft.com (Exchange admin center, Accepted domains)."/>
+                    <TextBlock x:Name="UpnLabel" Grid.Row="6" Style="{StaticResource Label}" Text="Sign-in names"/>
+                    <DockPanel x:Name="UpnRow" Grid.Row="6" Grid.Column="1" Margin="0,3">
+                      <CheckBox x:Name="UpdateUpnBox" DockPanel.Dock="Left" Margin="0,0,12,0" Content="Also change sign-in names (UPN)" ToolTip="Off by default. Changes how people sign in; leave off unless it was agreed."/>
+                      <ComboBox x:Name="UpnModeBox" IsEnabled="False" SelectedIndex="0">
+                        <ComboBoxItem Content="Keep the current name, change only the domain" Tag="KeepUpnPrefix"/>
+                        <ComboBoxItem Content="Make the sign-in name match the new email address" Tag="SmtpPrefix"/>
+                      </ComboBox>
+                    </DockPanel>
+                    <TextBlock x:Name="RoutingLabel" Grid.Row="7" Style="{StaticResource Label}" Text="Routing" VerticalAlignment="Top" Margin="0,11,8,0" Visibility="Collapsed"/>
+                    <StackPanel x:Name="RoutingPanel" Grid.Row="7" Grid.Column="1" Visibility="Collapsed">
+                      <ComboBox x:Name="RoutingActionBox" Margin="0,3" SelectedIndex="0">
+                        <ComboBoxItem Content="Add the Microsoft 365 routing address (alias@tenant.mail.onmicrosoft.com)" Tag="RoutingAddress"/>
+                        <ComboBoxItem Content="Point mail to Microsoft 365 (set targetAddress) for accounts with no on-prem mailbox" Tag="TargetAddress"/>
+                        <ComboBoxItem Content="Repair: remove a wrong Microsoft 365 targetAddress from on-prem mailboxes" Tag="ClearTargetAddress"/>
+                      </ComboBox>
+                      <DockPanel Margin="0,3">
+                        <TextBlock Style="{StaticResource Label}" Text="Routing domain" DockPanel.Dock="Left"/>
+                        <TextBox x:Name="RoutingDomainBox" ToolTip="Your tenant's routing domain, for example contoso.mail.onmicrosoft.com (Exchange admin center, Accepted domains)."/>
+                      </DockPanel>
                     </StackPanel>
-                  </WrapPanel>
-                  <DockPanel Margin="0,4,0,0">
-                    <TextBlock Style="{StaticResource Label}" Text="Save reports to" DockPanel.Dock="Left"/>
-                    <Button x:Name="BrowseOutputButton" Content="Browse..." DockPanel.Dock="Right" Margin="8,0,0,0"/>
-                    <TextBox x:Name="OutputBox"/>
-                  </DockPanel>
+                    <TextBlock Grid.Row="8" Style="{StaticResource Label}" Text="Save reports to"/>
+                    <DockPanel Grid.Row="8" Grid.Column="1" Margin="0,3,0,0">
+                      <Button x:Name="BrowseOutputButton" Content="Browse..." DockPanel.Dock="Right" Margin="8,0,0,0"/>
+                      <TextBox x:Name="OutputBox"/>
+                    </DockPanel>
+                  </Grid>
                 </StackPanel>
               </Border>
               <Border Grid.Column="1" Width="12" x:Name="StepsGap"/>
               <Border x:Name="Step3Card" Style="{StaticResource Card}" Grid.Column="2" Grid.Row="0">
                 <StackPanel>
-                  <TextBlock Style="{StaticResource Step}" Text="STEP 3"/>
-                  <DockPanel>
-                    <Button x:Name="HelpTipAccounts" Tag="accounts" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Top" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
-                    <TextBlock Style="{StaticResource CardTitle}" Text="Which accounts"/>
+                  <DockPanel Margin="0,0,0,6">
+                    <Button x:Name="HelpTipAccounts" Tag="accounts" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                    <TextBlock Style="{StaticResource Step}" Text="STEP 3" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock Style="{StaticResource CardTitle}" Text="Which accounts" VerticalAlignment="Center" Margin="0"/>
                   </DockPanel>
                   <WrapPanel>
                     <RadioButton GroupName="Source" x:Name="UseCsvRadio" Content="From a CSV list" IsChecked="True"/>
@@ -618,22 +638,23 @@ catch { }
                       <TextBox x:Name="CsvBox"/>
                     </DockPanel>
                     <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" FontSize="12"
-                               Text="Columns (any one is enough): Username, LogonName, SamAccountName, GroupName, EmailAddress. Optional: Migrate (Yes/No) to leave rows out; NewEmailAddress to give someone a specific new address. Not sure? Save the sample CSV and fill it in."/>
+                               Text="One column is enough: Username, LogonName, SamAccountName, GroupName or EmailAddress. Optional: Migrate, NewEmailAddress."
+                               ToolTip="Optional columns: Migrate (Yes/No) leaves rows out; NewEmailAddress gives someone a specific new address. Not sure? Save the sample CSV and fill it in."/>
                   </StackPanel>
                   <TextBox x:Name="IdentityListBox" Visibility="Collapsed" AcceptsReturn="True" Height="110" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0"
                            ToolTip="One per line: logon name, display name, group name or email address. Lines starting with # are ignored."/>
-                  <TextBlock Text="Or find everyone on the old domain, optionally only in one OU or group:" Style="{StaticResource Hint}" Margin="0,12,0,4"/>
+                  <TextBlock Text="Or find everyone on the old domain, optionally only in one OU or group:" Style="{StaticResource Hint}" Margin="0,10,0,4"/>
                   <DockPanel Margin="0,2,0,2">
-                    <TextBlock Style="{StaticResource Label}" Text="Only in OU" Width="92" DockPanel.Dock="Left"/>
+                    <TextBlock Style="{StaticResource Label}" Text="Only in OU" Width="96" DockPanel.Dock="Left"/>
                     <Button x:Name="PickOuButton" DockPanel.Dock="Right" Content="Browse OUs..." Margin="8,0,0,0"/>
                     <TextBox x:Name="LimitOuBox" ToolTip="Optional. Pick from the tree with Browse OUs, or type a distinguished name, e.g. OU=Staff,DC=corp,DC=example (sub-OUs included)."/>
                   </DockPanel>
                   <DockPanel Margin="0,2,0,2">
-                    <TextBlock Style="{StaticResource Label}" Text="Only in group" Width="92" DockPanel.Dock="Left"/>
+                    <TextBlock Style="{StaticResource Label}" Text="Only in group" Width="96" DockPanel.Dock="Left"/>
                     <Button x:Name="PickGroupButton" DockPanel.Dock="Right" Content="Search groups..." Margin="8,0,0,0"/>
                     <TextBox x:Name="LimitGroupBox" ToolTip="Optional. Search with Search groups, or type a group name; members of nested groups are included."/>
                   </DockPanel>
-                  <WrapPanel Margin="0,8,0,0">
+                  <WrapPanel Margin="104,6,0,0">
                     <Button x:Name="FindAllButton" Content="Find all on the old domain" ToolTip="Lists every account on the old domain (optionally only in one OU or group) so you can review it."/>
                   </WrapPanel>
                 </StackPanel>
@@ -641,19 +662,38 @@ catch { }
             </Grid>
           </ScrollViewer>
 
-          <WrapPanel Grid.Row="1" Margin="0,0,0,8" VerticalAlignment="Center">
-            <Button x:Name="PreflightButton" Content="Step 4: Check (no changes)" Style="{StaticResource Primary}"/>
-            <TextBlock Style="{StaticResource Label}" Text="Show" Margin="8,0,6,0"/>
-            <ComboBox x:Name="FilterBox" Width="120" SelectedIndex="0" Margin="0,0,12,0">
-              <ComboBoxItem Content="All"/><ComboBoxItem Content="READY"/><ComboBoxItem Content="SKIP"/><ComboBoxItem Content="EXCLUDED"/><ComboBoxItem Content="ERROR"/>
-            </ComboBox>
-            <WrapPanel x:Name="SummaryChips" VerticalAlignment="Center"/>
-            <TextBlock x:Name="SummaryText" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap"/>
-            <Button x:Name="FixButton" Content="How to fix..." Margin="12,0,0,0" IsEnabled="False" ToolTip="Explains in plain words why the selected row is skipped or failed, and how to fix it. You can also double-click a row."/>
-            <Button x:Name="HelpTipCheck" Tag="check" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="4,0,0,0" FontWeight="SemiBold" ToolTip="Show the guide for the check"/>
-          </WrapPanel>
+          <!-- Drag to give steps 2 and 3 more or less room (shown while they are open above a list). -->
+          <Thumb x:Name="SetupSizer" Grid.Row="1" Height="10" Cursor="SizeNS" Margin="0,-6,0,2" Visibility="Collapsed" ToolTip="Drag to resize. Double-click to reset.">
+            <Thumb.Template>
+              <ControlTemplate TargetType="Thumb">
+                <Border Background="Transparent"><Border Width="48" Height="4" CornerRadius="2" Background="{DynamicResource B.Line}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+              </ControlTemplate>
+            </Thumb.Template>
+          </Thumb>
 
-          <DataGrid x:Name="PlanGrid" Grid.Row="2" AutoGenerateColumns="False" RowStyle="{StaticResource StatusRows}" SelectionMode="Extended">
+          <DockPanel x:Name="CheckBar" Grid.Row="2" Margin="0,0,0,8">
+            <Button x:Name="PreflightButton" DockPanel.Dock="Left" Content="Step 4: Check (no changes)" Style="{StaticResource Primary}" VerticalAlignment="Top"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+              <Button x:Name="FixButton" Content="How to fix..." Margin="8,0,0,0" IsEnabled="False" ToolTip="Explains in plain words why the selected row is skipped or failed, and how to fix it. You can also double-click a row."/>
+              <Button x:Name="SetupHideButton" Content="Hide settings" Style="{StaticResource Quiet}" Margin="4,0,0,0" Visibility="Collapsed" ToolTip="Fold steps 2 and 3 away to give the list more room"/>
+              <Button x:Name="HelpTipCheck" Tag="check" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="4,0,0,0" FontWeight="SemiBold" ToolTip="Show the guide for the check"/>
+            </StackPanel>
+            <WrapPanel VerticalAlignment="Center" Margin="4,0,0,0">
+              <TextBlock Style="{StaticResource Label}" Text="Show" Margin="4,0,6,0"/>
+              <ComboBox x:Name="FilterBox" Width="120" SelectedIndex="0" Margin="0,0,12,0">
+                <ComboBoxItem Content="All"/><ComboBoxItem Content="READY"/><ComboBoxItem Content="SKIP"/><ComboBoxItem Content="EXCLUDED"/><ComboBoxItem Content="ERROR"/>
+              </ComboBox>
+              <WrapPanel x:Name="SummaryChips" VerticalAlignment="Center"/>
+              <TextBlock x:Name="SummaryText" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            </WrapPanel>
+          </DockPanel>
+
+          <Border x:Name="NoPlanHint" Grid.Row="3" Style="{StaticResource Card}" Margin="0,0,0,8">
+            <TextBlock Style="{StaticResource Hint}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
+                       Text="Run the check to list the accounts here. Nothing is changed by the check."/>
+          </Border>
+
+          <DataGrid x:Name="PlanGrid" Grid.Row="3" Visibility="Collapsed" AutoGenerateColumns="False" RowStyle="{StaticResource StatusRows}" SelectionMode="Extended">
             <DataGrid.Columns>
               <DataGridTemplateColumn Width="38" CanUserResize="False" CanUserSort="False" CanUserReorder="False">
                 <DataGridTemplateColumn.Header>
@@ -688,11 +728,11 @@ catch { }
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
               <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="80"/>
-              <DataGridTextColumn Header="Input" Binding="{Binding InputIdentifier}" Width="130"/>
-              <DataGridTextColumn Header="Type" Binding="{Binding ObjectType}" Width="55"/>
-              <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="140"/>
-              <DataGridTextColumn Header="Current address" Binding="{Binding CurrentPrimarySMTP}" Width="200"/>
-              <DataGridTextColumn Header="New address" Binding="{Binding ProposedPrimarySMTP}" Width="200"/>
+              <DataGridTextColumn Header="Input" Binding="{Binding InputIdentifier}" Width="170"/>
+              <DataGridTextColumn Header="Type" Binding="{Binding ObjectType}" Width="64"/>
+              <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="150"/>
+              <DataGridTextColumn Header="Current address" Binding="{Binding CurrentPrimarySMTP}" Width="220"/>
+              <DataGridTextColumn Header="New address" Binding="{Binding ProposedPrimarySMTP}" Width="220"/>
               <DataGridTextColumn Header="Extra new aliases" Binding="{Binding NewAliases}" Width="150"/>
               <DataGridTextColumn Header="New sign-in" Binding="{Binding ProposedUPN}" Width="170"/>
               <DataGridTextColumn Header="targetAddress now" Binding="{Binding CurrentTargetAddress}" Width="170" Visibility="Collapsed"/>
@@ -701,7 +741,7 @@ catch { }
             </DataGrid.Columns>
           </DataGrid>
 
-          <WrapPanel Grid.Row="3" Margin="0,8,0,0">
+          <WrapPanel x:Name="PlanActions" Grid.Row="4" Margin="0,8,0,0" Visibility="Collapsed">
             <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
               <TextBlock Style="{StaticResource Label}" Text="Select" FontWeight="SemiBold"/>
               <Button x:Name="SelectReadyButton" Content="Ready" Margin="0,0,6,0" ToolTip="Select only READY rows"/>
@@ -709,7 +749,7 @@ catch { }
               <Button x:Name="SelectInvertButton" Content="Invert" Margin="0,0,8,0" ToolTip="Select the rows that are not selected"/>
               <TextBlock x:Name="SelectionText" Style="{StaticResource Hint}" VerticalAlignment="Center" Text="0 selected"/>
             </StackPanel>
-            <TextBlock Style="{StaticResource Label}" Text="Pilot and batches" FontWeight="SemiBold"/>
+            <TextBlock Style="{StaticResource Label}" Text="Pilot and batches" FontWeight="SemiBold" Margin="0,0,8,6"/>
             <Button x:Name="ExcludeButton" Content="Leave out selected" Margin="0,0,8,6"/>
             <Button x:Name="IncludeButton" Content="Put back selected" Margin="0,0,8,6"/>
             <StackPanel Orientation="Horizontal" Margin="0,0,8,6">
@@ -733,12 +773,12 @@ catch { }
             <Button x:Name="HelpTipPilot" Tag="pilot" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="0,0,8,6" FontWeight="SemiBold" ToolTip="Show the guide for pilots, batches and reports"/>
           </WrapPanel>
 
-          <Border Grid.Row="4" Style="{StaticResource Card}" Margin="0,4,0,12">
+          <Border x:Name="Step5Card" Grid.Row="5" Style="{StaticResource Card}" Padding="16,10" Margin="0,4,0,8">
             <StackPanel>
-              <TextBlock Style="{StaticResource Step}" Text="STEP 5"/>
-              <DockPanel>
-                <Button x:Name="HelpTipApply" Tag="apply" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Top" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
-                <TextBlock Style="{StaticResource CardTitle}" Text="Apply, then sync"/>
+              <DockPanel Margin="0,0,0,2">
+                <Button x:Name="HelpTipApply" Tag="apply" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                <TextBlock Style="{StaticResource Step}" Text="STEP 5" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                <TextBlock Style="{StaticResource CardTitle}" Text="Apply, then sync" VerticalAlignment="Center" Margin="0"/>
               </DockPanel>
               <WrapPanel>
                 <StackPanel x:Name="ApplyTypedPanel" Style="{StaticResource Field}">
@@ -749,19 +789,20 @@ catch { }
                 <Button x:Name="ApplyButton" Content="Apply changes" Style="{StaticResource Primary}" IsEnabled="False" Margin="0,4,12,4"/>
                 <TextBlock x:Name="ApplyHint" Style="{StaticResource Hint}" Text="Run the check first."/>
               </WrapPanel>
-              <WrapPanel Margin="0,4,0,0">
+              <WrapPanel>
                 <StackPanel Style="{StaticResource Field}">
                   <TextBlock Style="{StaticResource Label}" Text="Entra Connect sync server"/>
                   <TextBox x:Name="SyncServerBox" MinWidth="200" ToolTip="The server running Microsoft Entra Connect (Azure AD Connect). Leave blank if it is this computer."/>
                   <Button x:Name="DetectSyncButton" Content="Detect" Margin="6,0,0,0" ToolTip="Looks for your Entra Connect server (from the sync account in Active Directory, or the sync service on this computer) and fills it in. Read-only."/>
                 </StackPanel>
-                <Button x:Name="SyncButton" Content="Run delta sync now" Margin="0,4,12,4"/>
+                <Button x:Name="SyncButton" Content="Run delta sync now" Margin="0,4,12,4" ToolTip="Optional. Otherwise the next automatic sync (usually within 30 minutes) picks up the changes."/>
                 <Button x:Name="ReconcileButton" Content="Compare with Microsoft 365" Margin="0,4,12,4" ToolTip="After the sync: compares each account of this run in Active Directory with Exchange Online (main address, aliases, sign-in name) and lists any that do not match yet. Read-only."/>
-                <TextBlock Style="{StaticResource Hint}" Text="Optional. Otherwise the next automatic sync (usually within 30 minutes) picks up the changes."/>
+                <TextBlock Style="{StaticResource Hint}" Text="Syncing is optional."/>
               </WrapPanel>
             </StackPanel>
           </Border>
         </Grid>
+        </ScrollViewer>
       </TabItem>
 
       <!-- ================================================================ REPORTS AND TOOLS -->
@@ -1003,6 +1044,13 @@ catch { }
             <Button x:Name="LogToggle" Content="Show activity log" Margin="0" MinHeight="28" Padding="10,3"/>
           </StackPanel>
         </Grid>
+        <Thumb x:Name="LogSizer" Height="10" Cursor="SizeNS" Margin="0,4,0,-6" Visibility="Collapsed" ToolTip="Drag to resize the log. Double-click to reset.">
+          <Thumb.Template>
+            <ControlTemplate TargetType="Thumb">
+              <Border Background="Transparent"><Border Width="48" Height="4" CornerRadius="2" Background="{DynamicResource B.Line}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+            </ControlTemplate>
+          </Thumb.Template>
+        </Thumb>
         <TextBox x:Name="LogBox" IsReadOnly="True" FontFamily="Consolas" FontSize="12" Height="140" Margin="0,8,0,0" Visibility="Collapsed"
                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap" VerticalContentAlignment="Top"/>
       </StackPanel>
@@ -1054,6 +1102,7 @@ $state = @{
     Runs = $null
     SyncServers     = $null
     SignInWarnings  = @()
+    SetupCollapsed  = $false
     NoticeOptions   = $null
     ThemeName    = 'Light'
     Closing      = $false
@@ -1132,7 +1181,7 @@ function Set-ResponsiveLayout {
     $content = $w - $(if ($narrow) { 40 } else { 270 })
 
     # Two cards side by side when there is room, otherwise one above the other.
-    foreach ($pair in @(@('AdCard', 'CloudCard', 'ConnectGap', 760), @('Step2Card', 'Step3Card', 'StepsGap', 1150))) {
+    foreach ($pair in @(@('AdCard', 'CloudCard', 'ConnectGap', 760), @('Step2Card', 'Step3Card', 'StepsGap', 900))) {
         $a = $ui[$pair[0]]; $b = $ui[$pair[1]]; $gap = $ui[$pair[2]]
         $side = $content -ge $pair[3]
         if ($side) {
@@ -1146,10 +1195,111 @@ function Set-ResponsiveLayout {
             $gap.Visibility = 'Collapsed'
         }
     }
-    # Keep room for the results table on short screens.
-    $ui.StepsScroll.MaxHeight = [Math]::Max(200, $h * 0.45)
+    Set-MigrateLayout
     $ui.ToolsScroll.MaxHeight = [Math]::Max(200, $h * 0.5)
     $ui.UpdateNoticeHost.Width = [Math]::Min(380, [Math]::Max(260, $w - 40))
+}
+
+# -----------------------------------------------------------------------------
+# Migrate page: what is shown, and how the height is shared
+# -----------------------------------------------------------------------------
+
+function Get-LayoutNumber {
+    # A remembered size (Settings file, "Layout"), or the default.
+    param([string]$Name, [double]$Default)
+    $v = 0.0
+    $saved = $script:AppSettings.Layout
+    if ($saved -and $saved.ContainsKey($Name) -and [double]::TryParse([string]$saved[$Name], [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -gt 0) { return $v }
+    return $Default
+}
+
+function Set-LayoutNumber {
+    param([string]$Name, [double]$Value, [switch]$Save)
+    if (-not $script:AppSettings.Layout) { $script:AppSettings.Layout = @{} }
+    $script:AppSettings.Layout[$Name] = ([Math]::Round($Value)).ToString([System.Globalization.CultureInfo]::InvariantCulture)
+    if ($Save -and -not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }
+}
+
+function Get-SetupSummary {
+    # Steps 2 and 3 in one line, shown while they are folded away.
+    $dot = " $([char]0x00B7) "
+    $parts = New-Object System.Collections.Generic.List[string]
+    if (Test-RoutingChange) { $parts.Add('Hybrid mail routing') }
+    else {
+        $parts.Add("$($ui.OldDomainBox.Text.Trim()) $([char]0x2192) $($ui.NewDomainBox.Text.Trim())")
+        $parts.Add($(if ((Get-Change) -eq 'UpnOnly') { 'Sign-in names only' } elseif ([bool]$ui.UpdateUpnBox.IsChecked) { 'Email addresses and sign-in names' } else { 'Email addresses' }))
+    }
+    $parts.Add($(if ((Get-Directory) -eq 'EXO') { 'Exchange Online' } else { 'Active Directory' }))
+    if ($state.Preflight) { $parts.Add("$(@($state.Preflight.Plan).Count) account(s)") }
+    return ($parts -join $dot)
+}
+
+$script:InMigrateLayout = $false
+
+function Test-InsideElement {
+    # True when the element is shown and lies wholly inside the other element (not cut off).
+    param($Element, $Container)
+    if (-not $Element -or -not $Element.IsVisible) { return $false }
+    $r = $Element.TransformToAncestor($Container).TransformBounds((New-Object System.Windows.Rect(0, 0, $Element.ActualWidth, $Element.ActualHeight)))
+    return ($r.Top -ge -0.5 -and $r.Left -ge -0.5 -and $r.Bottom -le ($Container.ActualHeight + 0.5) -and $r.Right -le ($Container.ActualWidth + 0.5))
+}
+
+function Set-MigrateLayout {
+    # Before a check: steps 2 and 3, the Check button and step 5. After a check: steps 2 and 3
+    # fold to one line and the list gets the room. "Edit settings" shows both, with a handle
+    # to drag between them. The page itself only scrolls when the window is too small for all of it.
+    if (-not $ui.MigrateScroll -or $script:InMigrateLayout) { return }
+    $script:InMigrateLayout = $true
+    try {
+        $hasPlan = [bool]$state.Preflight
+        $collapsed = $hasPlan -and [bool]$state.SetupCollapsed
+        $both = $hasPlan -and -not $collapsed
+        $show = { param($element, [bool]$on) $v = $(if ($on) { 'Visible' } else { 'Collapsed' }); if ([string]$element.Visibility -ne $v) { $element.Visibility = $v } }
+        & $show $ui.StepsScroll (-not $collapsed)
+        & $show $ui.SetupSummaryBar $collapsed
+        & $show $ui.SetupHideButton $both
+        & $show $ui.SetupSizer $both
+        & $show $ui.PlanGrid $hasPlan
+        & $show $ui.PlanActions $hasPlan
+        & $show $ui.NoPlanHint (-not $hasPlan)
+        if ($collapsed) { $ui.SetupSummaryText.Text = Get-SetupSummary }
+        $listMin = $(if ($hasPlan) { 150 } else { 56 })
+        $ui.MigrateGrid.RowDefinitions[3].MinHeight = $listMin
+
+        $view = $ui.MigrateScroll.ActualHeight
+        if ($view -le 0) { return }
+        $ui.MigrateGrid.UpdateLayout()
+        $fixed = [Math]::Max($ui.CheckBar.ActualHeight, 36) + 8 + [Math]::Max($ui.Step5Card.ActualHeight, 100) + 12 + $listMin
+        if ($hasPlan) { $fixed += [Math]::Max($ui.PlanActions.ActualHeight, 40) + 8 }
+        $room = $view - $fixed
+        if ($collapsed) {
+            $need = $fixed + [Math]::Max($ui.SetupSummaryBar.ActualHeight, 44) + 8
+        }
+        else {
+            $content = $ui.StepsGrid.ActualHeight
+            if ($content -le 0) { $content = 340 }
+            if ($both) {
+                $want = Get-LayoutNumber 'SetupHeight' ([Math]::Min($content, [Math]::Max(160, $room * 0.6)))
+                $height = [Math]::Min($content, [Math]::Max(120, [Math]::Min($want, $room - 12)))
+                $ui.StepsScroll.MaxHeight = [double]::PositiveInfinity
+                $ui.StepsScroll.Height = $height
+                $need = $fixed + $height + 12
+            }
+            else {
+                $max = [Math]::Max(180, $room)
+                $ui.StepsScroll.Height = [double]::NaN
+                $ui.StepsScroll.MaxHeight = $max
+                $need = $fixed + [Math]::Min($content, $max)
+            }
+        }
+        $ui.MigrateGrid.Height = [Math]::Max($view, [Math]::Ceiling($need))
+    }
+    finally { $script:InMigrateLayout = $false }
+}
+
+function Set-LogHeight {
+    $max = [Math]::Max(80, $window.ActualHeight * 0.5)
+    $ui.LogBox.Height = [Math]::Max(80, [Math]::Min($max, (Get-LayoutNumber 'LogHeight' 140)))
 }
 
 # -----------------------------------------------------------------------------
@@ -2686,6 +2836,51 @@ function Invoke-SmokeAndScreenshots {
             Set-AppTheme 'Light'
             $ui.SettingsTab.IsSelected = $true
             Save-WindowImage (Join-Path $ScreenshotDir 'settings-light.png')
+            # A 1280 x 768 screen leaves the window 1280 x 728 above the taskbar. Every step of the
+            # Migrate page must fit in that, with no page scrollbar, in each of its three states.
+            try {
+                $window.WindowState = 'Normal'; $window.Left = 0; $window.Top = 0; $window.Width = 1280; $window.Height = 728
+                $ui.Tabs.SelectedIndex = 1
+                Update-Ui; Set-ResponsiveLayout; Update-Ui
+                $log.Add("1280x768 window: $([int]$window.ActualWidth)x$([int]$window.ActualHeight), menu $($ui.Tabs.TabStripPlacement), page $([int]$ui.MigrateScroll.ActualWidth)x$([int]$ui.MigrateScroll.ActualHeight)")
+                if ([int]$window.ActualWidth -ne 1280 -or [int]$window.ActualHeight -ne 728) { $ok = $false; $log.Add('The test screen is too small to open a 1280 x 728 window.') }
+                $fits = {
+                    param([string]$What, [object[]]$Elements, [bool]$StepsBarAllowed)
+                    Set-MigrateLayout; $ui.MigrateGrid.UpdateLayout(); Update-Ui; Set-MigrateLayout; $ui.MigrateGrid.UpdateLayout(); Update-Ui
+                    $bad = @($Elements | Where-Object { -not (Test-InsideElement $_ $ui.MigrateScroll) } | ForEach-Object { [string]$_.Name })
+                    $pageBar = [string]$ui.MigrateScroll.ComputedVerticalScrollBarVisibility
+                    $stepsBar = $(if ($ui.StepsScroll.IsVisible) { [string]$ui.StepsScroll.ComputedVerticalScrollBarVisibility } else { 'Hidden' })
+                    $log.Add("1280x768 ${What}: page scrollbar $pageBar, steps scrollbar $stepsBar, steps $([int]$ui.StepsScroll.ActualHeight) of $([int]$ui.StepsGrid.ActualHeight), list $([int]$ui.PlanGrid.ActualHeight), cut off: '$($bad -join ', ')'")
+                    return ($bad.Count -eq 0 -and $pageBar -ne 'Visible' -and ($StepsBarAllowed -or $stepsBar -ne 'Visible'))
+                }
+                $state.SetupCollapsed = $true
+                $afterCheck = & $fits 'after a check' @($ui.SetupShowButton, $ui.PreflightButton, $ui.FixButton, $ui.PlanGrid, $ui.PlanActions, $ui.Step5Card, $ui.ApplyButton, $ui.SyncButton, $ui.ReconcileButton) $false
+                $listRoom = $ui.PlanGrid.ActualHeight -ge 150
+                Save-WindowImage (Join-Path $ScreenshotDir 'fit-1280x768.png')
+                $state.SetupCollapsed = $false
+                $withSettings = & $fits 'with the settings open' @($ui.SetupHideButton, $ui.SetupSizer, $ui.PreflightButton, $ui.PlanGrid, $ui.PlanActions, $ui.Step5Card, $ui.ApplyButton) $true
+                # Dragging the handle changes the height of steps 2 and 3, within limits.
+                $before = $ui.StepsScroll.ActualHeight
+                Set-LayoutNumber 'SetupHeight' 130; Set-MigrateLayout; $ui.MigrateGrid.UpdateLayout()
+                $small = $ui.StepsScroll.ActualHeight
+                Set-LayoutNumber 'SetupHeight' 5000; Set-MigrateLayout; $ui.MigrateGrid.UpdateLayout()
+                $large = $ui.StepsScroll.ActualHeight
+                $stillFits = & $fits 'with the settings dragged as tall as they go' @($ui.PreflightButton, $ui.PlanGrid, $ui.Step5Card, $ui.ApplyButton) $true
+                $script:AppSettings.Layout.Remove('SetupHeight')
+                $log.Add("Resizable steps: $([int]$before) by default, $([int]$small) when dragged small, $([int]$large) when dragged large")
+                $keptPlan = $state.Preflight
+                $state.Preflight = $null
+                $beforeCheck = & $fits 'before a check' @($ui.Step2Card, $ui.Step3Card, $ui.PreflightButton, $ui.NoPlanHint, $ui.Step5Card, $ui.ApplyButton, $ui.SyncButton) $false
+                $sideBySide = ([System.Windows.Controls.Grid]::GetRow($ui.Step3Card) -eq 0)
+                Save-WindowImage (Join-Path $ScreenshotDir 'fit-1280x768-settings.png')
+                $state.Preflight = $keptPlan
+                $state.SetupCollapsed = $true
+                Set-MigrateLayout; $ui.MigrateGrid.UpdateLayout(); Update-Ui
+                $log.Add("1280x768 fits: after a check $afterCheck (list room $listRoom), settings open $withSettings, dragged $stillFits, before a check $beforeCheck (cards side by side $sideBySide)")
+                if (-not ($afterCheck -and $listRoom -and $withSettings -and $stillFits -and $beforeCheck -and $sideBySide)) { $ok = $false; $log.Add('The Migrate page does not fit a 1280 x 768 screen.') }
+                if (-not ($small -lt $before -and $large -ge $before -and $small -ge 119)) { $ok = $false; $log.Add('Dragging the handle did not resize steps 2 and 3.') }
+            }
+            catch { $ok = $false; $log.Add("1280x768 checks failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
             # Narrow window: the menu moves to the top and cards stack.
             $window.Width = 820
             Update-Ui; Set-ResponsiveLayout
@@ -3029,6 +3224,7 @@ function Clear-Plan {
     $ui.ApplyConfirmBox.Text = ''
     $ui.SummaryText.Text = ''
     Show-Plan
+    Set-MigrateLayout
 }
 
 function Connect-Ad {
@@ -3154,6 +3350,11 @@ $changeChanged = {
     $ui.UpnModeBox.Visibility = if ($smtp) { 'Visible' } else { 'Collapsed' }
     $ui.NewLocalPartBox.Visibility = if ($smtp) { 'Visible' } else { 'Collapsed' }
     $ui.RoutingPanel.Visibility = if ($routing) { 'Visible' } else { 'Collapsed' }
+    $ui.NewLocalPartLabel.Visibility = $ui.NewLocalPartBox.Visibility
+    $ui.UpnLabel.Visibility = $ui.UpdateUpnBox.Visibility
+    $ui.UpnRow.Visibility = $ui.UpdateUpnBox.Visibility
+    $ui.RoutingLabel.Visibility = $ui.RoutingPanel.Visibility
+    Set-MigrateLayout
     $ui.OldDomainBox.IsEnabled = -not $routing
     $ui.NewDomainBox.IsEnabled = -not $routing
     $ui.RoutingDomainBox.IsEnabled = $routing -and ((Get-ComboTag $ui.RoutingActionBox 'RoutingAddress') -ne 'ClearTargetAddress')
@@ -3294,11 +3495,31 @@ $ui.PickGroupButton.Add_Click({
 # --- Settings, updates, log ---------------------------------------------------
 $ui.LogToggle.Add_Click({
         $show = $ui.LogBox.Visibility -ne 'Visible'
+        if ($show) { Set-LogHeight }
         $ui.LogBox.Visibility = $(if ($show) { 'Visible' } else { 'Collapsed' })
+        $ui.LogSizer.Visibility = $ui.LogBox.Visibility
         $ui.LogToggle.Content = $(if ($show) { 'Hide activity log' } else { 'Show activity log' })
         if ($show) { $ui.LogBox.ScrollToEnd() }
     })
 $ui.ThemeLightButton.Add_Click({ Select-AppTheme 'Light' })
+# Sections: fold, unfold and drag to resize. Sizes are remembered (Settings file, "Layout").
+$ui.SetupShowButton.Add_Click({ $state.SetupCollapsed = $false; Set-MigrateLayout })
+$ui.SetupHideButton.Add_Click({ $state.SetupCollapsed = $true; Set-MigrateLayout })
+$ui.MigrateScroll.Add_SizeChanged({ Set-MigrateLayout })
+$ui.SetupSizer.Add_DragDelta({
+        param($src, $e)
+        Set-LayoutNumber 'SetupHeight' ([Math]::Max(120, $ui.StepsScroll.ActualHeight + $e.VerticalChange))
+        Set-MigrateLayout
+    })
+$ui.SetupSizer.Add_DragCompleted({ Set-LayoutNumber 'SetupHeight' ([Math]::Max(120, $ui.StepsScroll.ActualHeight)) -Save })
+$ui.SetupSizer.Add_MouseDoubleClick({ $script:AppSettings.Layout.Remove('SetupHeight'); if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }; Set-MigrateLayout })
+$ui.LogSizer.Add_DragDelta({
+        param($src, $e)
+        Set-LayoutNumber 'LogHeight' ([Math]::Max(80, $ui.LogBox.ActualHeight - $e.VerticalChange))
+        Set-LogHeight
+    })
+$ui.LogSizer.Add_DragCompleted({ Set-LayoutNumber 'LogHeight' ([Math]::Max(80, $ui.LogBox.ActualHeight)) -Save })
+$ui.LogSizer.Add_MouseDoubleClick({ $script:AppSettings.Layout.Remove('LogHeight'); if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }; Set-LogHeight })
 $ui.ThemeDarkButton.Add_Click({ Select-AppTheme 'Dark' })
 $ui.ThemeBox.Add_SelectionChanged({
         $t = Get-ComboTag $ui.ThemeBox 'System'
@@ -3479,6 +3700,9 @@ $ui.PreflightButton.Add_Click({
             $state.SettingsKey = $key
             $ui.BackupBox.Text = $paths.BackupJson
             Show-Plan
+            # The list is what matters now: fold steps 2 and 3 to one line ("Edit settings" brings them back).
+            $state.SetupCollapsed = $true
+            Set-MigrateLayout
 
             $s = Get-SmtpMigrationSummary -Preflight $preflight
             Write-Log "Check done: ready $($s.Ready), left out $($s.Excluded), skipped $($s.Skip), errors $($s.Errors). Nothing was changed."
