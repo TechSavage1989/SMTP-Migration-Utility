@@ -55,7 +55,7 @@ python scripts/check_layout.py; python scripts/check_layout.py --self-test
 | Signed release | `release.yml` | Passed 2026-12-03, run 47099911422 at ca1667f: tests skipped via fingerprint, signed via OIDC, `Test-Package.ps1 -Signed` passed, asset SHA-256 `ba3f1877...1b73` matches the published digest |
 | Independent safety audit: fixes in the engine and `tests/SafetyAudit.Tests.ps1` (17 tests; 14 fail on `main` `ad2b272`) | Linux container, PowerShell 7.4.6 with Pester 5.7.1 (5.6.1 was not downloadable there) | Passed, together with the existing Pester tests and the 22 self-test checks. `Download verification.rejects a real Windows program` needs Windows and was not run. Windows PowerShell 5.1 is covered by the pull request's CI. See [docs/SAFETY_AUDIT.md](docs/SAFETY_AUDIT.md) |
 | Signed release 1.0.1 | `release.yml` | Passed 2026-12-03, run 47105867893 at f15ecb6: signed via OIDC, asset SHA-256 `cf9e6398...a6ff` matches the published digest |
-| 1.1.0 (guide, How to fix, Microsoft 365 comparison, report builder, sync server detection, tick-box confirmations): `tests/Guidance.Tests.ps1` and the new window checks | Hosted CI `windows-latest` | See the 1.1.0 pull request's CI run |
+| 1.1.0 (guide, How to fix, Microsoft 365 comparison, report builder, sync server detection, tick-box confirmations): `tests/Guidance.Tests.ps1` and the new window checks | Hosted CI `windows-latest` | Passed 2026-12-03 at fb976a1 (pull request 7): 141 Pester tests, self-test, package test and every real-window check. Sending through Microsoft 365 and Outlook drafts are covered with simulated sending only; neither has run against a real tenant or a real Outlook |
 
 Never re-run a row above on unchanged files; add a row when something new is verified.
 
