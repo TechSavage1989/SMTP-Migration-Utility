@@ -1031,6 +1031,7 @@ function New-NoticeCalendarPopup {
     $pop.Add_Closed({ param($src, $e) $src.Tag.PopupClosed = [DateTime]::UtcNow })
     $St.Popup = $pop
     $St.PopupClosed = [DateTime]::MinValue
+    $St.PopupOpens = 0
     Update-NoticeCalendar $St
     return $pop
 }
