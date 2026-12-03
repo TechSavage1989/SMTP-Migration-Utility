@@ -1872,8 +1872,14 @@ function Invoke-SmokeAndScreenshots {
         $upd.Release.Notes = "- <img src=x onerror=alert(1)> stays plain text`n- Second line"
         Update-AppUpdateViews
         $window.UpdateLayout(); Update-Ui
-        $texts = @(Get-AllText $ui.UpdateNoticeHost)
-        if (-not ($texts -match 'onerror')) { $ok = $false; $log.Add('The <img> line was not shown as text.') } else { $log.Add('Release notes rendered as plain text.') }
+        # Check the card the notice draws, through its logical tree (no render needed).
+        $card = New-WhatsNewCard
+        $texts = @(Get-LogicalText $card)
+        $images = @(Get-LogicalText $card -Images)
+        if (-not (@($texts) -match 'onerror') -or $images.Count) {
+            $ok = $false; $log.Add("The <img> line was not shown as plain text. Texts: $((@($texts) | Select-Object -First 8) -join ' | '); images: $($images.Count)")
+        }
+        else { $log.Add('Release notes rendered as plain text.') }
     }
     catch { $ok = $false; $log.Add("ERROR: $($_.Exception.Message) $($_.ScriptStackTrace)") }
     $log.Insert(0, $(if ($ok) { 'SMOKE PASS' } else { 'SMOKE FAIL' }))
@@ -1893,6 +1899,15 @@ function Find-NamedElement {
         if ($r) { return $r }
     }
     return $null
+}
+
+function Get-LogicalText {
+    # Text of every TextBlock under an element (or, with -Images, every Image).
+    param($Root, [switch]$Images)
+    if ($null -eq $Root -or -not ($Root -is [System.Windows.DependencyObject])) { return }
+    if ($Images) { if ($Root -is [System.Windows.Controls.Image]) { $Root } }
+    elseif ($Root -is [System.Windows.Controls.TextBlock]) { $Root.Text }
+    foreach ($c in [System.Windows.LogicalTreeHelper]::GetChildren($Root)) { Get-LogicalText $c -Images:$Images }
 }
 
 function Get-AllText {
