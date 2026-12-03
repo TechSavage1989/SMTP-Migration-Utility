@@ -678,8 +678,7 @@ catch { }
               <Button x:Name="HelpTipCheck" Tag="check" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="4,0,0,0" FontWeight="SemiBold" ToolTip="Show the guide for the check"/>
             </StackPanel>
             <WrapPanel VerticalAlignment="Center" Margin="4,0,0,0">
-              <TextBlock Style="{StaticResource Label}" Text="Show" Margin="4,0,6,0"/>
-              <ComboBox x:Name="FilterBox" Width="120" SelectedIndex="0" Margin="0,0,12,0">
+              <ComboBox x:Name="FilterBox" Width="104" SelectedIndex="0" Margin="4,0,10,0" ToolTip="Show every account, or only one group. The coloured counts beside this do the same with one click.">
                 <ComboBoxItem Content="All"/><ComboBoxItem Content="READY"/><ComboBoxItem Content="SKIP"/><ComboBoxItem Content="EXCLUDED"/><ComboBoxItem Content="ERROR"/>
               </ComboBox>
               <WrapPanel x:Name="SummaryChips" VerticalAlignment="Center"/>
@@ -795,7 +794,6 @@ catch { }
                 </StackPanel>
                 <Button x:Name="SyncButton" Content="Run delta sync now" Margin="0,4,12,4" ToolTip="Optional. Otherwise the next automatic sync (usually within 30 minutes) picks up the changes."/>
                 <Button x:Name="ReconcileButton" Content="Compare with Microsoft 365" Margin="0,4,12,4" ToolTip="After the sync: compares each account of this run in Active Directory with Exchange Online (main address, aliases, sign-in name) and lists any that do not match yet. Read-only."/>
-                <TextBlock Style="{StaticResource Hint}" Text="Syncing is optional."/>
               </WrapPanel>
             </StackPanel>
           </Border>
@@ -2863,6 +2861,8 @@ function Invoke-SmokeAndScreenshots {
                     $log.Add("1280x768 ${What}: page scrollbar $pageBar, steps scrollbar $stepsBar, steps $([int]$ui.StepsScroll.ActualHeight) of $([int]$ui.StepsGrid.ActualHeight), list $([int]$ui.PlanGrid.ActualHeight), cut off: '$($bad -join ', ')'")
                     return ($bad.Count -eq 0 -and $pageBar -ne 'Visible' -and ($StepsBarAllowed -or $stepsBar -ne 'Visible'))
                 }
+                $noticeWas = $ui.UpdateNoticeHost.Visibility
+                $ui.UpdateNoticeHost.Visibility = 'Hidden'
                 $state.SetupCollapsed = $true
                 $afterCheck = & $fits 'after a check' @($ui.SetupShowButton, $ui.PreflightButton, $ui.FixButton, $ui.PlanGrid, $ui.PlanActions, $ui.Step5Card, $ui.ApplyButton, $ui.SyncButton, $ui.ReconcileButton) $false
                 $listRoom = $ui.PlanGrid.ActualHeight -ge 150
@@ -2888,6 +2888,7 @@ function Invoke-SmokeAndScreenshots {
                 $state.Preflight = $keptPlan
                 $state.SetupCollapsed = $true
                 Set-MigrateLayout; $ui.MigrateGrid.UpdateLayout(); Update-Ui
+                $ui.UpdateNoticeHost.Visibility = $noticeWas
                 $log.Add("1280x768 fits: after a check $afterCheck (list room $listRoom), settings open $withSettings, dragged $stillFits, before a check $beforeCheck (cards side by side $sideBySide)")
                 if (-not ($afterCheck -and $listRoom -and $withSettings -and $stillFits -and $beforeCheck -and $sideBySide)) { $ok = $false; $log.Add('The Migrate page does not fit a 1280 x 768 screen.') }
                 if (-not ($small -lt $before -and $large -ge $before -and $small -ge 119 -and $small -le 131)) { $ok = $false; $log.Add('Dragging the handle did not resize steps 2 and 3.') }
