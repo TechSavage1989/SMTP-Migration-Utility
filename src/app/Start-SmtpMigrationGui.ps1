@@ -1344,7 +1344,37 @@ function New-DomainChip([string]$Text, [string]$Badge) {
         [void]$panel.Children.Add($b)
     }
     $chip.Child = $panel
+    # Click anywhere on the chip to copy its value; it says "Copied" for a moment.
+    $chip.Tag = $Text
+    $chip.ToolTip = 'Click to copy'
+    $chip.Cursor = [System.Windows.Input.Cursors]::Hand
+    $box.Cursor = [System.Windows.Input.Cursors]::Hand
+    $chip.Add_PreviewMouseLeftButtonUp({ Invoke-DomainChipCopy $this })
     return $chip
+}
+
+function Invoke-DomainChipCopy($Chip) {
+    $value = [string]$Chip.Tag
+    Copy-TextToClipboard $value "'$value'"
+    $label = $Chip.Child.Children[0]
+    if ($label.Tag -eq 'copied') { return }    # already showing "Copied"
+    $label.Tag = 'copied'
+    $label.MinWidth = $label.ActualWidth       # keep the chip from shrinking
+    $label.Text = ([string][char]0x2713) + ' Copied'
+    $Chip.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'B.Green')
+    $label.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'B.Green')
+    $timer = New-Object System.Windows.Threading.DispatcherTimer
+    $timer.Interval = [TimeSpan]::FromMilliseconds(1500)
+    $timer.Tag = @{ Chip = $Chip; Label = $label; Value = $value }
+    $timer.Add_Tick({
+            $this.Stop()
+            $t = $this.Tag
+            $t.Label.Text = [string]$t.Value
+            $t.Label.Tag = $null
+            $t.Label.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'B.Text')
+            $t.Chip.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'B.Line')
+        })
+    $timer.Start()
 }
 
 function Add-DomainInfoRow([string]$Label, [object[]]$Chips, [string]$CopyText, [string]$Empty = 'none found') {
@@ -2165,6 +2195,12 @@ function Invoke-SmokeAndScreenshots {
             $compare = @(Invoke-Reconciliation)
             $log.Add("Microsoft 365 comparison: $($compare.Count) row(s), $(@($compare | Where-Object { $_.Status -eq 'OK' }).Count) OK")
             if ($compare.Count -lt 1) { $ok = $false; $log.Add('The Microsoft 365 comparison returned nothing.') }
+
+            $chipNow = New-DomainChip 'old.example.com' '3'
+            Invoke-DomainChipCopy $chipNow
+            $chipText = [string]$chipNow.Child.Children[0].Text
+            $log.Add("Domain chip after a click: '$($chipText -replace '[^ -~]', '')', tooltip '$($chipNow.ToolTip)', tag '$($chipNow.Tag)'")
+            if ($chipText -notmatch 'Copied$' -or [string]$chipNow.Tag -ne 'old.example.com' -or [string]$chipNow.ToolTip -ne 'Click to copy') { $ok = $false; $log.Add('A domain chip did not show Copied after a click.') }
 
             $click = New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)
             Set-ConfirmStyle 'Tick'

@@ -28,7 +28,7 @@ function Get-HelpGuideTopics {
                 @{ Click = 'Connect'; Text = 'Under Active Directory. Leave "Domain controller" blank and one is picked for you.' },
                 @{ Click = 'Use other credentials'; Text = 'Tick this first if your normal account cannot change users, then connect. You are asked for the admin account.' },
                 @{ Click = 'Connect (Exchange Online)'; Text = 'Optional. Signs in to Microsoft 365. "Check this PC" tells you if anything is missing, and "Install module" adds the Exchange Online module.' },
-                @{ Click = 'Domains found'; Text = 'Shows the AD domain, the sign-in suffixes, the email domains in use with account counts, and whether your account can add a sign-in suffix. "Copy" copies a row, "Copy all" copies everything.' },
+                @{ Click = 'Domains found'; Text = 'Shows the AD domain, the sign-in suffixes, the email domains in use with account counts, and whether your account can add a sign-in suffix. Click any domain to copy it, "Copy" copies a row, "Copy all" copies everything.' },
                 @{ Click = 'Next: choose what to change'; Text = 'Goes to the Migrate page.' }
             )
             Tips = @('The computer must be joined to the domain for Active Directory. No extra tools (RSAT) are needed.')
