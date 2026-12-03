@@ -621,6 +621,17 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
 
           <DataGrid x:Name="PlanGrid" Grid.Row="2" AutoGenerateColumns="False" RowStyle="{StaticResource StatusRows}" SelectionMode="Extended">
             <DataGrid.Columns>
+              <DataGridTemplateColumn Width="38" CanUserResize="False" CanUserSort="False" CanUserReorder="False">
+                <DataGridTemplateColumn.Header>
+                  <CheckBox x:Name="SelectAllBox" IsEnabled="False" Margin="0" ToolTip="Tick to select every row shown; untick to select none"/>
+                </DataGridTemplateColumn.Header>
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate>
+                    <CheckBox IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType={x:Type DataGridRow}}, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                              HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0" Focusable="False" ToolTip="Select this row"/>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
               <DataGridTemplateColumn Header="This run" Width="112" SortMemberPath="Status">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
@@ -659,8 +670,6 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
           <WrapPanel Grid.Row="3" Margin="0,8,0,0">
             <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
               <TextBlock Style="{StaticResource Label}" Text="Select" FontWeight="SemiBold"/>
-              <Button x:Name="SelectAllButton" Content="All" Margin="0,0,6,0" ToolTip="Select every row shown (Ctrl+A)"/>
-              <Button x:Name="SelectNoneButton" Content="None" Margin="0,0,6,0" ToolTip="Clear the selection"/>
               <Button x:Name="SelectReadyButton" Content="Ready" Margin="0,0,6,0" ToolTip="Select only READY rows"/>
               <Button x:Name="SelectExcludedButton" Content="Left out" Margin="0,0,6,0" ToolTip="Select only rows you left out"/>
               <Button x:Name="SelectInvertButton" Content="Invert" Margin="0,0,8,0" ToolTip="Select the rows that are not selected"/>
@@ -2208,6 +2217,18 @@ function Invoke-SmokeAndScreenshots {
                 if (-not ($kept -and $off -and $again)) { $ok = $false; $log.Add('Clicking a selected row did not deselect it.') }
             }
 
+            $click2 = New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)
+            $ui.PlanGrid.UnselectAll(); Update-SelectionText
+            $boxNone = ($ui.SelectAllBox.IsChecked -eq $false)
+            $ui.SelectAllBox.IsChecked = $true; $ui.SelectAllBox.RaiseEvent($click2)
+            $boxAll = ($ui.PlanGrid.SelectedItems.Count -eq $ui.PlanGrid.Items.Count -and $ui.SelectAllBox.IsChecked -eq $true)
+            $ui.PlanGrid.SelectedItems.Remove(@($ui.PlanGrid.Items)[0]); Update-SelectionText
+            $boxSome = ($null -eq $ui.SelectAllBox.IsChecked)
+            $ui.SelectAllBox.IsChecked = $false; $ui.SelectAllBox.RaiseEvent($click2)
+            $boxCleared = ($ui.PlanGrid.SelectedItems.Count -eq 0)
+            $log.Add("Heading tick box: none $boxNone, all $boxAll, some $boxSome, cleared $boxCleared")
+            if (-not ($boxNone -and $boxAll -and $boxSome -and $boxCleared)) { $ok = $false; $log.Add('The select-all tick box did not work as expected.') }
+
             $chipNow = New-DomainChip 'old.example.com' '3'
             Invoke-DomainChipCopy $chipNow
             $chipText = [string]$chipNow.Child.Children[0].Text
@@ -2417,7 +2438,7 @@ function Update-ApplyState {
 
     $ui.ApplyConfirmBox.IsEnabled = [bool]$canConfirm
     $ui.ApplyButton.IsEnabled = [bool]($canConfirm -and $ui.ApplyConfirmBox.Text -ceq 'APPLY')
-    foreach ($n in @('SelectAllButton', 'SelectNoneButton', 'SelectReadyButton', 'SelectExcludedButton', 'SelectInvertButton')) { $ui[$n].IsEnabled = [bool]$state.Preflight }
+    foreach ($n in @('SelectAllBox', 'SelectReadyButton', 'SelectExcludedButton', 'SelectInvertButton')) { $ui[$n].IsEnabled = [bool]$state.Preflight }
     $ui.OpenNoticeButton.IsEnabled = [bool]($state.NoticePath -and (Test-Path -LiteralPath $state.NoticePath))
     foreach ($n in @('ExcludeButton', 'IncludeButton', 'FirstNButton', 'BatchButton', 'NoticeButton')) {
         $ui[$n].IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight -and (-not $applied))
@@ -3007,6 +3028,10 @@ function Update-SelectionText {
     $n = $ui.PlanGrid.SelectedItems.Count
     $total = $ui.PlanGrid.Items.Count
     $ui.SelectionText.Text = "$n of $total selected"
+    # Heading box: ticked = all, empty = none, filled = some.
+    if ($n -eq 0 -or $total -eq 0) { $ui.SelectAllBox.IsChecked = $false }
+    elseif ($n -ge $total) { $ui.SelectAllBox.IsChecked = $true }
+    else { $ui.SelectAllBox.IsChecked = $null }
 }
 
 function Select-PlanRows([scriptblock]$Where) {
@@ -3041,8 +3066,11 @@ function Save-PlanCsv {
 
 $ui.ExcludeButton.Add_Click({ Invoke-Guarded 'Could not leave out the selected rows.' { Set-SelectedInclusion $false } })
 $ui.IncludeButton.Add_Click({ Invoke-Guarded 'Could not put back the selected rows.' { Set-SelectedInclusion $true } })
-$ui.SelectAllButton.Add_Click({ $ui.PlanGrid.SelectAll(); Update-SelectionText })
-$ui.SelectNoneButton.Add_Click({ $ui.PlanGrid.UnselectAll(); Update-SelectionText })
+$ui.SelectAllBox.Add_Click({
+        # The box in the list's heading: ticked selects every row shown, unticked selects none.
+        if ($ui.SelectAllBox.IsChecked) { $ui.PlanGrid.SelectAll() } else { $ui.PlanGrid.UnselectAll() }
+        Update-SelectionText
+    })
 $ui.SelectReadyButton.Add_Click({ Select-PlanRows { $_.Status -eq 'READY' } })
 $ui.SelectExcludedButton.Add_Click({ Select-PlanRows { $_.Status -eq 'EXCLUDED' } })
 $ui.SelectInvertButton.Add_Click({

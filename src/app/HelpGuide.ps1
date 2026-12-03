@@ -71,7 +71,7 @@ function Get-HelpGuideTopics {
             Key = 'pilot'; Title = 'Pilot and batches'; Stage = 3
             Intro = 'Change a few accounts first, then the rest in stages.'
             Steps = @(
-                @{ Click = 'Select: All / None / Ready / Left out / Invert'; Text = 'Quick ways to select rows. Ctrl+click and Shift+click also work.' },
+                @{ Click = 'Tick boxes'; Text = 'Tick the box on a row to select it. The box in the heading selects every row shown, or none. "Ready", "Left out" and "Invert" are quick selections. Clicking a selected row deselects it.' },
                 @{ Click = 'Leave out selected'; Text = 'Takes the selected "Will change" rows out of this run. "Put back selected" returns them.' },
                 @{ Click = 'Only the first [5] > Keep'; Text = 'Keeps only the first few accounts for a pilot and leaves out the rest.' },
                 @{ Click = 'Split into batches of [100] accounts > Save batch files...'; Text = 'Saves the "Will change" accounts as separate CSV files. Nothing is changed. Later, load one file at a time in Step 3, check it and apply it.' },
