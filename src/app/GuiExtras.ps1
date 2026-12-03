@@ -678,6 +678,43 @@ function Initialize-ConfirmTicks {
 }
 
 # -----------------------------------------------------------------------------
+# Lists: clicking a row that is already selected deselects it
+# -----------------------------------------------------------------------------
+
+function Switch-RowSelection {
+    # Returns $true when the click was used to deselect the row (the caller then marks the
+    # event handled). Ctrl/Shift clicks and the second click of a double-click keep their
+    # normal meaning.
+    param($RowElement, [int]$ClickCount = 1, [bool]$Modifier = $false)
+    if ($null -eq $RowElement -or $ClickCount -ne 1 -or $Modifier -or -not $RowElement.IsSelected) { return $false }
+    $RowElement.IsSelected = $false
+    return $true
+}
+
+function Get-ClickedGridRow {
+    # The DataGridRow under a mouse event's source, or $null (headers, scroll bars, empty space).
+    param($Source)
+    $o = $Source
+    while ($null -ne $o -and $o -is [System.Windows.Media.Visual]) {
+        if ($o -is [System.Windows.Controls.DataGridRow]) { return $o }
+        if ($o -is [System.Windows.Controls.Primitives.ButtonBase] -or $o -is [System.Windows.Controls.Primitives.ScrollBar] -or $o -is [System.Windows.Controls.Primitives.DataGridColumnHeader]) { return $null }
+        $o = [System.Windows.Media.VisualTreeHelper]::GetParent($o)
+    }
+    return $null
+}
+
+function Enable-RowToggle {
+    param($Grid)
+    $Grid.Add_PreviewMouseLeftButtonDown({
+            param($from, $e)
+            $mods = [System.Windows.Input.Keyboard]::Modifiers
+            $held = (($mods -band [System.Windows.Input.ModifierKeys]::Control) -ne 0) -or (($mods -band [System.Windows.Input.ModifierKeys]::Shift) -ne 0)
+            $rowElement = Get-ClickedGridRow $e.OriginalSource
+            if (Switch-RowSelection -RowElement $rowElement -ClickCount $e.ClickCount -Modifier $held) { $e.Handled = $true }
+        })
+}
+
+# -----------------------------------------------------------------------------
 # Wiring (called once by the main script, after the window is loaded from XAML)
 # -----------------------------------------------------------------------------
 
@@ -695,6 +732,9 @@ function Initialize-GuiExtras {
     $ui.FixButton.Add_Click({ Show-FixDialog })
     $ui.PlanGrid.Add_MouseDoubleClick({ if ($ui.PlanGrid.SelectedItem -and $state.Preflight -and -not $state.Busy) { Show-FixDialog } })
     $ui.PlanGrid.Add_SelectionChanged({ $ui.FixButton.IsEnabled = ($null -ne $ui.PlanGrid.SelectedItem) })
+
+    # Click a selected row again to deselect it.
+    foreach ($name in @('PlanGrid', 'RollbackGrid', 'ToolsGrid')) { Enable-RowToggle $ui[$name] }
 
     # Reports.
     $ui.ReportButton.Add_Click({ Show-ReportBuilder -Preferred $(if ($state.Results) { 'Apply: results' } else { 'Check: every account' }) })

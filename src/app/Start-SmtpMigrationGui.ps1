@@ -2196,6 +2196,18 @@ function Invoke-SmokeAndScreenshots {
             $log.Add("Microsoft 365 comparison: $($compare.Count) row(s), $(@($compare | Where-Object { $_.Status -eq 'OK' }).Count) OK")
             if ($compare.Count -lt 1) { $ok = $false; $log.Add('The Microsoft 365 comparison returned nothing.') }
 
+            $ui.Tabs.SelectedIndex = 1; $window.UpdateLayout(); Update-Ui
+            $rowNow = $ui.PlanGrid.ItemContainerGenerator.ContainerFromIndex(0)
+            if ($null -eq $rowNow) { $ok = $false; $log.Add('The first row of the list is not drawn.') }
+            else {
+                $ui.PlanGrid.UnselectAll(); $rowNow.IsSelected = $true
+                $kept = (-not (Switch-RowSelection -RowElement $rowNow -ClickCount 2)) -and (-not (Switch-RowSelection -RowElement $rowNow -Modifier $true)) -and $rowNow.IsSelected
+                $off = (Switch-RowSelection -RowElement $rowNow) -and (-not $rowNow.IsSelected) -and ($ui.PlanGrid.SelectedItems.Count -eq 0)
+                $again = -not (Switch-RowSelection -RowElement $rowNow)
+                $log.Add("Click a selected row: kept on double/Ctrl click $kept, deselected $off, unselected row left alone $again")
+                if (-not ($kept -and $off -and $again)) { $ok = $false; $log.Add('Clicking a selected row did not deselect it.') }
+            }
+
             $chipNow = New-DomainChip 'old.example.com' '3'
             Invoke-DomainChipCopy $chipNow
             $chipText = [string]$chipNow.Child.Children[0].Text
