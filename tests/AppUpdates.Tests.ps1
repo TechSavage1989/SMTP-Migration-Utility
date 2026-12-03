@@ -263,6 +263,13 @@ Describe 'Confirmation before deleting past runs' {
     It 'asks by default, remembers the choice and ignores a value it does not know' {
         $dir = Join-Path $TestDrive 'rundelete'
         (Get-AppSettings -DataRoot $dir).RunDeleteConfirm | Should -Be 'Always'
+        (Get-AppSettings -DataRoot $dir).BannerColor | Should -Be 'Green'
+        $c = Get-AppSettings -DataRoot $dir; $c.BannerColor = '#7a3fd1'
+        Save-AppSettings -DataRoot $dir -Settings $c
+        (Get-AppSettings -DataRoot $dir).BannerColor | Should -Be '#7a3fd1'
+        $c.BannerColor = 'javascript:x'
+        Save-AppSettings -DataRoot $dir -Settings $c
+        (Get-AppSettings -DataRoot $dir).BannerColor | Should -Be 'Green'
         $s = Get-AppSettings -DataRoot $dir; $s.RunDeleteConfirm = 'Multiple'
         Save-AppSettings -DataRoot $dir -Settings $s
         (Get-AppSettings -DataRoot $dir).RunDeleteConfirm | Should -Be 'Multiple'

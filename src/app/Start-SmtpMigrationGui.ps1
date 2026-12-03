@@ -3227,6 +3227,28 @@ function Invoke-SmokeAndScreenshots {
                 (Get-BannerPresetDate -Preset 'Months6' -Base $wed) -eq '2027-07-13' -and (Get-BannerPresetDate -Preset 'Now') -eq '' -and (Get-BannerPresetDate -Preset 'None') -eq '')
             $log.Add("Notice on outgoing mail dates: two calendars, nine presets and the right days $datesOk")
             if (-not $datesOk) { $ok = $false; $log.Add('The From and Until calendars or presets of the outgoing-mail notice are not as expected.') }
+            # Colour: six choices in the one segment style, the preview follows the choice, your
+            # own colour is typed, a wrong code is refused, and the choice is remembered.
+            $wasColor = [string]$script:AppSettings.BannerColor
+            $firstColor = [string]$bv.SampleBorder.BorderBrush.Color
+            $bv.Colors['Red'].IsChecked = $true
+            $redColor = "$($bv.SampleBorder.BorderBrush.Color) $($bv.SampleBorder.Background.Color) $($script:AppSettings.BannerColor) $($bv.ColorBox.Visibility)"
+            $bv.Colors['Custom'].IsChecked = $true
+            $bv.ColorBox.Text = '#7A3FD1'
+            $ownColor = "$($bv.SampleBorder.BorderBrush.Color) $($script:AppSettings.BannerColor) $($bv.ColorBox.Visibility) $(Get-BannerColorChoice $bv)"
+            $bv.Problem.Text = ''
+            $bv.ColorBox.Text = 'purple'
+            $badColor = "$($bv.Problem.Text) / $($script:AppSettings.BannerColor)"
+            $redHtml = [string](Get-SmtpMigrationBannerSettings -NewDomain 'new.example.org' -Color 'Red').ApplyHtmlDisclaimerText
+            $bv.Problem.Text = ''
+            $bv.Colors['Green'].IsChecked = $true
+            $script:AppSettings.BannerColor = $wasColor
+            $colorOk = ($bv.Colors.Count -eq 6 -and $bv.Colors['Orange'].Style -eq $window.FindResource('Segment') -and $firstColor -eq '#FF0F8A7A' -and
+                $redColor -eq '#FFC62828 #FFFDEAEA Red Collapsed' -and $ownColor -eq '#FF7A3FD1 #7a3fd1 Visible #7A3FD1' -and
+                $badColor -match '^That is not a colour.* / #7a3fd1$' -and $redHtml -match 'bgcolor="#c62828"' -and $redHtml -match 'bgcolor="#fdeaea"' -and
+                [string]$bv.SampleBorder.BorderBrush.Color -eq '#FF0F8A7A')
+            $log.Add("Notice on outgoing mail colour: six choices, preview follows, own colour and refusal $colorOk (first $firstColor; red $redColor; own $ownColor; wrong '$badColor')")
+            if (-not $colorOk) { $ok = $false; $log.Add('The colour choice of the outgoing-mail notice is not as expected.') }
             $log.Add("Notice on outgoing mail window: rule worked out $bannerOk, connected $($bv.Connected), no change offered while not connected $bannerSafe, status '$($bv.Status.Text)'")
             if (-not ($bannerOk -and $bannerSafe)) { $ok = $false; $log.Add('The notice on outgoing mail window is not as expected.') }
             if (-not $reportOk) { $ok = $false; $log.Add("The report window is not in the app's modern style. Chips: $($chipTexts -join ' | ')") }
