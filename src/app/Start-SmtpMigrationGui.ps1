@@ -2660,7 +2660,7 @@ function Invoke-SmokeAndScreenshots {
             try {
                 if ($guideWindow) { $c = $guideWindow.Content; $guideWindow.Content = $null; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'help-guide.png') -Element $c -Width 940 -Height 700 }
                 if ($fixWindow) { $c = $fixWindow.Content; $fixWindow.Content = $null; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'how-to-fix.png') -Element $c -Width 760 -Height 640 }
-                if ($confirmWindow) { $c = $confirmWindow.Content; $confirmWindow.Content = $null; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'confirm-changes.png') -Element $c -Width 760 -Height 520 }
+                if ($confirmWindow) { $c = $confirmWindow.Content; $confirmWindow.Content = $null; $shot = New-Object System.Windows.Controls.Border; $shot.Child = $c; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'confirm-changes.png') -Element $shot -Width 760 -Height 570 }
             }
             catch { $ok = $false; $log.Add("Dialog screenshots failed: $($_.Exception.Message)") }
             try { if ($guideWindow) { $guideWindow.Close() }; if ($fixWindow) { $fixWindow.Close() }; if ($confirmWindow) { $confirmWindow.Close() } } catch { }

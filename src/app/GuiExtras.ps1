@@ -220,7 +220,7 @@ function Show-AppDialog {
             [void]$grid.Children.Add($line)
             & $add $item.Name 0 'B.Text' 'SemiBold' 13
             & $add $item.Before 1 'B.Muted' 'Normal' 13
-            & $add '->' 2 'B.Green' 'Bold' 13
+            & $add ([string][char]0x2192) 2 'B.Green' 'Bold' 14
             & $add $item.After 3 'B.Text' 'Normal' 13
         }
         $scroll.Content = $grid
