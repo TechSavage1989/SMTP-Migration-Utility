@@ -1906,7 +1906,11 @@ function Get-LogicalText {
     param($Root, [switch]$Images)
     if ($null -eq $Root -or -not ($Root -is [System.Windows.DependencyObject])) { return }
     if ($Images) { if ($Root -is [System.Windows.Controls.Image]) { $Root } }
-    elseif ($Root -is [System.Windows.Controls.TextBlock]) { $Root.Text }
+    elseif ($Root -is [System.Windows.Controls.TextBlock]) {
+        # Text built from Run inlines is not reflected in .Text; read the runs.
+        $runs = @($Root.Inlines | Where-Object { $_ -is [System.Windows.Documents.Run] } | ForEach-Object { $_.Text })
+        if ($runs.Count) { $runs -join '' } else { $Root.Text }
+    }
     foreach ($c in [System.Windows.LogicalTreeHelper]::GetChildren($Root)) { Get-LogicalText $c -Images:$Images }
 }
 
