@@ -64,6 +64,8 @@ Root allowlist (enforced by `scripts/check_layout.py` in CI): `README.md`, `AGEN
 - Objects from `New-Object` stored into an `object`-typed slot (for example `ResourceDictionary`) stay wrapped in a PSObject; WPF then sees text. Store `$x.PSObject.BaseObject`.
 - A method that returns a value (for example `Dispatcher.Invoke`) inside a callback adds that value to the calling function's output. Discard it with `[void]` or `$null =`.
 
+- In an event handler, read the sender from `param($src, $e)`, never from `$this`: handlers created by the same line of code all acted on the first control (the 1.1.0 "Copied" bug). The window test raises real events on a control that is not the first of its kind.
+
 ## Branches
 
 Never commit to `main` (the one exception was the bootstrap commit that created the empty repository's `main`). Use `feat/`, `fix/`, `docs/`, `chore/`, `release/` branches and pull requests; merge only on green checks. `.github/workflows/delete-merged-branches.yml` deletes branches merged at their exact head (or fully contained in `main` and older than a day) on every push to `main`; it never touches `main`, protected branches or branches with open pull requests. Run it by hand with `dry_run` to preview.

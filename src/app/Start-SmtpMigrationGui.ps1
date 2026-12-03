@@ -1386,7 +1386,7 @@ function New-DomainChip([string]$Text, [string]$Badge) {
     $chip.ToolTip = 'Click to copy'
     $chip.Cursor = [System.Windows.Input.Cursors]::Hand
     $box.Cursor = [System.Windows.Input.Cursors]::Hand
-    $chip.Add_PreviewMouseLeftButtonUp({ Invoke-DomainChipCopy $this })
+    $chip.Add_PreviewMouseLeftButtonUp({ param($src, $e); Invoke-DomainChipCopy $src })
     return $chip
 }
 
@@ -1404,8 +1404,9 @@ function Invoke-DomainChipCopy($Chip) {
     $timer.Interval = [TimeSpan]::FromMilliseconds(1500)
     $timer.Tag = @{ Chip = $Chip; Label = $label; Value = $value }
     $timer.Add_Tick({
-            $this.Stop()
-            $t = $this.Tag
+            param($src, $e)
+            $src.Stop()
+            $t = $src.Tag
             $t.Label.Text = [string]$t.Value
             $t.Label.Tag = $null
             $t.Label.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'B.Text')
@@ -1451,7 +1452,7 @@ function Add-DomainInfoRow([string]$Label, [object[]]$Chips, [string]$CopyText, 
         $btn.VerticalAlignment = 'Top'
         $btn.ToolTip = "Copy $($Label.ToLowerInvariant())"
         $btn.Tag = @{ Text = $CopyText; What = $Label.ToLowerInvariant() }
-        $btn.Add_Click({ Copy-TextToClipboard $this.Tag.Text $this.Tag.What })
+        $btn.Add_Click({ param($src, $e); Copy-TextToClipboard $src.Tag.Text $src.Tag.What })
         [System.Windows.Controls.Grid]::SetRow($btn, $row)
         [System.Windows.Controls.Grid]::SetColumn($btn, 2)
         [void]$grid.Children.Add($btn)
@@ -2296,6 +2297,26 @@ function Invoke-SmokeAndScreenshots {
             $log.Add("Send notices: $($sendTexts.Count) text(s); unconfirmed refused $refused; demo run $(@($mailed | Where-Object { $_.Result -eq 'DEMO' }).Count) of $($mailed.Count); second run already sent $(@($mailedAgain | Where-Object { $_.Result -eq 'ALREADY SENT' }).Count). Log saved: $($savedLog.Length) char(s); rows as text: $(@($tabText -split "`r`n").Count) line(s)")
             if ($sendTexts -notcontains '4.  Confirm and send' -or -not $refused -or $mailed.Count -lt 3 -or @($mailed | Where-Object { $_.Result -ne 'DEMO' }).Count -or @($mailedAgain | Where-Object { $_.Result -ne 'ALREADY SENT' }).Count -or $savedLog -notmatch 'Ready\.' -or @($tabText -split "`r`n").Count -ne (@($state.Preflight.Plan).Count + 1)) { $ok = $false; $log.Add('Sending notices, saving the log or copying rows did not work as expected.') }
 
+            # Senders: every handler must act on the control that raised the event, not the first one made.
+            $chips = @($ui.DomainInfoGrid.Children | Where-Object { $_ -is [System.Windows.Controls.WrapPanel] } | ForEach-Object { $_.Children } | Where-Object { $_ -is [System.Windows.Controls.Border] -and $_.Tag })
+            $lastChip = $chips[$chips.Count - 1]
+            $up = New-Object System.Windows.Input.MouseButtonEventArgs([System.Windows.Input.Mouse]::PrimaryDevice, 0, [System.Windows.Input.MouseButton]::Left)
+            $up.RoutedEvent = [System.Windows.UIElement]::PreviewMouseLeftButtonUpEvent
+            $lastChip.RaiseEvent($up)
+            $shown = @($chips | Where-Object { [string]$_.Child.Children[0].Text -match 'Copied$' })
+            $rightChip = ($shown.Count -eq 1 -and [object]::ReferenceEquals($shown[0], $lastChip))
+            $clickNow = New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)
+            Set-ConfirmStyle 'Tick'
+            $ui.RollbackTick.IsChecked = $true; $ui.RollbackTick.RaiseEvent($clickNow)
+            $rightBox = ($ui.RollbackConfirmBox.Text -ceq 'ROLLBACK' -and $ui.ApplyConfirmBox.Text -eq '' -and $ui.MbxConfirmBox.Text -eq '' -and $ui.ApproveConfirmBox.Text -eq '')
+            $ui.RollbackConfirmBox.Text = ''
+            Set-ConfirmStyle 'Typed'
+            $lastCount = $ui.SummaryChips.Children[$ui.SummaryChips.Children.Count - 1]
+            $lastCount.RaiseEvent($clickNow)
+            $rightFilter = ([string]$ui.FilterBox.SelectedItem.Content -eq [string]$lastCount.Tag)
+            $log.Add("Senders: $($chips.Count) domain chip(s), the clicked one shows Copied $rightChip; Undo tick fills only the Undo word $rightBox; last count filter $rightFilter (filter '$($ui.FilterBox.SelectedItem.Content)', tag '$($lastCount.Tag)')")
+            if (-not ($rightChip -and $rightBox -and $rightFilter)) { $ok = $false; $log.Add('A handler acted on the wrong control.') }
+
             $chipNow = New-DomainChip 'old.example.com' '3'
             Invoke-DomainChipCopy $chipNow
             $chipText = [string]$chipNow.Child.Children[0].Text
@@ -2620,7 +2641,8 @@ function Show-SummaryChips([object[]]$Chips) {
         [void]$panel.Children.Add($text)
         $btn.Content = $panel
         $btn.Add_Click({
-                $want = [string]$this.Tag
+                param($src, $e)
+                $want = [string]$src.Tag
                 foreach ($item in $ui.FilterBox.Items) { if ([string]$item.Content -eq $want) { $ui.FilterBox.SelectedItem = $item } }
             })
         [void]$ui.SummaryChips.Children.Add($btn)
@@ -3548,7 +3570,8 @@ if ($SmokeTest) {
             $fallback = New-Object System.Windows.Threading.DispatcherTimer
             $fallback.Interval = [TimeSpan]::FromSeconds(20)
             $fallback.Add_Tick({
-                    $this.Stop()
+                    param($src, $e)
+                    $src.Stop()
                     if (-not $script:SmokeStarted) {
                         $script:SmokeStarted = $true
                         Write-Log 'The window loaded but did not report a first render within 20 s; running the checks off-screen.'

@@ -3,6 +3,10 @@
 # comparison, the report builder, Entra Connect detection and tick-box confirmations.
 # Windows PowerShell 3.0 compatible. Nothing in this file writes to a directory.
 #
+# Event handlers read their sender from param($src, $e), never from the automatic 'this'
+# variable: with it, every handler made by the same line of code acted on the first control
+# (the 1.1.0 'Copied' bug).
+#
 # PowerShell variable names are not case-sensitive: never name a local like a parameter
 # ($Label / $label), or the parameter is overwritten.
 
@@ -191,7 +195,8 @@ function Show-HelpGuide {
         $b.Margin = '0,0,0,2'
         $b.Tag = [string]$t.Key
         $b.Add_Click({
-                $viewer.Content = New-HelpTopicView -Topic (Get-HelpTopic -Key ([string]$this.Tag))
+                param($src, $e)
+                $viewer.Content = New-HelpTopicView -Topic (Get-HelpTopic -Key ([string]$src.Tag))
                 $viewer.ScrollToTop()
             })
         [void]$menu.Children.Add($b)
@@ -264,7 +269,7 @@ function Show-FixDialog {
         $copy.Content = 'Copy'
         $copy.Style = $window.FindResource('Quiet')
         $copy.Tag = [string]$g.Reason
-        $copy.Add_Click({ Copy-TextToClipboard ([string]$this.Tag) 'the reason' })
+        $copy.Add_Click({ param($src, $e); Copy-TextToClipboard ([string]$src.Tag) 'the reason' })
         [System.Windows.Controls.DockPanel]::SetDock($copy, 'Right')
         [void]$head.Children.Add($copy)
         [void]$head.Children.Add((New-GuiText -Value 'Full reason' -Weight 'SemiBold' -Space '0,6,0,4'))
@@ -564,7 +569,7 @@ function Show-RowsDialog {
     if ($ReportName) {
         $rep = New-DialogButton 'Build a report...'
         $rep.Tag = $ReportName
-        $rep.Add_Click({ Show-ReportBuilder -Preferred ([string]$this.Tag) })
+        $rep.Add_Click({ param($src, $e); Show-ReportBuilder -Preferred ([string]$src.Tag) })
         [void]$buttons.Children.Add($rep)
     }
     $copyAll = New-DialogButton 'Copy all'
@@ -665,20 +670,23 @@ function Initialize-ConfirmTicks {
         $tickBox = $ui[$p.Tick]
         $tickBox.Tag = $p
         $tickBox.Add_Click({
-                $pair = $this.Tag
-                $ui[$pair.Box].Text = $(if ($this.IsChecked) { [string]$pair.Word } else { '' })
+                param($src, $e)
+                $pair = $src.Tag
+                $ui[$pair.Box].Text = $(if ($src.IsChecked) { [string]$pair.Word } else { '' })
             })
         $wordBox = $ui[$p.Box]
         $wordBox.Tag = $p
         # When the app clears the word (after a run, or when the list changes), the tick clears too.
         $wordBox.Add_TextChanged({
-                $pair = $this.Tag
-                if ($this.Text -cne [string]$pair.Word -and $ui[$pair.Tick].IsChecked) { $ui[$pair.Tick].IsChecked = $false }
+                param($src, $e)
+                $pair = $src.Tag
+                if ($src.Text -cne [string]$pair.Word -and $ui[$pair.Tick].IsChecked) { $ui[$pair.Tick].IsChecked = $false }
             })
         $wordBox.Add_IsEnabledChanged({
-                $pair = $this.Tag
-                $ui[$pair.Tick].IsEnabled = [bool]$this.IsEnabled
-                if (-not $this.IsEnabled -and $ui[$pair.Tick].IsChecked) { $ui[$pair.Tick].IsChecked = $false; $this.Text = '' }
+                param($src, $e)
+                $pair = $src.Tag
+                $ui[$pair.Tick].IsEnabled = [bool]$src.IsEnabled
+                if (-not $src.IsEnabled -and $ui[$pair.Tick].IsChecked) { $ui[$pair.Tick].IsChecked = $false; $src.Text = '' }
             })
     }
 }
@@ -950,7 +958,7 @@ function Show-SendNotices {
     $d.Tag = $run
     $d.Add_Closing({
             param($from, $e)
-            if ($this.Tag -and $this.Tag.Sending) { $e.Cancel = $true }
+            if ($from.Tag -and $from.Tag.Sending) { $e.Cancel = $true }
         })
 
     $d.Content = $scroll
@@ -1006,7 +1014,7 @@ function Initialize-GuiExtras {
     # Help: the header button, every "?" button (its Tag is the topic) and Settings.
     $ui.GuideButton.Add_Click({ Show-HelpGuide -Key 'welcome' })
     foreach ($name in @($script:XamlNames | Where-Object { $_ -like 'HelpTip*' })) {
-        $ui[$name].Add_Click({ Show-HelpGuide -Key ([string]$this.Tag) })
+        $ui[$name].Add_Click({ param($src, $e); Show-HelpGuide -Key ([string]$src.Tag) })
     }
     $ui.OpenGuideButton.Add_Click({ Show-HelpGuide -Key 'welcome' })
 
