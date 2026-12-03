@@ -1560,6 +1560,8 @@ function Set-MigrateLayout {
         & $show $ui.SetupSizer (-not $collapsed)
         & $show $ui.PlanGrid $hasPlan
         & $show $ui.PlanActions $hasPlan
+        # The coloured counts belong to a list: without one they would only take a line of height.
+        & $show $ui.SummaryChips $hasPlan
         if ($hasPlan) { & $show $ui.NoPlanHint $false }
         if ($collapsed) { $ui.SetupSummaryText.Text = Get-SetupSummary }
         $listMin = $(if ($hasPlan) { 150 } else { 0 })
@@ -3129,9 +3131,18 @@ function Invoke-SmokeAndScreenshots {
             $fixCardTexts = @(Get-LogicalText $fixCard)
             $clipWas = $script:ClipboardHook
             $script:ClipboardHook = { param($t) $script:SmokeClip = $t }
-            $fixCopied = @()
-            foreach ($b in @($fixCard.Tag.Copies)) { $script:SmokeClip = ''; $b.RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent))); $fixCopied += [string]$script:SmokeClip }
-            $script:SmokeClip = ''; $fixCard.Tag.CopyCard.RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent))); $fixWhole = [string]$script:SmokeClip
+            $fixCopied = New-Object System.Collections.Generic.List[string]
+            for ($fi = 0; $fi -lt $fixCard.Tag.Copies.Count; $fi++) {
+                $script:SmokeClip = ''
+                $fixButton = [System.Windows.Controls.Button]$fixCard.Tag.Copies[$fi]
+                $fixClick = New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent)
+                $fixButton.RaiseEvent($fixClick)
+                $fixCopied.Add([string]$script:SmokeClip)
+            }
+            $script:SmokeClip = ''
+            $fixClick = New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent)
+            ([System.Windows.Controls.Button]$fixCard.Tag.CopyCard).RaiseEvent($fixClick)
+            $fixWhole = [string]$script:SmokeClip
             $script:ClipboardHook = $clipWas
             $fixCardOk = ($fixCardTexts -contains 'External Ben' -and $fixCardTexts -contains 'Logon name' -and $fixCardTexts -contains 'Email' -and $fixCardTexts -notcontains 'Sign-in name' -and $fixCopied.Count -eq 2 -and
                 $fixCopied -contains 'contact-bw' -and $fixCopied -contains 'ben.walker@new.example.gov' -and $fixWhole -match 'Logon name: contact-bw' -and $fixWhole -match 'Email: ben\.walker@new\.example\.gov' -and $null -ne $fixCard.Tag.Use)
