@@ -4,7 +4,7 @@ Current state for whoever continues this app. Read [AGENTS.md](AGENTS.md) first.
 
 ## Current version
 
-- `VERSION`: **1.1.1**. Published, all signed, 2026-12-03: [1.0.0](https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/v1.0.0), [1.0.1](https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/v1.0.1) and [1.1.0](https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/v1.1.0) (release run 47112695469 at 64c479c, asset SHA-256 `7f5ae49a...a6e6` matches the published digest).
+- `VERSION`: **1.1.2** (opens in front; publishing when pull request 9 merges). 1.1.1 is published (SHA-256 `587d89a9...6a9a`). Published, all signed, 2026-12-03: [1.0.0](https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/v1.0.0), [1.0.1](https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/v1.0.1) and [1.1.0](https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/v1.1.0) (release run 47112695469 at 64c479c, asset SHA-256 `7f5ae49a...a6e6` matches the published digest).
 - Repository: https://github.com/TechSavage1989/SMTP-Migration-Utility (public; source and releases in the same repository).
 - Update feed: GitHub `releases/latest` of that repository, asset `SmtpMigrationUtility.exe` plus `SmtpMigrationUtility.exe.sha256`.
 - The PowerShell module inside is `SmtpMigration` 3.1.0 (the earlier folder-based v3 tool, now embedded).
@@ -57,6 +57,7 @@ python scripts/check_layout.py; python scripts/check_layout.py --self-test
 | Signed release 1.0.1 | `release.yml` | Passed 2026-12-03, run 47105867893 at f15ecb6: signed via OIDC, asset SHA-256 `cf9e6398...a6ff` matches the published digest |
 | 1.1.0 (guide, How to fix, Microsoft 365 comparison, report builder, sync server detection, tick-box confirmations): `tests/Guidance.Tests.ps1` and the new window checks | Hosted CI `windows-latest` | Passed 2026-12-03 at fb976a1 (pull request 7): 141 Pester tests, self-test, package test and every real-window check. Sending through Microsoft 365 and Outlook drafts are covered with simulated sending only; neither has run against a real tenant or a real Outlook |
 | 1.1.1 (taskbar identity, compact update notice, handlers act on the clicked control) | Hosted CI `windows-latest` | Passed 2026-12-03 at c790c71 (pull request 8), including real events raised on the last domain chip, the Undo tick box and the last count filter. What the taskbar draws needs a look on a real desktop |
+| 1.1.2 (window opens in front: `Show-WindowInFront` at first render, launcher passes on the foreground right) | Hosted CI `windows-latest` | The window test covers the app with another window and checks it is raised above it. Reported on a real six-monitor desktop: 1.1.1 opened behind other windows; needs the owner's confirmation on that desktop |
 
 Never re-run a row above on unchanged files; add a row when something new is verified.
 

@@ -87,6 +87,7 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
 # app and use the window's icon.
 $script:AppUserModelId = 'TechSavage.SmtpMigrationUtility'
 $script:AppUserModelIdSet = $false
+$script:ShownInFront = $false
 try {
     if (-not ('SmtpMigrationUtility.Shell' -as [type])) {
         Add-Type -Namespace SmtpMigrationUtility -Name Shell -MemberDefinition @"
@@ -94,6 +95,10 @@ try {
 public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
 [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
 public static extern int GetCurrentProcessExplicitAppUserModelID(out System.IntPtr appId);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern System.IntPtr GetWindow(System.IntPtr hWnd, uint uCmd);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool SetForegroundWindow(System.IntPtr hWnd);
 "@
     }
     $script:AppUserModelIdSet = ([SmtpMigrationUtility.Shell]::SetCurrentProcessExplicitAppUserModelID($script:AppUserModelId) -eq 0)
@@ -2154,6 +2159,38 @@ function Save-WindowImage {
     try { $enc.Save($fs) } finally { $fs.Close() }
 }
 
+function Get-WindowHandle {
+    param($Target)
+    return (New-Object System.Windows.Interop.WindowInteropHelper($Target)).Handle
+}
+
+function Test-WindowAbove {
+    # True when window $Upper is above window $Lower in the desktop's stacking order.
+    param($Upper, $Lower)
+    $want = Get-WindowHandle $Upper
+    $h = Get-WindowHandle $Lower
+    for ($i = 0; $i -lt 5000 -and $h -ne [IntPtr]::Zero; $i++) {
+        $h = [SmtpMigrationUtility.Shell]::GetWindow($h, 3)   # GW_HWNDPREV: the next window up
+        if ($h -eq $want) { return $true }
+    }
+    return $false
+}
+
+function Show-WindowInFront {
+    # Windows may refuse to give a newly started program the foreground, and the window then
+    # opens behind whatever is on screen (1.1.1 did this). Making it topmost for a moment
+    # raises it above the other windows whether or not Windows also gives it the focus.
+    try {
+        if ($window.WindowState -eq 'Minimized') { $window.WindowState = 'Normal' }
+        $window.Topmost = $true
+        $window.Topmost = $false
+        [void]$window.Activate()
+        try { [void][SmtpMigrationUtility.Shell]::SetForegroundWindow((Get-WindowHandle $window)) } catch { }
+        $script:ShownInFront = $true
+    }
+    catch { Write-Log "Bring to front: $($_.Exception.Message)" }
+}
+
 function Invoke-SmokeAndScreenshots {
     $log = New-Object System.Collections.Generic.List[string]
     $ok = $true
@@ -2171,6 +2208,25 @@ function Invoke-SmokeAndScreenshots {
         catch { $log.Add("Taskbar identity check failed: $($_.Exception.Message)") }
         $log.Add("Taskbar identity: '$idNow' (set: $script:AppUserModelIdSet)")
         if ($idNow -ne $script:AppUserModelId) { $ok = $false; $log.Add('The taskbar identity was not set, so the taskbar would show the PowerShell icon.') }
+        # Opening in front: put another window on top of this one, as a busy desktop would,
+        # then check that the start-up step raises the app above it again.
+        if (-not $script:ShownInFront) { $ok = $false; $log.Add('The window was not brought to the front at startup.') }
+        $cover = New-Object System.Windows.Window
+        $cover.Title = 'Cover'; $cover.WindowStyle = 'ToolWindow'; $cover.ShowInTaskbar = $false
+        $cover.WindowStartupLocation = 'Manual'
+        $cover.Left = $window.Left + 40; $cover.Top = $window.Top + 40; $cover.Width = 320; $cover.Height = 200
+        try {
+            $cover.Show()
+            $cover.Topmost = $true; $cover.Topmost = $false
+            $covered = Test-WindowAbove $cover $window
+            Show-WindowInFront
+            $front = Test-WindowAbove $window $cover
+            $log.Add("In front: covered first $covered, raised above the other window $front, active $($window.IsActive), topmost $($window.Topmost), state $($window.WindowState)")
+            if (-not $covered) { $ok = $false; $log.Add('The test could not put another window on top, so opening in front was not proven.') }
+            if (-not $front) { $ok = $false; $log.Add('The app window stayed behind another window.') }
+            if ($window.Topmost) { $ok = $false; $log.Add('The app window was left always-on-top.') }
+        }
+        finally { $cover.Close() }
         # The demo directory: run a real check so the screenshots show real output.
         $ui.DemoModeBox.IsChecked = $true
         Set-DemoMode $true
@@ -3507,6 +3563,7 @@ $schedule.Add_Tick({ Start-AppUpdateCheck -Reason Timer })
 
 $window.Add_ContentRendered({
         Set-ResponsiveLayout
+        Show-WindowInFront
         # Tell an update helper that this version opened its window.
         try {
             $dir = Join-Path $DataRoot 'update'
