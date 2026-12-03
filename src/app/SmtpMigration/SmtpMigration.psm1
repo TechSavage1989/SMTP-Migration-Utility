@@ -1994,7 +1994,7 @@ Export-ModuleMember -Function @(
     'New-SmtpMigrationOutlookDrafts',
     'Get-SmtpMigrationMailSender', 'Install-SmtpMigrationMailModule', 'Connect-SmtpMigrationMailSender', 'Disconnect-SmtpMigrationMailSender',
     'Get-SmtpMigrationFakeSentMail', 'Get-SmtpMigrationNoticeSendLog', 'Send-SmtpMigrationNoticeTest', 'Send-SmtpMigrationUserNotices',
-    'Get-SmtpMigrationUserNoticeText', 'Format-SmtpMigrationNoticeDate', 'Get-SmtpMigrationRunHistory', 'Remove-SmtpMigrationRun',
+    'Get-SmtpMigrationUserNoticeText', 'Format-SmtpMigrationNoticeDate', 'Format-SmtpMigrationTimeLeft', 'Get-SmtpMigrationRunHistory', 'Remove-SmtpMigrationRun',
     'Get-SmtpMigrationDomainSignIn', 'Get-SmtpMigrationSignInWarnings', 'Test-SmtpMigrationCloudSync',
     'Invoke-SmtpMigrationDeltaSync',
     'Connect-SmtpMigrationExchangeServer',

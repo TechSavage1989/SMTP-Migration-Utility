@@ -795,6 +795,20 @@ function Invoke-Reconciliation {
 # Entra Connect server detection
 # -----------------------------------------------------------------------------
 
+$script:KeepAwake = $false
+
+function Set-KeepAwake {
+    # Stops Windows from going to sleep while a long job (sending notices) runs. The screen may
+    # still turn off. Always switched off again when the job ends.
+    param([bool]$On)
+    try {
+        # ES_CONTINUOUS (0x80000000), with ES_SYSTEM_REQUIRED (0x1) while on.
+        [void][SmtpMigrationUtility.Shell]::SetThreadExecutionState($(if ($On) { [uint32]2147483649 } else { [uint32]2147483648 }))
+        $script:KeepAwake = $On
+    }
+    catch { Write-Log "Keep awake: $($_.Exception.Message)" }
+}
+
 function Invoke-SyncServerDetection {
     # Fills the sync server box. With several servers, the first is used and all are listed.
     $found = @(Find-SmtpMigrationSyncServer)
@@ -1207,6 +1221,12 @@ function Show-SendNotices {
     $stop = New-Object System.Windows.Controls.Button; $stop.Content = 'Stop'; $stop.IsEnabled = $false
     foreach ($c in @($confirmLabel, $confirmBox, $confirmTick, $send, $stop)) { [void]$confirmRow.Children.Add($c) }
     [void]$root.Children.Add($confirmRow)
+    $stayOpen = New-GuiText -Value 'Keep this window open and the computer on until sending has finished: the app sends each message itself, one at a time. It keeps the computer awake while it sends. If sending is interrupted, confirm and send again; the send log makes sure nobody is mailed twice.' -Brush 'B.Amber' -Space '0,10,0,0'
+    $stayOpen.Name = 'SendStayOpen'
+    [void]$root.Children.Add($stayOpen)
+    $sendBar = New-Object System.Windows.Controls.ProgressBar
+    $sendBar.Name = 'SendProgress'; $sendBar.Minimum = 0; $sendBar.Maximum = 100; $sendBar.Height = 8; $sendBar.Margin = '0,10,0,0'; $sendBar.Visibility = 'Collapsed'
+    [void]$root.Children.Add($sendBar)
     $progressText = New-GuiText -Value '' -Brush 'B.Muted' -Space '0,8,0,0'
     [void]$root.Children.Add($progressText)
 
@@ -1274,16 +1294,26 @@ function Show-SendNotices {
             if ($run.Sending -or $confirmBox.Text -cne 'SEND') { return }
             $from = $fromBox.Text.Trim()
             $fromText = $(if ($from) { $from } else { (Get-SmtpMigrationMailSender).Account })
-            $ask = "Send the notices now from ${fromText}?`n`nPeople who already got theirs (per the send log) are skipped. This cannot be undone: a sent email cannot be recalled."
+            $ask = "Send the notices now from ${fromText}?`n`nPeople who already got theirs (per the send log) are skipped. This cannot be undone: a sent email cannot be recalled.`n`nKeep the app open and the computer on until it has finished. $($summary.Text)"
             if ($state.Demo) { $ask = 'Demo mode: run through sending now? Nothing is sent.' }
             if (-not (Confirm-Action -Text $ask -Title 'Send the notices?' -OkText $(if ($state.Demo) { 'Run through sending' } else { "Send $($people.Count) notice(s)" }) -Danger:(-not $state.Demo) -Badge $(if ($state.Demo) { 'DEMO' } else { '' }) -Owner $d)) { return }
             $run.Sending = $true; $run.Stop = $false
             & $refresh
+            $run.Started = Get-Date
+            $sendBar.Value = 0; $sendBar.Visibility = 'Visible'
+            Set-KeepAwake $true
             try {
                 $word = $confirmBox.Text
                 $made = @(Send-SmtpMigrationUserNotices -Rows @($Rows) -Confirmation $word -LogPath $logPath -SendTo (& $sendToName) -From $from `
                         -ChangeDate $Options.ChangeDate -Organization $Options.Organization -Contact $Options.Contact `
-                        -OnProgress { param($i, $total, $text) $progressText.Text = "$i of $total  $text"; Update-Ui } -OnIdle { Update-Ui } -ShouldStop { [bool]$run.Stop })
+                        -OnProgress {
+                            param($i, $total, $text)
+                            $leftText = Format-SmtpMigrationTimeLeft -Done ($i - 1) -Total $total -ElapsedSeconds ((Get-Date) - $run.Started).TotalSeconds
+                            if ($total -gt 0) { $sendBar.Value = [Math]::Round(100.0 * ($i - 1) / $total) }
+                            $progressText.Text = "$i of $total  $text$(if ($leftText) { "  ($leftText)" })"
+                            Update-Ui
+                        } -OnIdle { Update-Ui } -ShouldStop { [bool]$run.Stop })
+                $sendBar.Value = 100
                 $run.Rows = $made
                 $sent = @($made | Where-Object { @('SENT', 'DEMO') -contains $_.Result }).Count
                 $failed = @($made | Where-Object { $_.Result -eq 'FAILED' }).Count
@@ -1295,17 +1325,22 @@ function Show-SendNotices {
                 $results.ItemsSource = $made; $results.Visibility = 'Visible'; $copy.IsEnabled = $true
             }
             catch { Show-Error "Sending stopped: $($_.Exception.Message)" }
-            finally { $run.Sending = $false; $confirmBox.Text = ''; $confirmTick.IsChecked = $false; & $refresh }
+            finally { Set-KeepAwake $false; $run.Sending = $false; $confirmBox.Text = ''; $confirmTick.IsChecked = $false; & $refresh }
         })
     $copy.Add_Click({ Copy-TextToClipboard (ConvertTo-TabText $run.Rows) 'the results' })
     $openLog.Add_Click({ try { Start-Process -FilePath $logPath } catch { Show-Error "Could not open the send log: $($_.Exception.Message)" } })
     $close.Add_Click({ $d.Close() })
     # The window cannot be closed in the middle of a send (its state travels in Tag, so this
     # handler also works after this function has returned).
+    $run.Note = $stayOpen
     $d.Tag = $run
     $d.Add_Closing({
             param($from, $e)
-            if ($from.Tag -and $from.Tag.Sending) { $e.Cancel = $true }
+            if ($from.Tag -and $from.Tag.Sending) {
+                $e.Cancel = $true
+                # Say why: closing now would stop the send part-way.
+                try { $from.Tag.Note.Text = 'Still sending: this window stays open until it has finished. To end early, click Stop; it finishes the current message, and you can send the rest later without mailing anyone twice.'; $from.Tag.Note.FontWeight = 'SemiBold' } catch { }
+            }
         })
 
     $d.Content = $scroll
@@ -1317,6 +1352,89 @@ function Show-SendNotices {
 # -----------------------------------------------------------------------------
 # Lists: clicking a row that is already selected deselects it
 # -----------------------------------------------------------------------------
+
+function Get-NamesSummary {
+    # "12 name(s), 1 note line" for the list of typed names (lines starting with # are notes).
+    param([string]$Text)
+    $lines = @(([string]$Text -split "`r?`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $notes = @($lines | Where-Object { $_.StartsWith('#') }).Count
+    $names = $lines.Count - $notes
+    $summary = "$names name(s)"
+    if ($notes) { $summary += ", $notes note line(s) starting with #" }
+    return $summary
+}
+
+function Get-LineNumberText {
+    param([string]$Text)
+    $count = @(([string]$Text) -split "`n").Count
+    return ((1..([Math]::Max(1, $count))) -join "`r`n")
+}
+
+function Show-NamesEditor {
+    # The list of names in a large, resizable window with line numbers and a count.
+    # Returns the edited text on Done, nothing on Cancel. -NoShow returns the window (window test).
+    param([string]$Text, [switch]$NoShow)
+    $d = New-DialogWindow -Title 'Accounts to change' -Width 900 -Height 640
+    $d.ResizeMode = 'CanResizeWithGrip'
+    $dock = New-Object System.Windows.Controls.DockPanel
+    $dock.Margin = '16'
+    $top = New-Object System.Windows.Controls.StackPanel
+    [System.Windows.Controls.DockPanel]::SetDock($top, 'Top')
+    [void]$top.Children.Add((New-GuiText -Value 'Accounts to change' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
+    [void]$top.Children.Add((New-GuiText -Value 'One per line: logon name, display name, group name or email address. Lines starting with # are notes and are ignored. Paste from Excel or a text file.' -Brush 'B.Muted' -Space '0,0,0,10'))
+    $bottom = New-Object System.Windows.Controls.DockPanel
+    $bottom.Margin = '0,12,0,0'
+    [System.Windows.Controls.DockPanel]::SetDock($bottom, 'Bottom')
+    $buttons = New-Object System.Windows.Controls.StackPanel
+    $buttons.Orientation = 'Horizontal'
+    [System.Windows.Controls.DockPanel]::SetDock($buttons, 'Right')
+    $cancel = New-DialogButton 'Cancel'
+    $done = New-DialogButton 'Done' -Primary
+    [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($done)
+    $count = New-GuiText -Value (Get-NamesSummary $Text) -Weight 'SemiBold'
+    $count.VerticalAlignment = 'Center'
+    [void]$bottom.Children.Add($buttons); [void]$bottom.Children.Add($count)
+
+    $body = New-Object System.Windows.Controls.DockPanel
+    $numbers = New-Object System.Windows.Controls.TextBox
+    $numbers.IsReadOnly = $true; $numbers.Focusable = $false; $numbers.IsTabStop = $false
+    $numbers.FontFamily = 'Consolas'; $numbers.FontSize = 13
+    $numbers.MinWidth = 44; $numbers.TextAlignment = 'Right'
+    $numbers.VerticalContentAlignment = 'Top'
+    $numbers.VerticalScrollBarVisibility = 'Hidden'; $numbers.HorizontalScrollBarVisibility = 'Hidden'
+    $numbers.BorderThickness = '0'; $numbers.Margin = '0,1,4,18'
+    $numbers.Background = [System.Windows.Media.Brushes]::Transparent
+    $numbers.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'B.Muted')
+    $numbers.Text = Get-LineNumberText $Text
+    [System.Windows.Controls.DockPanel]::SetDock($numbers, 'Left')
+    $box = New-Object System.Windows.Controls.TextBox
+    $box.AcceptsReturn = $true; $box.AcceptsTab = $false
+    $box.FontFamily = 'Consolas'; $box.FontSize = 13
+    $box.TextWrapping = 'NoWrap'
+    $box.VerticalContentAlignment = 'Top'
+    $box.VerticalScrollBarVisibility = 'Visible'; $box.HorizontalScrollBarVisibility = 'Visible'
+    $box.Text = [string]$Text
+    [void]$body.Children.Add($numbers); [void]$body.Children.Add($box)
+
+    $d.Tag = @{ Box = $box; Numbers = $numbers; Count = $count; Result = $null }
+    $box.Add_TextChanged({
+            $d.Tag.Count.Text = Get-NamesSummary $d.Tag.Box.Text
+            $d.Tag.Numbers.Text = Get-LineNumberText $d.Tag.Box.Text
+        })
+    # The numbers follow the text as it scrolls.
+    $box.AddHandler([System.Windows.Controls.ScrollViewer]::ScrollChangedEvent, [System.Windows.Controls.ScrollChangedEventHandler] { param($src, $e) $d.Tag.Numbers.ScrollToVerticalOffset($e.VerticalOffset) })
+    $done.Add_Click({ $d.Tag.Result = [string]$d.Tag.Box.Text; $d.Close() })
+    $cancel.Add_Click({ $d.Close() })
+
+    [void]$dock.Children.Add($top)
+    [void]$dock.Children.Add($bottom)
+    [void]$dock.Children.Add($body)
+    $d.Content = $dock
+    if ($NoShow) { return $d }
+    $d.Add_ContentRendered({ [void]$d.Tag.Box.Focus(); $d.Tag.Box.CaretIndex = $d.Tag.Box.Text.Length })
+    [void]$d.ShowDialog()
+    return $d.Tag.Result
+}
 
 function Switch-RowSelection {
     # Returns $true when the click was used to deselect the row (the caller then marks the

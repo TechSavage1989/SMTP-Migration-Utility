@@ -228,3 +228,20 @@ function Send-SmtpMigrationUserNotices {
         if ($OnIdle) { & $OnIdle }
     }
 }
+
+
+function Format-SmtpMigrationTimeLeft {
+    <#
+    .SYNOPSIS
+        "about 12 minutes left" for a long job, from how many items are done, how many there are
+        and how long it has taken so far. Empty until there is something to go on.
+    #>
+    param([int]$Done, [int]$Total, [double]$ElapsedSeconds)
+    if ($Total -le 0 -or $Done -le 0 -or $Done -ge $Total -or $ElapsedSeconds -le 0) { return '' }
+    $left = ($ElapsedSeconds / $Done) * ($Total - $Done)
+    if ($left -lt 50) { return 'less than a minute left' }
+    $minutes = [int][Math]::Ceiling($left / 60.0)
+    if ($minutes -lt 60) { return "about $minutes minute$(if ($minutes -ne 1) { 's' }) left" }
+    $hours = [int][Math]::Floor($minutes / 60); $rest = $minutes - ($hours * 60)
+    return "about $hours hour$(if ($hours -ne 1) { 's' })$(if ($rest) { " $rest min" }) left"
+}
