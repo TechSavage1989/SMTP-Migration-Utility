@@ -17,6 +17,8 @@
 
 <img src="docs/images/hero.png" width="900" alt="SMTP Migration Utility showing the Migrate page with sample accounts">
 
+<img src="docs/images/migrate-settings.png" width="900" alt="Steps 2 and 3 of the Migrate page before a check, at 1280 x 768">
+
 </div>
 
 ## Features
