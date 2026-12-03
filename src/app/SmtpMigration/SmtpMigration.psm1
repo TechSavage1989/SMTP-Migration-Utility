@@ -1952,6 +1952,7 @@ Export-ModuleMember -Function @(
     'Get-SmtpMigrationMailSender', 'Install-SmtpMigrationMailModule', 'Connect-SmtpMigrationMailSender', 'Disconnect-SmtpMigrationMailSender',
     'Get-SmtpMigrationFakeSentMail', 'Get-SmtpMigrationNoticeSendLog', 'Send-SmtpMigrationNoticeTest', 'Send-SmtpMigrationUserNotices',
     'Get-SmtpMigrationUserNoticeText', 'Format-SmtpMigrationNoticeDate', 'Get-SmtpMigrationRunHistory',
+    'Get-SmtpMigrationDomainSignIn', 'Get-SmtpMigrationSignInWarnings', 'Test-SmtpMigrationCloudSync',
     'Invoke-SmtpMigrationDeltaSync',
     'Connect-SmtpMigrationExchangeServer',
     'Disconnect-SmtpMigrationExchangeServer',

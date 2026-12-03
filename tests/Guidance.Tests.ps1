@@ -410,3 +410,55 @@ Describe 'Past runs' {
         @(Get-SmtpMigrationRunHistory -Root '').Count | Should -Be 0
     }
 }
+
+Describe 'Sign-in safety (federated and unverified domains)' {
+    BeforeAll {
+        Connect-SmtpMigrationDemo | Out-Null
+        function Get-Warn { param($Old, $New, $Dir = 'AD', [bool]$Upn = $true, $Detail = '') @(Get-SmtpMigrationSignInWarnings -OldDomain 'old.example.com' -NewDomain 'new.example.org' -Directory $Dir -ChangesUpn $Upn -OldType $Old -NewType $New -NewDetail $Detail) }
+    }
+
+    It 'says nothing when both domains are managed' {
+        @(Get-Warn 'Managed' 'Managed').Count | Should -Be 0
+        @(Get-Warn 'Managed' 'Managed' -Upn $false).Count | Should -Be 0
+    }
+    It 'warns when sign-in names move to a domain that is not verified in Microsoft 365' {
+        $w = @(Get-Warn 'Managed' 'Unknown')
+        $w[0].Level | Should -Be 'Warning'
+        $w[0].Text | Should -Match 'onmicrosoft\.com'
+        @(Get-Warn 'Managed' 'Unknown' -Dir 'EXO')[0].Text | Should -Match 'not a verified domain'
+    }
+    It 'warns when sign-in names move to a federated domain and names the sign-in service' {
+        $w = @(Get-Warn 'Managed' 'Federated' -Detail 'sts.example.org')
+        $w[0].Level | Should -Be 'Warning'
+        $w[0].Text | Should -Match 'sts\.example\.org'
+        $w[0].Text | Should -Match 'pilot'
+        @(Get-Warn 'Federated' 'Federated').Count | Should -Be 2
+        @(Get-Warn 'Managed' 'Federated' -Dir 'EXO')[0].Text | Should -Match 'Cloud-only'
+    }
+    It 'warns when people move from federated to cloud sign-in' {
+        $w = @(Get-Warn 'Federated' 'Managed')
+        $w[0].Level | Should -Be 'Warning'
+        $w[0].Text | Should -Match 'password hash sync'
+    }
+    It 'only notes, and does not warn, when the domain could not be checked or only email changes' {
+        @(Get-Warn 'Managed' 'NotChecked')[0].Level | Should -Be 'Note'
+        $w = @(Get-Warn 'Federated' 'Federated' -Upn $false)
+        $w.Count | Should -Be 1
+        $w[0].Level | Should -Be 'Note'
+    }
+    It 'never goes online for the demo directory' {
+        (Get-SmtpMigrationDomainSignIn -Domain 'new.example.org').Type | Should -Be 'Managed'
+        (Get-SmtpMigrationDomainSignIn -Domain 'not a domain').Type | Should -Be 'NotChecked'
+        Test-SmtpMigrationCloudSync | Should -BeFalse
+    }
+    It 'reads the answer of the sign-in service' {
+        InModuleScope SmtpMigration {
+            $f = ConvertTo-MigDomainSignIn -Domain 'example.org' -Data ([pscustomobject]@{ NameSpaceType = 'Federated'; AuthURL = 'https://sts.example.org/adfs/ls/?x=1' })
+            $f.Type | Should -Be 'Federated'
+            $f.Detail | Should -Be 'sts.example.org'
+            (ConvertTo-MigDomainSignIn -Domain 'example.org' -Data ([pscustomobject]@{ NameSpaceType = 'Unknown' })).Type | Should -Be 'Unknown'
+            (ConvertTo-MigDomainSignIn -Domain 'example.org' -Data ([pscustomobject]@{ NameSpaceType = 'Odd' })).Type | Should -Be 'NotChecked'
+            (ConvertTo-MigDomainSignIn -Domain 'example.org' -Data $null).Type | Should -Be 'NotChecked'
+        }
+    }
+}

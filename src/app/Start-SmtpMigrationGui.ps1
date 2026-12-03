@@ -1053,6 +1053,7 @@ $state = @{
     RollbackResults = $null
     Runs = $null
     SyncServers     = $null
+    SignInWarnings  = @()
     NoticeOptions   = $null
     ThemeName    = 'Light'
     Closing      = $false
@@ -3024,6 +3025,7 @@ function Clear-Plan {
     $state.Reconciliation = $null
     $state.NoticeOptions = $null
     $state.Paths = $null
+    $state.SignInWarnings = @()
     $ui.ApplyConfirmBox.Text = ''
     $ui.SummaryText.Text = ''
     Show-Plan
@@ -3482,6 +3484,18 @@ $ui.PreflightButton.Add_Click({
             Write-Log "Check done: ready $($s.Ready), left out $($s.Excluded), skipped $($s.Skip), errors $($s.Errors). Nothing was changed."
             Write-Log "Backup and plan saved in $($paths.Folder)"
             Set-Status 'Check complete. Review the list (leave out any you do not want), then type APPLY.' 100
+
+            # Sign-in safety: is the new (or old) domain federated, or not verified in Microsoft 365?
+            $state.SignInWarnings = @()
+            if (-not $routing) {
+                try { $state.SignInWarnings = @(Get-SmtpMigrationSignInWarnings -OldDomain $old -NewDomain $new -Directory $dir -ChangesUpn ($upn -or $change -eq 'UpnOnly')) }
+                catch { Write-Log "Sign-in check: $($_.Exception.Message)" }
+                foreach ($w in @($state.SignInWarnings)) { Write-Log "$(([string]$w.Level).ToUpperInvariant()): $($w.Title). $($w.Text)" }
+                $serious = @($state.SignInWarnings | Where-Object { $_.Level -eq 'Warning' })
+                if ($serious.Count -gt 0) {
+                    Show-Message -Title 'Check sign-in before you apply' -Icon 'Warning' -Text ((@($serious | ForEach-Object { "$($_.Title)`n$($_.Text)" }) -join "`n`n") + "`n`nNothing was changed. This is also shown again when you apply.")
+                }
+            }
         }
     })
 
@@ -3630,6 +3644,8 @@ $ui.ApplyButton.Add_Click({
         $readyCount = @($state.Preflight.Plan | Where-Object { $_.Status -eq 'READY' }).Count
         $where = if ($state.Demo) { 'the DEMO data' } elseif ((Get-Directory) -eq 'EXO') { "Exchange Online ($((Get-SmtpMigrationConnection).Organization))" } else { "Active Directory ($((Get-SmtpMigrationConnection).AdServer))" }
         $ask = "These $readyCount account(s) will be changed in $where. Each one is checked again just before it is changed and verified afterwards. You can undo the run from the backup."
+        $signIn = @($state.SignInWarnings | Where-Object { $_ -and $_.Level -eq 'Warning' })
+        if ($signIn.Count -gt 0) { $ask += "`n`nSIGN-IN WARNING: " + (@($signIn | ForEach-Object { $_.Text }) -join "`n`n") }
         if (-not (Confirm-Action -Text $ask -Title "Change $readyCount account(s)?" -OkText "Change $readyCount account(s)" -Rows @(Get-ChangePreviewRows) -Path $state.Paths.BackupJson -Badge $(if ($state.Demo) { 'DEMO' } else { '' }))) {
             Write-Log 'Apply cancelled. Nothing was changed.'
             return

@@ -799,6 +799,11 @@ function Invoke-SyncServerDetection {
     # Fills the sync server box. With several servers, the first is used and all are listed.
     $found = @(Find-SmtpMigrationSyncServer)
     $state.SyncServers = $found
+    if ($found.Count -eq 0 -and (Test-SmtpMigrationCloudSync)) {
+        Write-Log 'This forest uses Microsoft Entra Cloud Sync (its provisioning agent account was found). Cloud Sync syncs on its own every few minutes; there is no delta sync to run.'
+        Set-Status 'Entra Cloud Sync found: it syncs on its own every few minutes, so there is nothing to run here.' 100
+        return $found
+    }
     if ($found.Count -eq 0) {
         Write-Log 'No Entra Connect server was found (no MSOL_ or AAD_ sync account names one, and the sync service is not on this computer).'
         Set-Status 'No Entra Connect server found. Type its name, or leave blank to wait for the next automatic sync.' 0
