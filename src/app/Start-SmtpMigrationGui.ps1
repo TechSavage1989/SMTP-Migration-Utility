@@ -669,11 +669,11 @@ catch { }
                 <StackPanel>
                   <DockPanel Margin="0,0,0,6">
                     <Button x:Name="HelpTipAccounts" Tag="accounts" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                    <Button x:Name="BatchesButton" DockPanel.Dock="Right" Content="Batches..." Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Saved batches: choose one and check it, see which are done, run the next one or run failures again. Make batches with 'Save batch files...' under the list after a check."/>
                     <TextBlock Style="{StaticResource Step}" Text="STEP 3" VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <TextBlock Style="{StaticResource CardTitle}" Text="Which accounts" VerticalAlignment="Center" Margin="0"/>
                   </DockPanel>
                   <DockPanel>
-                    <Button x:Name="BatchesButton" DockPanel.Dock="Right" Content="Batches..." Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Saved batches: choose one and check it, see which are done, run the next one or run failures again. Make batches with 'Save batch files...' under the list after a check."/>
                     <Button x:Name="NamesExpandButton" DockPanel.Dock="Right" Content="Expand..." Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Opens the list in a large window with line numbers and a count. You can also drag the handle under the box to make it taller."/>
                     <WrapPanel>
                       <RadioButton GroupName="Source" x:Name="UseCsvRadio" Content="From a CSV list" IsChecked="True"/>
