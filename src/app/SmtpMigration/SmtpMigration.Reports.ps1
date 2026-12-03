@@ -889,8 +889,12 @@ function Export-SmtpMigrationReport {
 
     $adReports = @('AdMailAccounts', 'AdGroupMembers', 'NameLookup')
     if ($adReports -contains $Report) { $Source = 'AD' }
+    elseif (@('SyncStatus', 'MailboxMoves') -contains $Report) {
+        # Exchange Online only: use it unless another source was asked for explicitly.
+        if ($PSBoundParameters.ContainsKey('Source') -and $Source -ne 'EXO') { throw 'This report is for Exchange Online.' }
+        $Source = 'EXO'
+    }
     elseif ($Source -eq 'AD') { throw 'Choose Exchange Online or Exchange server for this report.' }
-    if (@('SyncStatus', 'MailboxMoves') -contains $Report -and $Source -ne 'EXO') { throw 'This report is for Exchange Online.' }
 
     $files = [ordered]@{}
     $main = @()
