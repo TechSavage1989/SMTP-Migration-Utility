@@ -99,6 +99,10 @@ public static extern int GetCurrentProcessExplicitAppUserModelID(out System.IntP
 public static extern System.IntPtr GetWindow(System.IntPtr hWnd, uint uCmd);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern bool SetForegroundWindow(System.IntPtr hWnd);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool SetCursorPos(int x, int y);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
 "@
     }
     $script:AppUserModelIdSet = ([SmtpMigrationUtility.Shell]::SetCurrentProcessExplicitAppUserModelID($script:AppUserModelId) -eq 0)
@@ -1400,7 +1404,7 @@ function Copy-TextToClipboard([string]$Text, [string]$What) {
     else { Set-Status "Could not copy $What because another program is using the clipboard. Try again." 0 }
 }
 
-function New-DomainChip([string]$Text, [string]$Badge) {
+function New-DomainChip([string]$Text, [string]$Badge, [switch]$OldTextBox) {
     $chip = New-Object System.Windows.Controls.Border
     $chip.CornerRadius = New-Object System.Windows.CornerRadius 12
     $chip.BorderThickness = New-Object System.Windows.Thickness 1
@@ -1410,18 +1414,23 @@ function New-DomainChip([string]$Text, [string]$Badge) {
     $chip.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'B.Line')
     $panel = New-Object System.Windows.Controls.StackPanel
     $panel.Orientation = 'Horizontal'
-    # A read-only TextBox so the text can be selected and copied (right-click > Copy works too).
-    $box = New-Object System.Windows.Controls.TextBox
-    $box.Style = New-Object System.Windows.Style ([System.Windows.Controls.TextBox])
+    # Plain text, not a text box. Up to 1.1.3 this was a read-only TextBox: it took hold of the
+    # mouse on the first click and never let go once its text changed to "Copied", so every
+    # later click, on any chip, went to the first one. -OldTextBox builds that old kind, only
+    # so the window test can show that its real mouse clicks would catch the fault.
+    if ($OldTextBox) {
+        $box = New-Object System.Windows.Controls.TextBox
+        $box.Style = New-Object System.Windows.Style ([System.Windows.Controls.TextBox])
+        $box.IsReadOnly = $true
+        $box.BorderThickness = New-Object System.Windows.Thickness 0
+        $box.Background = [System.Windows.Media.Brushes]::Transparent
+        $box.Padding = New-Object System.Windows.Thickness 0
+    }
+    else { $box = New-Object System.Windows.Controls.TextBlock }
     $box.Text = $Text
-    $box.IsReadOnly = $true
-    $box.BorderThickness = New-Object System.Windows.Thickness 0
-    $box.Background = [System.Windows.Media.Brushes]::Transparent
-    $box.Padding = New-Object System.Windows.Thickness 0
     $box.VerticalAlignment = 'Center'
     $box.FontFamily = New-Object System.Windows.Media.FontFamily 'Consolas, Segoe UI'
-    $box.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'B.Text')
-    $box.SetResourceReference([System.Windows.Controls.TextBox]::CaretBrushProperty, 'B.Text')
+    $box.SetResourceReference([System.Windows.Documents.TextElement]::ForegroundProperty, 'B.Text')
     [void]$panel.Children.Add($box)
     if ($Badge) {
         $b = New-Object System.Windows.Controls.Border
@@ -1446,6 +1455,10 @@ function New-DomainChip([string]$Text, [string]$Badge) {
     $chip.Cursor = [System.Windows.Input.Cursors]::Hand
     $box.Cursor = [System.Windows.Input.Cursors]::Hand
     $chip.Add_PreviewMouseLeftButtonUp({ param($src, $e); Invoke-DomainChipCopy $src })
+    if (-not $OldTextBox) {
+        # Nothing inside the chip may keep the mouse after a click.
+        $chip.Add_MouseLeftButtonUp({ param($src, $e) if ([System.Windows.Input.Mouse]::Captured) { [void][System.Windows.Input.Mouse]::Capture($null) } })
+    }
     return $chip
 }
 
@@ -1463,7 +1476,7 @@ function Reset-DomainChip {
         $label = $chip.Child.Children[0]
         $label.Text = [string]$chip.Tag
         $label.MinWidth = 0
-        $label.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'B.Text')
+        $label.SetResourceReference([System.Windows.Documents.TextElement]::ForegroundProperty, 'B.Text')
         $chip.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'B.Line')
     }
     catch { }
@@ -1479,7 +1492,7 @@ function Invoke-DomainChipCopy($Chip) {
     $brush = $(if ($script:LastCopyOk) { 'B.Green' } else { 'B.Amber' })
     $label.Text = $(if ($script:LastCopyOk) { ([string][char]0x2713) + ' Copied' } else { "Couldn't copy" })
     $Chip.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, $brush)
-    $label.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, $brush)
+    $label.SetResourceReference([System.Windows.Documents.TextElement]::ForegroundProperty, $brush)
     $script:ChipShown = $Chip
     if ($null -eq $script:ChipTimer) {
         $script:ChipTimer = New-Object System.Windows.Threading.DispatcherTimer
@@ -2573,6 +2586,53 @@ function Invoke-SmokeAndScreenshots {
             Wait-UiMilliseconds 700
             $revert = ([string]$chipNow.Child.Children[0].Text -eq [string]$chipNow.Tag -and $null -eq $script:ChipShown)
             $script:ClipboardHook = $null; $script:ChipCopiedMs = 1500
+            # The same with the real mouse: move the pointer and click chip A, then within the
+            # 1.5 seconds chip B in another row. (Raised events, as above, cannot show a control
+            # that keeps hold of the mouse; that is how 1.1.1 to 1.1.3 shipped the fault.)
+            $realClick = {
+                param($Target)
+                $pt = $Target.PointToScreen((New-Object System.Windows.Point(($Target.ActualWidth / 2), ($Target.ActualHeight / 2))))
+                [void][SmtpMigrationUtility.Shell]::SetCursorPos([int]$pt.X, [int]$pt.Y)
+                Wait-UiMilliseconds 80
+                [SmtpMigrationUtility.Shell]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+                Wait-UiMilliseconds 60
+                [SmtpMigrationUtility.Shell]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+                Wait-UiMilliseconds 250
+            }
+            $ui.Tabs.SelectedIndex = 0
+            Show-WindowInFront
+            Wait-UiMilliseconds 300
+            $script:SmokeClip = ''
+            $script:ClipboardHook = { param($t) $script:SmokeClip = $t }
+            $chipA = $chips[$chips.Count - 1]; $chipB = $chips[1]
+            & $realClick $chipA
+            $aOn = ([string]$chipA.Child.Children[0].Text -match 'Copied$' -and $script:SmokeClip -eq [string]$chipA.Tag)
+            & $realClick $chipB
+            $bOn = ([string]$chipB.Child.Children[0].Text -match 'Copied$' -and $script:SmokeClip -eq [string]$chipB.Tag)
+            $aBack = ([string]$chipA.Child.Children[0].Text -eq [string]$chipA.Tag)
+            & $realClick $chipA
+            $aAgain = ([string]$chipA.Child.Children[0].Text -match 'Copied$' -and $script:SmokeClip -eq [string]$chipA.Tag -and [string]$chipB.Child.Children[0].Text -eq [string]$chipB.Tag)
+            Wait-UiMilliseconds 1900
+            $allBack = ([string]$chipA.Child.Children[0].Text -eq [string]$chipA.Tag -and $null -eq $script:ChipShown)
+            $log.Add("Real mouse on chips '$($chipA.Tag)' then '$($chipB.Tag)': first shows Copied $aOn, second shows Copied and is on the clipboard $bOn, first went back $aBack, first again $aAgain, all back after the wait $allBack, mouse held by $([System.Windows.Input.Mouse]::Captured)")
+            if (-not ($aOn -and $bOn -and $aBack -and $aAgain -and $allBack)) { $ok = $false; $log.Add('With the real mouse, Copied did not follow the chip that was clicked.') }
+            # Control: two chips of the old kind, clicked the same way, must show the old fault.
+            # If they do not, these clicks are not a test of it.
+            $oldRow = @($ui.DomainInfoGrid.Children | Where-Object { $_ -is [System.Windows.Controls.WrapPanel] })[0]
+            $oldA = New-DomainChip 'first.example.com' -OldTextBox; $oldB = New-DomainChip 'second.example.com' -OldTextBox
+            [void]$oldRow.Children.Add($oldA); [void]$oldRow.Children.Add($oldB)
+            Wait-UiMilliseconds 200
+            & $realClick $oldA
+            & $realClick $oldB
+            $oldFault = ($script:SmokeClip -ne 'second.example.com')
+            $log.Add("Control with the old text-box chips: clicking the second one copied '$script:SmokeClip' (old fault shown: $oldFault), mouse held by $([System.Windows.Input.Mouse]::Captured)")
+            [void][System.Windows.Input.Mouse]::Capture($null)
+            Reset-DomainChip
+            $oldRow.Children.Remove($oldA); $oldRow.Children.Remove($oldB)
+            if (-not $oldFault) { $ok = $false; $log.Add('The control did not show the old fault, so the real-mouse test does not prove the fix.') }
+            $script:ClipboardHook = $null
+            $ui.Tabs.SelectedIndex = 1
+            Update-Ui
             Set-Status 'Ready.' 0    # the screenshots that follow should not show the simulated failure
             $log.Add("Chips in a row: first went back $firstBack, second shows Copied $secondOn, busy clipboard shows '$busyText', second went back $secondBack, retried until it worked $retried, went back by itself $revert")
             if (-not ($firstBack -and $secondOn -and $secondBack -and $retried -and $revert) -or $busyText -ne "Couldn't copy") { $ok = $false; $log.Add('Copying from the domain chips did not behave as expected.') }

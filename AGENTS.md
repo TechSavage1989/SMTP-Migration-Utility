@@ -70,6 +70,8 @@ Root allowlist (enforced by `scripts/check_layout.py` in CI): `README.md`, `AGEN
 - Objects from `New-Object` stored into an `object`-typed slot (for example `ResourceDictionary`) stay wrapped in a PSObject; WPF then sees text. Store `$x.PSObject.BaseObject`.
 - A method that returns a value (for example `Dispatcher.Invoke`) inside a callback adds that value to the calling function's output. Discard it with `[void]` or `$null =`.
 
+- A raised event (`RaiseEvent`) does not test a real click: a control can keep hold of the mouse (a `TextBox` does once its text changes during the click), and then every later click goes to it. That was the real cause of "Copied" staying on the first domain in 1.1.0 to 1.1.3. Anything clickable gets a real-mouse check in the window test (`SetCursorPos` and `mouse_event`, two controls in a row), with a control that shows the test can fail.
+
 - In an event handler, read the sender from `param($src, $e)`, never from `$this`: handlers created by the same line of code all acted on the first control (the 1.1.0 "Copied" bug). The window test raises real events on a control that is not the first of its kind.
 
 ## Branches
