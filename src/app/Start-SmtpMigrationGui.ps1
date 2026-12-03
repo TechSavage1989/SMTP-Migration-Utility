@@ -208,10 +208,11 @@ catch { }
         <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="0.92"/></Trigger>
       </Style.Triggers>
     </Style>
+    <!-- The compact form of the standard button, for small actions beside a heading or a value.
+         It has the same border, fill and hover as every other button: nothing clickable is a bare text link. -->
     <Style x:Key="Quiet" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-      <Setter Property="Background" Value="Transparent"/>
-      <Setter Property="BorderBrush" Value="Transparent"/>
-      <Setter Property="Foreground" Value="{DynamicResource B.AccentText}"/>
+      <Setter Property="Padding" Value="10,4"/>
+      <Setter Property="MinHeight" Value="28"/>
     </Style>
 
     <!-- The small menus of the bar under the list: a card that opens above its button. -->
@@ -1285,7 +1286,7 @@ catch { }
                 <Expander x:Name="UpdateInfoExpander" Header="Update information" Foreground="{DynamicResource B.Text}" Margin="0,4,0,0">
                   <StackPanel Margin="20,6,0,0">
                     <TextBlock x:Name="UpdateInfoText" Style="{StaticResource Hint}"/>
-                    <Button x:Name="ReleaseHistoryButton" Content="Release history" Style="{StaticResource Quiet}" HorizontalAlignment="Left" Margin="-12,6,0,0"/>
+                    <Button x:Name="ReleaseHistoryButton" Content="Release history" Style="{StaticResource Quiet}" HorizontalAlignment="Left" Margin="0,8,0,0"/>
                   </StackPanel>
                 </Expander>
               </StackPanel>
@@ -3411,11 +3412,15 @@ function Invoke-SmokeAndScreenshots {
                 @('typed-confirm.png', 520, 300, { Show-TypedConfirm -Title 'Add a sign-in suffix' -Word 'ADD' -ActionText 'Add suffix' -Text "Add 'new.example.gov' as a sign-in (UPN) suffix for the whole forest?" -NoShow })
             )
             $framed = New-Object System.Collections.Generic.List[string]
+            $linkLike = New-Object System.Collections.Generic.List[string]
+            foreach ($bare in @(Get-LinkStyleButtons $window.Content)) { $linkLike.Add("main window: $bare") }
             foreach ($one in $shots) {
                 try {
                     $w = & $one[3]
                     if ($null -eq $w) { $log.Add("No window for $($one[0])"); continue }
-                    $c = $w.Content; $w.Content = $null
+                    $c = $w.Content
+                    foreach ($bare in @(Get-LinkStyleButtons $c)) { $linkLike.Add("$($one[0]): $bare") }
+                    $w.Content = $null
                     if (($c -is [System.Windows.Controls.DockPanel]) -and ([string]$c.Children[0].Name -eq 'DialogFooter')) { $framed.Add([string]$one[0]) }
                     $shot = New-Object System.Windows.Controls.Border; $shot.Background = Get-Brush 'B.Bg'; $shot.Child = $c
                     Save-DetachedImage -Path (Join-Path $ScreenshotDir $one[0]) -Element $shot -Width $one[1] -Height $one[2]
@@ -3432,6 +3437,8 @@ function Invoke-SmokeAndScreenshots {
                 }
                 catch { $ok = $false; $log.Add("Menu screenshot $menuShot failed: $($_.Exception.Message)") }
             }
+            $log.Add("One button design: $($linkLike.Count) action(s) drawn as a bare text link: '$($linkLike -join ', ')'")
+            if ($linkLike.Count) { $ok = $false; $log.Add('Every clickable action must look like a button (see AGENTS.md).') }
             $log.Add("Window frames: $($framed.Count) of $($shots.Count) windows drawn with the shared frame and footer: $($framed -join ', ')")
             foreach ($must in @('names-editor.png', 'rows-window.png', 'ou-picker.png', 'group-picker.png', 'typed-confirm.png', 'send-notices.png')) { if ($framed -notcontains $must) { $ok = $false; $log.Add("$must is not drawn with the shared frame.") } }
             try { if ($guideWindow) { $guideWindow.Close() }; if ($fixWindow) { $fixWindow.Close() }; if ($confirmWindow) { $confirmWindow.Close() } } catch { }
@@ -3753,6 +3760,23 @@ function Get-LogicalText {
     foreach ($c in [System.Windows.LogicalTreeHelper]::GetChildren($Root)) { Get-LogicalText $c -Images:$Images }
 }
 
+function Get-LinkStyleButtons {
+    # Buttons drawn as bare text (no fill and no border). The rule is that every clickable action
+    # looks like a button; the entries of a menu are the one exception. Returns their captions.
+    param($Root)
+    if ($null -eq $Root -or -not ($Root -is [System.Windows.DependencyObject])) { return }
+    if ($Root -is [System.Windows.Controls.Button]) {
+        $clear = { param($brush) ($null -eq $brush) -or (($brush -is [System.Windows.Media.SolidColorBrush]) -and $brush.Color.A -eq 0) }
+        if ($Root.Style -ne $window.FindResource('MenuItem') -and (& $clear $Root.Background) -and (& $clear $Root.BorderBrush)) {
+            $caption = [string]$Root.Content
+            if ($Root.Name) { $caption = [string]$Root.Name }
+            $caption
+        }
+        return
+    }
+    foreach ($c in [System.Windows.LogicalTreeHelper]::GetChildren($Root)) { Get-LinkStyleButtons $c }
+}
+
 function Get-LogicalButtons {
     # The caption of every button under an element.
     param($Root)
@@ -3978,6 +4002,7 @@ function Show-SummaryChips([object[]]$Chips) {
         $btn.ToolTip = $c.Tip
         $btn.Tag = [string]$c.Filter
         $btn.SetResourceReference([System.Windows.Controls.Control]::BackgroundProperty, [string]$c.Soft)
+        $btn.SetResourceReference([System.Windows.Controls.Control]::BorderBrushProperty, [string]$c.Soft)
         $panel = New-Object System.Windows.Controls.StackPanel
         $panel.Orientation = 'Horizontal'
         $dot = New-Object System.Windows.Shapes.Ellipse
