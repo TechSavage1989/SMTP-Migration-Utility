@@ -602,11 +602,33 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
             <ComboBox x:Name="FilterBox" Width="120" SelectedIndex="0" Margin="0,0,12,0">
               <ComboBoxItem Content="All"/><ComboBoxItem Content="READY"/><ComboBoxItem Content="SKIP"/><ComboBoxItem Content="EXCLUDED"/><ComboBoxItem Content="ERROR"/>
             </ComboBox>
+            <WrapPanel x:Name="SummaryChips" VerticalAlignment="Center"/>
             <TextBlock x:Name="SummaryText" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap"/>
           </WrapPanel>
 
           <DataGrid x:Name="PlanGrid" Grid.Row="2" AutoGenerateColumns="False" RowStyle="{StaticResource StatusRows}" SelectionMode="Extended">
             <DataGrid.Columns>
+              <DataGridTemplateColumn Header="This run" Width="112" SortMemberPath="Status">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate>
+                    <TextBlock FontWeight="SemiBold" Margin="6,0" VerticalAlignment="Center">
+                      <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                          <Setter Property="Text" Value="No change"/>
+                          <Setter Property="Foreground" Value="{DynamicResource B.Muted}"/>
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding Status}" Value="READY"><Setter Property="Text" Value="Will change"/><Setter Property="Foreground" Value="{DynamicResource B.Green}"/></DataTrigger>
+                            <DataTrigger Binding="{Binding Status}" Value="EXCLUDED"><Setter Property="Text" Value="Left out"/></DataTrigger>
+                            <DataTrigger Binding="{Binding Status}" Value="ERROR"><Setter Property="Text" Value="Cannot change"/><Setter Property="Foreground" Value="{DynamicResource B.Red}"/></DataTrigger>
+                            <DataTrigger Binding="{Binding Result}" Value="SUCCESS"><Setter Property="Text" Value="Changed"/><Setter Property="Foreground" Value="{DynamicResource B.Green}"/></DataTrigger>
+                            <DataTrigger Binding="{Binding Result}" Value="FAILED"><Setter Property="Text" Value="Failed"/><Setter Property="Foreground" Value="{DynamicResource B.Red}"/></DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </TextBlock.Style>
+                    </TextBlock>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
               <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="80"/>
               <DataGridTextColumn Header="Input" Binding="{Binding InputIdentifier}" Width="130"/>
               <DataGridTextColumn Header="Type" Binding="{Binding ObjectType}" Width="55"/>
@@ -640,9 +662,10 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
               <Button x:Name="FirstNButton" Content="Keep" Margin="6,0,0,0"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" Margin="0,0,8,6">
-              <TextBlock Style="{StaticResource Label}" Text="Files of"/>
-              <TextBox x:Name="BatchSizeBox" Width="56" Text="100"/>
-              <Button x:Name="BatchButton" Content="Save batches" Margin="6,0,0,0"/>
+              <TextBlock Style="{StaticResource Label}" Text="Split into batches of"/>
+              <TextBox x:Name="BatchSizeBox" Width="56" Text="100" ToolTip="How many accounts go in each batch file"/>
+              <TextBlock Style="{StaticResource Label}" Text="accounts" Margin="6,0,0,0"/>
+              <Button x:Name="BatchButton" Content="Save batch files..." Margin="6,0,0,0" ToolTip="Saves the accounts marked 'Will change' as separate CSV files (Batch-01.csv, Batch-02.csv, ...). Nothing is changed. Later, load one file at a time in Step 3, check it and apply it, so you can migrate in stages."/>
             </StackPanel>
             <Button x:Name="NoticeButton" Content="Save user notice" Margin="0,0,8,6"/>
             <Button x:Name="OpenNoticeButton" Content="Open notice" Margin="0,0,8,6" IsEnabled="False" ToolTip="Open the saved notice text in its default app"/>
@@ -2032,6 +2055,8 @@ function Invoke-SmokeAndScreenshots {
             $wasNow = @($ui.PlanGrid.SelectedItems)
             Select-PlanRows { $wasNow -notcontains $_ }
             $inv = $ui.PlanGrid.SelectedItems.Count
+            $log.Add("Summary chips: $($ui.SummaryChips.Children.Count); preview: $(@((Get-ChangePreviewText) -split "`n").Count) line(s)")
+            if ($ui.SummaryChips.Children.Count -ne 5 -or (Get-ChangePreviewText) -notmatch '->') { $ok = $false; $log.Add('The summary chips or the change preview are missing.') }
             $log.Add("Selection: ready $readySel, left out $left, put back $back, all $all, inverted $inv")
             if ($readySel -lt 1 -or $left -ne $readySel -or $back -ne $readySel -or $all -ne $ui.PlanGrid.Items.Count -or $inv -ne ($all - 1)) { $ok = $false; $log.Add('Selection buttons did not work as expected.') }
             $ui.PlanGrid.UnselectAll()
@@ -2286,15 +2311,55 @@ function Get-ToolsList {
 }
 
 function Show-Plan {
-    if (-not $state.Preflight) { $ui.PlanGrid.ItemsSource = $null; return }
+    if (-not $state.Preflight) { $ui.PlanGrid.ItemsSource = $null; $ui.SummaryChips.Children.Clear(); return }
     $filter = [string]$ui.FilterBox.SelectedItem.Content
     $rows = @($state.Preflight.Plan)
     if ($filter -ne 'All') { $rows = @($rows | Where-Object { $_.Status -eq $filter }) }
     $ui.PlanGrid.ItemsSource = $null
     $ui.PlanGrid.ItemsSource = $rows
     $s = Get-SmtpMigrationSummary -Preflight $state.Preflight
-    $ui.SummaryText.Text = "Ready: $($s.Ready)   Left out: $($s.Excluded)   Skipped: $($s.Skip)   Errors: $($s.Errors)   (of $($s.Total))"
+    $ui.SummaryText.Text = ''
+    Show-SummaryChips @(
+        @{ Text = "Will change: $($s.Ready)"; Brush = 'B.Green'; Soft = 'B.GreenSoft'; Filter = 'READY'; Tip = 'Accounts that Apply will change. Click to show only these.' },
+        @{ Text = "Left out: $($s.Excluded)"; Brush = 'B.Muted'; Soft = 'B.Surface2'; Filter = 'EXCLUDED'; Tip = 'Accounts you left out of this run. Click to show only these.' },
+        @{ Text = "No change (skipped): $($s.Skip)"; Brush = 'B.Amber'; Soft = 'B.AmberSoft'; Filter = 'SKIP'; Tip = 'Accounts that are skipped, with the reason in the last column. Click to show only these.' },
+        @{ Text = "Errors: $($s.Errors)"; Brush = 'B.Red'; Soft = 'B.RedSoft'; Filter = 'ERROR'; Tip = 'Accounts that could not be checked. Click to show only these.' },
+        @{ Text = "All: $($s.Total)"; Brush = 'B.Accent'; Soft = 'B.AccentSoft'; Filter = 'All'; Tip = 'Show every account.' }
+    )
     Update-SelectionText
+}
+
+function Show-SummaryChips([object[]]$Chips) {
+    # Coloured count chips above the list; clicking one filters the list to that group.
+    $ui.SummaryChips.Children.Clear()
+    foreach ($c in @($Chips)) {
+        $btn = New-Object System.Windows.Controls.Button
+        $btn.Style = $window.FindResource('Quiet')
+        $btn.Margin = New-Object System.Windows.Thickness 0, 0, 6, 0
+        $btn.Padding = New-Object System.Windows.Thickness 10, 3, 10, 3
+        $btn.ToolTip = $c.Tip
+        $btn.Tag = [string]$c.Filter
+        $btn.SetResourceReference([System.Windows.Controls.Control]::BackgroundProperty, [string]$c.Soft)
+        $panel = New-Object System.Windows.Controls.StackPanel
+        $panel.Orientation = 'Horizontal'
+        $dot = New-Object System.Windows.Shapes.Ellipse
+        $dot.Width = 8; $dot.Height = 8
+        $dot.Margin = New-Object System.Windows.Thickness 0, 0, 7, 0
+        $dot.VerticalAlignment = 'Center'
+        $dot.SetResourceReference([System.Windows.Shapes.Shape]::FillProperty, [string]$c.Brush)
+        $text = New-Object System.Windows.Controls.TextBlock
+        $text.Text = [string]$c.Text
+        $text.FontWeight = 'SemiBold'
+        $text.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'B.Text')
+        [void]$panel.Children.Add($dot)
+        [void]$panel.Children.Add($text)
+        $btn.Content = $panel
+        $btn.Add_Click({
+                $want = [string]$this.Tag
+                foreach ($item in $ui.FilterBox.Items) { if ([string]$item.Content -eq $want) { $ui.FilterBox.SelectedItem = $item } }
+            })
+        [void]$ui.SummaryChips.Children.Add($btn)
+    }
 }
 
 function Clear-Plan {
@@ -2860,11 +2925,30 @@ function Open-NoticeFile {
 
 $ui.OpenNoticeButton.Add_Click({ Open-NoticeFile })
 
+function Get-ChangePreviewText {
+    # The first accounts that Apply will change, as "name: before -> after", for the confirmation.
+    param([int]$Max = 12)
+    $ready = @($state.Preflight.Plan | Where-Object { $_.Status -eq 'READY' })
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($r in @($ready | Select-Object -First $Max)) {
+        $parts = @()
+        $from = [string]$r.CurrentPrimarySMTP; $to = [string]$r.ProposedPrimarySMTP
+        if ($to -and $to -ne $from) { $parts += "$from -> $to" }
+        if ([string]$r.ProposedUPN) { $parts += "sign-in -> $($r.ProposedUPN)" }
+        if ($r.PSObject.Properties['ProposedTargetAddress'] -and [string]$r.ProposedTargetAddress) { $parts += "targetAddress -> $($r.ProposedTargetAddress)" }
+        if (-not $parts.Count) { $parts += 'see the list' }
+        $lines.Add("  $($r.Name): $($parts -join '; ')")
+    }
+    if ($ready.Count -gt $Max) { $lines.Add("  ...and $($ready.Count - $Max) more (all marked 'Will change' in the list).") }
+    return ($lines -join "`n")
+}
+
 $ui.ApplyButton.Add_Click({
         if ($state.Busy -or -not $state.Preflight -or $ui.ApplyConfirmBox.Text -cne 'APPLY') { return }
         $readyCount = @($state.Preflight.Plan | Where-Object { $_.Status -eq 'READY' }).Count
         $where = if ($state.Demo) { 'the DEMO data' } elseif ((Get-Directory) -eq 'EXO') { "Exchange Online ($((Get-SmtpMigrationConnection).Organization))" } else { "Active Directory ($((Get-SmtpMigrationConnection).AdServer))" }
-        if (-not (Confirm-Action "Change $readyCount account(s) in $where now?`n`nA backup was saved to:`n$($state.Paths.BackupJson)" 'Confirm changes')) {
+        $preview = Get-ChangePreviewText
+        if (-not (Confirm-Action "Change $readyCount account(s) in $where now?`n`n$preview`n`nA backup was saved to:`n$($state.Paths.BackupJson)" 'Confirm changes')) {
             Write-Log 'Apply cancelled. Nothing was changed.'
             return
         }
@@ -2885,6 +2969,7 @@ $ui.ApplyButton.Add_Click({
             $bad = $results.Count - $ok
             $ui.PlanGrid.ItemsSource = $null
             $ui.PlanGrid.ItemsSource = $results
+            $ui.SummaryChips.Children.Clear()
             $ui.SummaryText.Text = "Applied: $ok succeeded, $bad failed."
             $ui.ApplyConfirmBox.Text = ''
             Write-Log "Results saved: $($state.Paths.ResultsCsv)"
