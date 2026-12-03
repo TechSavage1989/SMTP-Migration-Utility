@@ -1049,6 +1049,21 @@ function New-GuiCard {
     return @{ Card = $card; Panel = $panel }
 }
 
+function Get-BannerPresetDate {
+    # The date a preset button of the outgoing-mail notice stands for, as year-month-day
+    # ('' for Now and None). -Base is the day counted from: today, or the first day.
+    param([string]$Preset, [datetime]$Base = [datetime]::Today)
+    $day = $null
+    switch -Regex ($Preset) {
+        '^Tomorrow$' { $day = $Base.AddDays(1) }
+        '^NextMonday$' { $day = $Base.AddDays(((8 - [int]$Base.DayOfWeek) % 7)); if ($day -eq $Base) { $day = $Base.AddDays(7) } }
+        '^Days(\d+)$' { $day = $Base.AddDays([int]$Matches[1]) }
+        '^Months(\d+)$' { $day = $Base.AddMonths([int]$Matches[1]) }
+    }
+    if ($null -eq $day) { return '' }
+    return ([datetime]$day).ToString('yyyy-MM-dd')
+}
+
 function Show-BannerRule {
     # Create, change, remove or undo the notice that Exchange Online adds to mail sent to
     # outside recipients. Every change: look first, backup, typed word and a pop-up, re-check,
@@ -1082,6 +1097,12 @@ function Show-BannerRule {
     [void]$body.Children.Add($l.Card); [void]$body.Children.Add($r.Card)
     [void]$layout.Children.Add($body)
     $left = $l.Panel; $right = $r.Panel
+    # On a low screen the choices scroll inside their card; the buttons stay in the footer.
+    $leftScroll = New-Object System.Windows.Controls.ScrollViewer
+    $leftScroll.VerticalScrollBarVisibility = 'Auto'; $leftScroll.HorizontalScrollBarVisibility = 'Disabled'
+    $l.Card.Child = $null
+    $leftScroll.Content = $left
+    $l.Card.Child = $leftScroll
 
     [void]$left.Children.Add((New-GuiText -Value 'Whose mail gets the notice' -Weight 'SemiBold' -Space '0,0,0,6'))
     $whoRow = New-Object System.Windows.Controls.WrapPanel
@@ -1100,18 +1121,62 @@ function Show-BannerRule {
     [void]$left.Children.Add($whereRow)
     [void]$left.Children.Add((New-GuiText -Value 'Wording' -Weight 'SemiBold' -Space '0,12,0,4'))
     $textBox = New-Object System.Windows.Controls.TextBox
-    $textBox.TextWrapping = 'Wrap'; $textBox.AcceptsReturn = $false; $textBox.Height = 76; $textBox.VerticalContentAlignment = 'Top'; $textBox.VerticalScrollBarVisibility = 'Auto'
+    $textBox.TextWrapping = 'Wrap'; $textBox.AcceptsReturn = $false; $textBox.Height = 60; $textBox.VerticalContentAlignment = 'Top'; $textBox.VerticalScrollBarVisibility = 'Auto'
     $textBox.ToolTip = 'Leave empty for the wording shown in the preview'
     [void]$left.Children.Add($textBox)
     [void]$left.Children.Add((New-GuiText -Value 'Leave empty to use the wording in the preview.' -Brush 'B.Muted' -Space '0,4,0,0'))
     [void]$left.Children.Add((New-GuiText -Value 'From and until (optional)' -Weight 'SemiBold' -Space '0,12,0,4'))
-    $dates = New-Object System.Windows.Controls.WrapPanel
-    $startBox = New-Object System.Windows.Controls.TextBox; $startBox.Width = 130; $startBox.Margin = '0,0,8,0'; $startBox.ToolTip = 'First day the notice is added, for example 2027-01-15. Empty: straight away.'
-    $toLabel = New-GuiText -Value 'until' -Brush 'B.Muted' -Space '0,0,8,0'; $toLabel.VerticalAlignment = 'Center'
-    $endBox = New-Object System.Windows.Controls.TextBox; $endBox.Width = 130; $endBox.ToolTip = 'Day the notice stops, for example 2027-04-15. Empty: until you remove it.'
-    foreach ($c in @($startBox, $toLabel, $endBox)) { [void]$dates.Children.Add($c) }
-    [void]$left.Children.Add($dates)
-    $dateHint = New-GuiText -Value 'Dates as year-month-day, for example 2027-01-15. Empty means now, and until you remove it.' -Brush 'B.Muted' -Space '0,4,0,0'
+    # Each date: a box (year-month-day, typing still works), the app's own calendar, and presets.
+    $startBox = New-Object System.Windows.Controls.TextBox; $startBox.Width = 112; $startBox.Margin = '0,0,8,0'; $startBox.ToolTip = 'First day the notice is added, for example 2027-01-15. Empty: straight away.'
+    $endBox = New-Object System.Windows.Controls.TextBox; $endBox.Width = 112; $endBox.Margin = '0,0,8,0'; $endBox.ToolTip = 'Day the notice stops, for example 2027-04-15. Empty: until you remove it.'
+    $dateStates = @{}
+    $presetButtons = New-Object System.Collections.ArrayList
+    foreach ($part in @(
+            @{ Key = 'Start'; Label = 'From'; Box = $startBox; From = $null; Presets = @(@('Now', 'Now'), @('Tomorrow', 'Tomorrow'), @('Next Monday', 'NextMonday'), @('In 1 week', 'Days7')) },
+            @{ Key = 'End'; Label = 'Until'; Box = $endBox; From = $startBox; Presets = @(@('30 days', 'Days30'), @('60 days', 'Days60'), @('90 days', 'Days90'), @('6 months', 'Months6'), @('No end', 'None')) })) {
+        $row = New-Object System.Windows.Controls.DockPanel
+        $row.Margin = '0,0,0,4'
+        $label = New-GuiText -Value ([string]$part.Label) -Brush 'B.Muted'
+        $label.Width = 40; $label.VerticalAlignment = 'Center'
+        [System.Windows.Controls.DockPanel]::SetDock($label, 'Left'); [void]$row.Children.Add($label)
+        [System.Windows.Controls.DockPanel]::SetDock($part.Box, 'Left'); [void]$row.Children.Add($part.Box)
+        $pick = New-Object System.Windows.Controls.Button
+        $pick.Content = 'Calendar...'; $pick.HorizontalAlignment = 'Left'
+        $pick.ToolTip = $(if ($part.Key -eq 'Start') { 'Choose the first day in a calendar' } else { 'Choose the last day in a calendar' })
+        $dateState = @{ Date = $null; Box = $part.Box; PickButton = $pick; OnPick = { param($s) $s.Box.Text = ([datetime]$s.Date).ToString('yyyy-MM-dd') } }
+        $pick.Tag = $dateState
+        $pick.Add_Click({
+                param($src, $e)
+                $s = $src.Tag
+                $typed = [datetime]::MinValue
+                if ([datetime]::TryParse([string]$s.Box.Text, [ref]$typed)) { $s.Date = $typed.Date } else { $s.Date = $null }
+                Open-NoticeCalendar $s
+            })
+        [void]$row.Children.Add($pick)
+        [void]$left.Children.Add($row)
+        $chips = New-Object System.Windows.Controls.WrapPanel
+        $chips.Margin = '40,0,0,8'
+        foreach ($preset in $part.Presets) {
+            $b = New-Object System.Windows.Controls.Button
+            $b.Content = [string]$preset[0]; $b.Style = $window.FindResource('Quiet'); $b.Margin = '0,0,6,4'
+            $b.Tag = @{ Box = $part.Box; From = $part.From; Preset = [string]$preset[1] }
+            $b.ToolTip = $(if ($part.Key -eq 'Start') { 'Sets the first day' } else { 'Sets the last day, counted from the first day (or from today)' })
+            $b.Add_Click({
+                    param($src, $e)
+                    $t = $src.Tag
+                    $base = [datetime]::Today
+                    $typed = [datetime]::MinValue
+                    if ($null -ne $t.From -and [datetime]::TryParse([string]$t.From.Text, [ref]$typed)) { $base = $typed.Date }
+                    $t.Box.Text = Get-BannerPresetDate -Preset ([string]$t.Preset) -Base $base
+                })
+            [void]$chips.Children.Add($b)
+            [void]$presetButtons.Add($b)
+        }
+        [void]$left.Children.Add($chips)
+        [void]$left.Children.Add((New-NoticeCalendarPopup $dateState))
+        $dateStates[[string]$part.Key] = $dateState
+    }
+    $dateHint = New-GuiText -Value 'Empty From: straight away. Empty Until: until you remove it. A date can also be typed, as 2027-01-15.' -Brush 'B.Muted' -Space '0,0,0,0'
     [void]$left.Children.Add($dateHint)
 
     [void]$right.Children.Add((New-GuiText -Value 'In Exchange Online now' -Weight 'SemiBold' -Space '0,0,0,4'))
@@ -1132,6 +1197,7 @@ function Show-BannerRule {
     [void]$right.Children.Add((New-GuiText -Value 'Replies that already carry the notice are left alone, so it appears once in a conversation. Mail inside your organization never gets it. A new or changed rule can take a while to start working. A backup is saved before every change, and the last change can be undone here.' -Brush 'B.Muted' -Space '0,12,0,0'))
 
     $view = @{ Rule = $null; Connected = $false; Settings = $null; Busy = $false; Status = $status; Sample = $sampleText; Footer = $footer; Apply = $apply; Remove = $remove; Undo = $undo; Result = $result; Problem = $problem; WhoDomain = $whoDomain; WhoGroup = $whoGroup; GroupBox = $groupBox; AtTop = $atTop; AtBottom = $atBottom; TextBox = $textBox; StartBox = $startBox; EndBox = $endBox }
+    $view.Dates = $dateStates; $view.Presets = $presetButtons
     $d.Tag = $view
     $root = { $ui.OutputBox.Text.Trim() }
     $lastBackup = { @(Get-SmtpMigrationBannerBackups -Root (& $root) | Where-Object { -not $_.Undone }) | Select-Object -First 1 }
@@ -1596,6 +1662,14 @@ function Select-NoticeCalendarDay {
     # A day was picked in a pop-up calendar: the date of the change, or (for the calendar whose
     # state has a Parent) the date until which the old address keeps working.
     param($St, $Date)
+    if ($St.ContainsKey('OnPick')) {
+        # A calendar of another window: it says itself what a picked day does.
+        $St.Date = $Date
+        $St.Popup.IsOpen = $false
+        Update-NoticeCalendar $St
+        & $St.OnPick $St
+        return
+    }
     if ($St.ContainsKey('Parent')) {
         $St.Date = $Date
         $St.Popup.IsOpen = $false

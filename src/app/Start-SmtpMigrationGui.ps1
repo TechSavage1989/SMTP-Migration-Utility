@@ -3220,6 +3220,13 @@ function Invoke-SmokeAndScreenshots {
                 [string]$bv.Settings.ApplyHtmlDisclaimerText -match 'Address change notice' -and [System.Windows.Controls.DockPanel]::GetDock($bv.Footer) -eq 'Bottom' -and
                 $bv.WhoDomain.Style -eq $window.FindResource('Segment') -and -not ($bannerWindow.Content -is [System.Windows.Controls.ScrollViewer]))
             $bannerSafe = ($bv.Connected -or (-not $bv.Apply.IsEnabled -and -not $bv.Remove.IsEnabled -and -not $bv.Undo.IsEnabled -and [string]$bv.Status.Text -match '^Not connected'))
+            $wed = Get-Date -Year 2027 -Month 1 -Day 13
+            $datesOk = ($bv.Dates.Count -eq 2 -and $bv.Presets.Count -eq 9 -and $null -ne $bv.Dates['Start'].Popup -and $bv.Dates['End'].DayButtons.Count -eq 42 -and
+                (Get-BannerPresetDate -Preset 'Tomorrow' -Base $wed) -eq '2027-01-14' -and (Get-BannerPresetDate -Preset 'NextMonday' -Base $wed) -eq '2027-01-18' -and
+                (Get-BannerPresetDate -Preset 'NextMonday' -Base $wed.AddDays(5)) -eq '2027-01-25' -and (Get-BannerPresetDate -Preset 'Days90' -Base $wed) -eq '2027-04-13' -and
+                (Get-BannerPresetDate -Preset 'Months6' -Base $wed) -eq '2027-07-13' -and (Get-BannerPresetDate -Preset 'Now') -eq '' -and (Get-BannerPresetDate -Preset 'None') -eq '')
+            $log.Add("Notice on outgoing mail dates: two calendars, nine presets and the right days $datesOk")
+            if (-not $datesOk) { $ok = $false; $log.Add('The From and Until calendars or presets of the outgoing-mail notice are not as expected.') }
             $log.Add("Notice on outgoing mail window: rule worked out $bannerOk, connected $($bv.Connected), no change offered while not connected $bannerSafe, status '$($bv.Status.Text)'")
             if (-not ($bannerOk -and $bannerSafe)) { $ok = $false; $log.Add('The notice on outgoing mail window is not as expected.') }
             if (-not $reportOk) { $ok = $false; $log.Add("The report window is not in the app's modern style. Chips: $($chipTexts -join ' | ')") }
