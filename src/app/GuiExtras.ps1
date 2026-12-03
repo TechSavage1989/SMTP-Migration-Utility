@@ -1097,6 +1097,12 @@ function Show-BannerRule {
     [void]$body.Children.Add($l.Card); [void]$body.Children.Add($r.Card)
     [void]$layout.Children.Add($body)
     $left = $l.Panel; $right = $r.Panel
+    # On a low screen the choices scroll inside their card; the buttons stay in the footer.
+    $leftScroll = New-Object System.Windows.Controls.ScrollViewer
+    $leftScroll.VerticalScrollBarVisibility = 'Auto'; $leftScroll.HorizontalScrollBarVisibility = 'Disabled'
+    $l.Card.Child = $null
+    $leftScroll.Content = $left
+    $l.Card.Child = $leftScroll
 
     [void]$left.Children.Add((New-GuiText -Value 'Whose mail gets the notice' -Weight 'SemiBold' -Space '0,0,0,6'))
     $whoRow = New-Object System.Windows.Controls.WrapPanel
@@ -1170,7 +1176,7 @@ function Show-BannerRule {
         [void]$left.Children.Add((New-NoticeCalendarPopup $dateState))
         $dateStates[[string]$part.Key] = $dateState
     }
-    $dateHint = New-GuiText -Value 'An empty From means straight away; an empty Until means until you remove it. A date can also be typed as year-month-day.' -Brush 'B.Muted' -Space '0,0,0,0'
+    $dateHint = New-GuiText -Value 'Empty From: straight away. Empty Until: until you remove it. A date can also be typed, as 2027-01-15.' -Brush 'B.Muted' -Space '0,0,0,0'
     [void]$left.Children.Add($dateHint)
 
     [void]$right.Children.Add((New-GuiText -Value 'In Exchange Online now' -Weight 'SemiBold' -Space '0,0,0,4'))
