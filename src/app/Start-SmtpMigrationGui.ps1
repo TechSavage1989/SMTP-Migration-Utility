@@ -566,8 +566,8 @@ catch { }
       <Setter Property="VerticalContentAlignment" Value="Center"/>
       <Style.Triggers>
         <Trigger Property="IsSelected" Value="True">
-          <Setter Property="Background" Value="{DynamicResource B.Accent}"/>
-          <Setter Property="Foreground" Value="{DynamicResource B.OnAccent}"/>
+          <Setter Property="Background" Value="{DynamicResource B.AccentSoft}"/>
+          <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
         </Trigger>
       </Style.Triggers>
     </Style>
@@ -1698,16 +1698,26 @@ function Show-OuPicker {
     foreach ($h in @('Auto', '*', 'Auto', 'Auto')) { $r = New-Object System.Windows.Controls.RowDefinition; $r.Height = $h; [void]$grid.RowDefinitions.Add($r) }
     $search = New-Object System.Windows.Controls.TextBox
     $search.ToolTip = 'Type part of an OU name to search'
-    $search.Margin = '0,0,0,8'
-    [System.Windows.Controls.Grid]::SetRow($search, 0); [void]$grid.Children.Add($search)
+    $searchRow = New-Object System.Windows.Controls.DockPanel
+    $searchRow.Margin = '0,0,0,10'
+    $searchLabel = New-Object System.Windows.Controls.TextBlock
+    $searchLabel.Text = 'Search'; $searchLabel.VerticalAlignment = 'Center'; $searchLabel.Margin = '0,0,10,0'; $searchLabel.Foreground = Get-Brush 'B.Muted'
+    [void]$searchRow.Children.Add($searchLabel); [void]$searchRow.Children.Add($search)
+    [System.Windows.Controls.Grid]::SetRow($searchRow, 0); [void]$grid.Children.Add($searchRow)
 
     $tree = New-Object System.Windows.Controls.TreeView
     $tree.Background = Get-Brush 'B.Surface'; $tree.Foreground = Get-Brush 'B.Text'; $tree.BorderBrush = Get-Brush 'B.Line'; $tree.Padding = '4'
     $list = New-Object System.Windows.Controls.ListBox
     $list.Background = Get-Brush 'B.Surface'; $list.Foreground = Get-Brush 'B.Text'; $list.BorderBrush = Get-Brush 'B.Line'; $list.Visibility = 'Collapsed'
     $list.DisplayMemberPath = 'Display'
-    [System.Windows.Controls.Grid]::SetRow($tree, 1); [void]$grid.Children.Add($tree)
-    [System.Windows.Controls.Grid]::SetRow($list, 1); [void]$grid.Children.Add($list)
+    $tree.BorderThickness = '0'; $list.BorderThickness = '0'
+    $tree.Background = [System.Windows.Media.Brushes]::Transparent; $list.Background = [System.Windows.Media.Brushes]::Transparent
+    $treeCard = New-Object System.Windows.Controls.Border
+    $treeCard.Background = Get-Brush 'B.Surface'; $treeCard.BorderBrush = Get-Brush 'B.Line'; $treeCard.BorderThickness = '1'; $treeCard.CornerRadius = '10'; $treeCard.Padding = '8'
+    $treeHost = New-Object System.Windows.Controls.Grid
+    [void]$treeHost.Children.Add($tree); [void]$treeHost.Children.Add($list)
+    $treeCard.Child = $treeHost
+    [System.Windows.Controls.Grid]::SetRow($treeCard, 1); [void]$grid.Children.Add($treeCard)
 
     $pathText = New-Object System.Windows.Controls.TextBlock
     $pathText.Margin = '0,8,0,0'; $pathText.TextWrapping = 'Wrap'; $pathText.Foreground = Get-Brush 'B.Muted'
@@ -3310,8 +3320,8 @@ function Invoke-SmokeAndScreenshots {
             catch { $ok = $false; $log.Add("Dialog screenshots failed: $($_.Exception.Message)") }
             # Every other window too, so each can be looked at after a change (one look for every window).
             $shots = @(
-                @('notice-options.png', 700, 820, { Show-NoticeOptions -Rows $state.Preflight.Plan -NoShow }),
-                @('announcement-options.png', 700, 860, { Show-NoticeOptions -Rows $state.Preflight.Plan -Announcement (Get-AnnouncementDomains) -NoShow }),
+                @('notice-options.png', 1120, 760, { Show-NoticeOptions -Rows $state.Preflight.Plan -NoShow }),
+                @('announcement-options.png', 1120, 760, { Show-NoticeOptions -Rows $state.Preflight.Plan -Announcement (Get-AnnouncementDomains) -NoShow }),
                 @('send-notices.png', 720, 760, { Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -NoShow }),
                 @('names-editor.png', 900, 640, { Show-NamesEditor -Text "jsmith`r`nalice.doe@old.example.com`r`n# a note`r`nSales Team" -NoShow }),
                 @('rows-window.png', 980, 600, { Show-RowsDialog -Heading 'Microsoft 365 comparison' -Intro 'Rows marked WARN usually mean the directory sync has not run yet. Nothing was changed.' -Rows @($state.Preflight.Plan | Select-Object -First 8) -ReportName 'Check: every account' -NoShow }),

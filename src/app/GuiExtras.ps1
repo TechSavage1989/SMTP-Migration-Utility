@@ -932,6 +932,32 @@ function Set-DialogFrame {
     $Dialog.Content = $dock
 }
 
+function Convert-PanelToCards {
+    # Groups the children of a panel into cards. A card starts at each line of text that matches
+    # one of -Headings (wildcards allowed) and runs to the next such line; what comes before the
+    # first heading stays as it is. The controls themselves are only moved, so their handlers
+    # and the variables that hold them keep working.
+    param($Panel, [string[]]$Headings)
+    $items = @($Panel.Children)
+    $Panel.Children.Clear()
+    $current = $null
+    $made = 0
+    foreach ($el in $items) {
+        $isHead = $false
+        if ($el -is [System.Windows.Controls.TextBlock]) { foreach ($h in $Headings) { if ([string]$el.Text -like $h) { $isHead = $true } } }
+        if ($isHead) {
+            $c = New-GuiCard
+            $c.Card.Margin = '0,0,0,10'
+            $el.FontWeight = 'SemiBold'; $el.Margin = '0,0,0,6'
+            [void]$Panel.Children.Add($c.Card)
+            $current = $c.Panel
+            $made++
+        }
+        if ($null -ne $current) { [void]$current.Children.Add($el) } else { [void]$Panel.Children.Add($el) }
+    }
+    return $made
+}
+
 function New-DialogHeading {
     # Title and one line of explanation, as at the top of Build a report.
     param([string]$Title, [string]$Intro)
@@ -1583,15 +1609,11 @@ function Show-NoticeOptions {
     $st = @{ Date = $null; Time = $null; CustomTime = $null; Busy = $false; Html = ''; Browser = $null; Timer = $null; BrowserFrame = $null; Announcement = $Announcement }
     $st.Sample = @(Get-SmtpMigrationUserNoticeList -Rows @($Rows)) | Select-Object -First 1
     # The preview takes whatever height is left, so the window never needs to scroll.
-    $d = New-DialogWindow -Title $(if ($Announcement) { 'Announcement' } else { 'User notice' }) -Width 700 -Height ([Math]::Max(520, [Math]::Min(880, [System.Windows.SystemParameters]::WorkArea.Height - 40)))
+    $d = New-DialogWindow -Title $(if ($Announcement) { 'Announcement' } else { 'User notice' }) -Width 1120 -Height ([Math]::Max(520, [Math]::Min(880, [System.Windows.SystemParameters]::WorkArea.Height - 40)))
     $d.Tag = $st
-    $layout = New-Object System.Windows.Controls.DockPanel
-    $layout.Margin = '20'
+    # Two columns, as in Build a report: what you fill in on the left, the message on the right.
     $root = New-Object System.Windows.Controls.StackPanel
-    [System.Windows.Controls.DockPanel]::SetDock($root, 'Top')
-    # The fields keep a readable width when the window is made very wide.
-    $root.MaxWidth = 760; $root.HorizontalAlignment = 'Left'
-    [void]$layout.Children.Add($root)
+    $previewDock = New-Object System.Windows.Controls.DockPanel
     if ($Announcement) {
         [void]$root.Children.Add((New-GuiText -Value 'Announcement' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
         [void]$root.Children.Add((New-GuiText -Value "One general message for anyone or everyone: addresses that end in @$($Announcement.OldDomain) will end in @$($Announcement.NewDomain). You choose who gets it in the next step." -Brush 'B.Muted' -Space '0,0,0,12'))
@@ -1719,9 +1741,11 @@ function Show-NoticeOptions {
     $st.PlainToggle = $plainToggle
     [void]$head.Children.Add($plainToggle)
     [void]$head.Children.Add((New-GuiText -Value $(if ($Announcement) { 'Preview (everyone gets this same message)' } elseif ($st.Sample) { "Preview for $($st.Sample.Name)" } else { 'Preview (no account is marked to change yet)' }) -Weight 'SemiBold'))
-    [void]$root.Children.Add($head)
+    [System.Windows.Controls.DockPanel]::SetDock($head, 'Top')
+    [void]$previewDock.Children.Add($head)
     $st.SubjectText = New-GuiText -Value '' -Brush 'B.Muted' -Space '0,0,0,6'
-    [void]$root.Children.Add($st.SubjectText)
+    [System.Windows.Controls.DockPanel]::SetDock($st.SubjectText, 'Top')
+    [void]$previewDock.Children.Add($st.SubjectText)
     $previewArea = New-Object System.Windows.Controls.Grid
     $previewArea.MinHeight = 120
     $plain = New-GuiSelectableText -Value ''
@@ -1751,15 +1775,30 @@ function Show-NoticeOptions {
     [void]$previewArea.Children.Add($plain)
 
     $buttons = New-Object System.Windows.Controls.StackPanel
-    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,16,0,0'
+    $buttons.Orientation = 'Horizontal'
     $cancel = New-DialogButton 'Cancel'
     $save = New-DialogButton $(if ($Announcement) { 'Choose who gets it...' } else { 'Save notices' }) -Primary
     $cancel.Tag = $d; $save.Tag = $d
     [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($save)
-    [System.Windows.Controls.DockPanel]::SetDock($buttons, 'Bottom')
-    [void]$layout.Children.Add($buttons)
-    [void]$layout.Children.Add($previewArea)
-    $d.Content = $layout
+    [void]$previewDock.Children.Add($previewArea)
+    # The title and its line of explanation go to the top of the window; the rest becomes cards.
+    $top = New-Object System.Windows.Controls.StackPanel
+    foreach ($el in @($root.Children[0], $root.Children[1])) { $root.Children.Remove($el); [void]$top.Children.Add($el) }
+    $null = Convert-PanelToCards -Panel $root -Headings @('When the change happens', 'Who to contact*', 'What it says about the old address', 'Logo')
+    $formScroll = New-Object System.Windows.Controls.ScrollViewer
+    $formScroll.VerticalScrollBarVisibility = 'Auto'; $formScroll.HorizontalScrollBarVisibility = 'Disabled'; $formScroll.Padding = '0,0,6,0'
+    $formScroll.Content = $root
+    $previewCard = New-Object System.Windows.Controls.Border
+    $previewCard.Background = Get-Brush 'B.Surface'; $previewCard.BorderBrush = Get-Brush 'B.Line'; $previewCard.BorderThickness = '1'; $previewCard.CornerRadius = '10'; $previewCard.Padding = '16,14'; $previewCard.Margin = '14,0,0,0'
+    $previewCard.Child = $previewDock
+    $cols = New-Object System.Windows.Controls.Grid
+    $colA = New-Object System.Windows.Controls.ColumnDefinition; $colA.Width = New-Object System.Windows.GridLength 500
+    $colB = New-Object System.Windows.Controls.ColumnDefinition; $colB.Width = (New-Object System.Windows.GridLengthConverter).ConvertFromInvariantString('*')
+    [void]$cols.ColumnDefinitions.Add($colA); [void]$cols.ColumnDefinitions.Add($colB)
+    [System.Windows.Controls.Grid]::SetColumn($previewCard, 1)
+    [void]$cols.Children.Add($formScroll); [void]$cols.Children.Add($previewCard)
+    $st.Form = $root; $st.PreviewCard = $previewCard
+    Set-DialogFrame -Dialog $d -Top $top -Body $cols -Footer $buttons
 
     $st.TodayButton.Add_Click({ param($src, $e) Set-NoticeOptionsDate -St $src.Tag -Date ([datetime]::Today) -KeepTime })
     $st.TomorrowButton.Add_Click({ param($src, $e) Set-NoticeOptionsDate -St $src.Tag -Date ([datetime]::Today.AddDays(1)) -KeepTime })
@@ -2145,6 +2184,7 @@ function Show-SendNotices {
             }
         })
 
+    $null = Convert-PanelToCards -Panel $root -Headings @('[1-9].  *')
     Set-DialogFooter -Dialog $d -Scroll $scroll -Footer @($confirmRow, $bottom)
     & $refresh
     if ($NoShow) { return $d }
@@ -2451,12 +2491,14 @@ function Show-NamesEditor {
     [void]$body.Children.Add($numbers); [void]$body.Children.Add($box)
 
     $d.Tag = @{ Box = $box; Numbers = $numbers; Count = $count; Result = $null }
+    $box.Tag = $d.Tag
     $box.Add_TextChanged({
-            $d.Tag.Count.Text = Get-NamesSummary $d.Tag.Box.Text
-            $d.Tag.Numbers.Text = Get-LineNumberText $d.Tag.Box.Text
+            param($src, $e)
+            $src.Tag.Count.Text = Get-NamesSummary $src.Tag.Box.Text
+            $src.Tag.Numbers.Text = Get-LineNumberText $src.Tag.Box.Text
         })
     # The numbers follow the text as it scrolls.
-    $box.AddHandler([System.Windows.Controls.ScrollViewer]::ScrollChangedEvent, [System.Windows.Controls.ScrollChangedEventHandler] { param($src, $e) $d.Tag.Numbers.ScrollToVerticalOffset($e.VerticalOffset) })
+    $box.AddHandler([System.Windows.Controls.ScrollViewer]::ScrollChangedEvent, [System.Windows.Controls.ScrollChangedEventHandler] { param($src, $e) if ($src.Tag) { $src.Tag.Numbers.ScrollToVerticalOffset($e.VerticalOffset) } })
     $done.Add_Click({ $d.Tag.Result = [string]$d.Tag.Box.Text; $d.Close() })
     $cancel.Add_Click({ $d.Close() })
 
