@@ -849,6 +849,13 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
 
 $reader = New-Object System.Xml.XmlNodeReader $xaml
 $window = [Windows.Markup.XamlReader]::Load($reader)
+# The same icon the launcher embeds in the exe, for the title bar and taskbar.
+try {
+    $iconPath = Join-Path $PSScriptRoot 'Assets\SmtpMigrationUtility.ico'
+    if (Test-Path -LiteralPath $iconPath) {
+        $window.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create((New-Object System.Uri $iconPath))
+    }
+} catch { }
 
 $ui = @{}
 $script:XamlNames = New-Object System.Collections.Generic.List[string]
@@ -1822,6 +1829,7 @@ function Invoke-SmokeAndScreenshots {
         $log.Add("Window rendered: $([int]$window.ActualWidth)x$([int]$window.ActualHeight)")
         $missing = @($script:XamlNames | Where-Object { $null -eq $ui[$_] })
         if ($missing.Count) { $ok = $false; $log.Add("Missing controls: $($missing -join ', ')") }
+        if ($null -eq $window.Icon) { $ok = $false; $log.Add('The window has no icon.') } else { $log.Add("Window icon: $($window.Icon.PixelWidth) px") }
         # The demo directory: run a real check so the screenshots show real output.
         $ui.DemoModeBox.IsChecked = $true
         Set-DemoMode $true

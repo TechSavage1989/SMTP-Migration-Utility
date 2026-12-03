@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/images/icon.png" width="96" height="96" alt="SMTP Migration Utility icon">
+
 <h1>SMTP Migration Utility</h1>
 
 <p>Move people's email addresses and sign-in names from an old domain to a new one in Active Directory, Exchange and Microsoft 365, with a check, a backup and an undo for every run.</p>
