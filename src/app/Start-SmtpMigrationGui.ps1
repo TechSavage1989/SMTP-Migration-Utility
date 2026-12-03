@@ -1264,13 +1264,13 @@ function Add-DomainInfoRow([string]$Label, [object[]]$Chips, [string]$CopyText, 
     $def.Height = [System.Windows.GridLength]::Auto
     $grid.RowDefinitions.Add($def)
 
-    $label = New-Object System.Windows.Controls.TextBlock
-    $label.Text = $Label
-    $label.FontWeight = 'SemiBold'
-    $label.Margin = New-Object System.Windows.Thickness 0, 5, 16, 6
-    $label.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'B.Muted')
-    [System.Windows.Controls.Grid]::SetRow($label, $row)
-    [void]$grid.Children.Add($label)
+    $caption = New-Object System.Windows.Controls.TextBlock
+    $caption.Text = $Label
+    $caption.FontWeight = 'SemiBold'
+    $caption.Margin = New-Object System.Windows.Thickness 0, 5, 16, 6
+    $caption.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'B.Muted')
+    [System.Windows.Controls.Grid]::SetRow($caption, $row)
+    [void]$grid.Children.Add($caption)
 
     $wrap = New-Object System.Windows.Controls.WrapPanel
     if (@($Chips).Count) { foreach ($c in $Chips) { [void]$wrap.Children.Add($c) } }
