@@ -1353,6 +1353,89 @@ function Show-SendNotices {
 # Lists: clicking a row that is already selected deselects it
 # -----------------------------------------------------------------------------
 
+function Get-NamesSummary {
+    # "12 name(s), 1 note line" for the list of typed names (lines starting with # are notes).
+    param([string]$Text)
+    $lines = @(([string]$Text -split "`r?`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $notes = @($lines | Where-Object { $_.StartsWith('#') }).Count
+    $names = $lines.Count - $notes
+    $summary = "$names name(s)"
+    if ($notes) { $summary += ", $notes note line(s) starting with #" }
+    return $summary
+}
+
+function Get-LineNumberText {
+    param([string]$Text)
+    $count = @(([string]$Text) -split "`n").Count
+    return ((1..([Math]::Max(1, $count))) -join "`r`n")
+}
+
+function Show-NamesEditor {
+    # The list of names in a large, resizable window with line numbers and a count.
+    # Returns the edited text on Done, nothing on Cancel. -NoShow returns the window (window test).
+    param([string]$Text, [switch]$NoShow)
+    $d = New-DialogWindow -Title 'Accounts to change' -Width 900 -Height 640
+    $d.ResizeMode = 'CanResizeWithGrip'
+    $dock = New-Object System.Windows.Controls.DockPanel
+    $dock.Margin = '16'
+    $top = New-Object System.Windows.Controls.StackPanel
+    [System.Windows.Controls.DockPanel]::SetDock($top, 'Top')
+    [void]$top.Children.Add((New-GuiText -Value 'Accounts to change' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
+    [void]$top.Children.Add((New-GuiText -Value 'One per line: logon name, display name, group name or email address. Lines starting with # are notes and are ignored. Paste from Excel or a text file.' -Brush 'B.Muted' -Space '0,0,0,10'))
+    $bottom = New-Object System.Windows.Controls.DockPanel
+    $bottom.Margin = '0,12,0,0'
+    [System.Windows.Controls.DockPanel]::SetDock($bottom, 'Bottom')
+    $buttons = New-Object System.Windows.Controls.StackPanel
+    $buttons.Orientation = 'Horizontal'
+    [System.Windows.Controls.DockPanel]::SetDock($buttons, 'Right')
+    $cancel = New-DialogButton 'Cancel'
+    $done = New-DialogButton 'Done' -Primary
+    [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($done)
+    $count = New-GuiText -Value (Get-NamesSummary $Text) -Weight 'SemiBold'
+    $count.VerticalAlignment = 'Center'
+    [void]$bottom.Children.Add($buttons); [void]$bottom.Children.Add($count)
+
+    $body = New-Object System.Windows.Controls.DockPanel
+    $numbers = New-Object System.Windows.Controls.TextBox
+    $numbers.IsReadOnly = $true; $numbers.Focusable = $false; $numbers.IsTabStop = $false
+    $numbers.FontFamily = 'Consolas'; $numbers.FontSize = 13
+    $numbers.MinWidth = 44; $numbers.TextAlignment = 'Right'
+    $numbers.VerticalContentAlignment = 'Top'
+    $numbers.VerticalScrollBarVisibility = 'Hidden'; $numbers.HorizontalScrollBarVisibility = 'Hidden'
+    $numbers.BorderThickness = '0'; $numbers.Margin = '0,1,4,18'
+    $numbers.Background = [System.Windows.Media.Brushes]::Transparent
+    $numbers.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'B.Muted')
+    $numbers.Text = Get-LineNumberText $Text
+    [System.Windows.Controls.DockPanel]::SetDock($numbers, 'Left')
+    $box = New-Object System.Windows.Controls.TextBox
+    $box.AcceptsReturn = $true; $box.AcceptsTab = $false
+    $box.FontFamily = 'Consolas'; $box.FontSize = 13
+    $box.TextWrapping = 'NoWrap'
+    $box.VerticalContentAlignment = 'Top'
+    $box.VerticalScrollBarVisibility = 'Visible'; $box.HorizontalScrollBarVisibility = 'Visible'
+    $box.Text = [string]$Text
+    [void]$body.Children.Add($numbers); [void]$body.Children.Add($box)
+
+    $d.Tag = @{ Box = $box; Numbers = $numbers; Count = $count; Result = $null }
+    $box.Add_TextChanged({
+            $d.Tag.Count.Text = Get-NamesSummary $d.Tag.Box.Text
+            $d.Tag.Numbers.Text = Get-LineNumberText $d.Tag.Box.Text
+        })
+    # The numbers follow the text as it scrolls.
+    $box.AddHandler([System.Windows.Controls.ScrollViewer]::ScrollChangedEvent, [System.Windows.Controls.ScrollChangedEventHandler] { param($src, $e) $d.Tag.Numbers.ScrollToVerticalOffset($e.VerticalOffset) })
+    $done.Add_Click({ $d.Tag.Result = [string]$d.Tag.Box.Text; $d.Close() })
+    $cancel.Add_Click({ $d.Close() })
+
+    [void]$dock.Children.Add($top)
+    [void]$dock.Children.Add($bottom)
+    [void]$dock.Children.Add($body)
+    $d.Content = $dock
+    if ($NoShow) { return $d }
+    $d.Add_ContentRendered({ [void]$d.Tag.Box.Focus(); $d.Tag.Box.CaretIndex = $d.Tag.Box.Text.Length })
+    [void]$d.ShowDialog()
+    return $d.Tag.Result
+}
+
 function Switch-RowSelection {
     # Returns $true when the click was used to deselect the row (the caller then marks the
     # event handled). Ctrl/Shift clicks and the second click of a double-click keep their

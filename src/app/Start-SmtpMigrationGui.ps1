@@ -323,6 +323,47 @@ catch { }
         </Setter.Value>
       </Setter>
     </Style>
+    <!-- Drag handles: a visible grip with dots, a resize cursor and a highlight under the mouse. -->
+    <Style x:Key="Grip" TargetType="Thumb">
+      <Setter Property="Cursor" Value="SizeNS"/>
+      <Setter Property="Height" Value="12"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Thumb">
+            <Border x:Name="Bar" Background="Transparent" CornerRadius="5">
+              <Border x:Name="Pill" Width="64" Height="10" CornerRadius="5" Background="{DynamicResource B.Line}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center"><Ellipse Width="3" Height="3" Margin="2" Fill="{DynamicResource B.Muted}"/><Ellipse Width="3" Height="3" Margin="2" Fill="{DynamicResource B.Muted}"/><Ellipse Width="3" Height="3" Margin="2" Fill="{DynamicResource B.Muted}"/><Ellipse Width="3" Height="3" Margin="2" Fill="{DynamicResource B.Muted}"/><Ellipse Width="3" Height="3" Margin="2" Fill="{DynamicResource B.Muted}"/></StackPanel>
+              </Border>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bar" Property="Background" Value="{DynamicResource B.Hover}"/><Setter TargetName="Pill" Property="Background" Value="{DynamicResource B.Accent}"/></Trigger>
+              <Trigger Property="IsDragging" Value="True"><Setter TargetName="Bar" Property="Background" Value="{DynamicResource B.Hover}"/><Setter TargetName="Pill" Property="Background" Value="{DynamicResource B.Accent}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="GripV" TargetType="Thumb">
+      <Setter Property="Cursor" Value="SizeWE"/>
+      <Setter Property="Width" Value="12"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Thumb">
+            <Border x:Name="Bar" Background="Transparent" CornerRadius="5">
+              <Border x:Name="Pill" Width="10" Height="64" CornerRadius="5" Background="{DynamicResource B.Line}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel Orientation="Vertical" HorizontalAlignment="Center" VerticalAlignment="Center"><Ellipse Width="3" Height="3" Margin="2" Fill="{DynamicResource B.Muted}"/><Ellipse Width="3" Height="3" Margin="2" Fill="{DynamicResource B.Muted}"/><Ellipse Width="3" Height="3" Margin="2" Fill="{DynamicResource B.Muted}"/><Ellipse Width="3" Height="3" Margin="2" Fill="{DynamicResource B.Muted}"/><Ellipse Width="3" Height="3" Margin="2" Fill="{DynamicResource B.Muted}"/></StackPanel>
+              </Border>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bar" Property="Background" Value="{DynamicResource B.Hover}"/><Setter TargetName="Pill" Property="Background" Value="{DynamicResource B.Accent}"/></Trigger>
+              <Trigger Property="IsDragging" Value="True"><Setter TargetName="Bar" Property="Background" Value="{DynamicResource B.Hover}"/><Setter TargetName="Pill" Property="Background" Value="{DynamicResource B.Accent}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style TargetType="TabControl">
       <Setter Property="Template">
         <Setter.Value>
@@ -331,6 +372,7 @@ catch { }
               <Border x:Name="Strip" DockPanel.Dock="{TemplateBinding TabStripPlacement}" Background="{DynamicResource B.Surface}" BorderBrush="{DynamicResource B.Line}" BorderThickness="0,0,1,0" Padding="10,14">
                 <WrapPanel x:Name="HeaderPanel" IsItemsHost="True" Orientation="Vertical" Width="210"/>
               </Border>
+              <Thumb x:Name="SideSizer" DockPanel.Dock="Left" Style="{StaticResource GripV}" Margin="0,0,-12,0" Panel.ZIndex="5" ToolTip="Drag to make the menu wider or narrower. Double-click to reset."/>
               <ContentPresenter ContentSource="SelectedContent" Margin="20,16,20,0"/>
             </DockPanel>
             <ControlTemplate.Triggers>
@@ -339,6 +381,7 @@ catch { }
                 <Setter TargetName="HeaderPanel" Property="Width" Value="Auto"/>
                 <Setter TargetName="Strip" Property="BorderThickness" Value="0,0,0,1"/>
                 <Setter TargetName="Strip" Property="Padding" Value="12,8,12,4"/>
+                <Setter TargetName="SideSizer" Property="Visibility" Value="Collapsed"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -441,7 +484,7 @@ catch { }
       <!-- ================================================================ CONNECT -->
       <TabItem Header="1  Connect">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-          <StackPanel Margin="0,0,0,16">
+          <StackPanel Margin="0,0,0,16" MaxWidth="1320" HorizontalAlignment="Left">
             <TextBlock Text="Connect" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,4"/>
             <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,14" Text="Connect to where the accounts live. Nothing is changed by connecting. Most organisations only need Active Directory; Exchange Online is for cloud-only mailboxes and groups."/>
             <Grid x:Name="ConnectGrid">
@@ -621,7 +664,7 @@ catch { }
                   </Grid>
                 </StackPanel>
               </Border>
-              <Border Grid.Column="1" Width="12" x:Name="StepsGap"/>
+              <Thumb Grid.Column="1" x:Name="StepsGap" Style="{StaticResource GripV}" ToolTip="Drag to share the width between steps 2 and 3. Double-click to reset."/>
               <Border x:Name="Step3Card" Style="{StaticResource Card}" Grid.Column="2" Grid.Row="0">
                 <StackPanel>
                   <DockPanel Margin="0,0,0,6">
@@ -629,10 +672,13 @@ catch { }
                     <TextBlock Style="{StaticResource Step}" Text="STEP 3" VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <TextBlock Style="{StaticResource CardTitle}" Text="Which accounts" VerticalAlignment="Center" Margin="0"/>
                   </DockPanel>
-                  <WrapPanel>
-                    <RadioButton GroupName="Source" x:Name="UseCsvRadio" Content="From a CSV list" IsChecked="True"/>
-                    <RadioButton GroupName="Source" x:Name="UseListRadio" Content="Type or paste names"/>
-                  </WrapPanel>
+                  <DockPanel>
+                    <Button x:Name="NamesExpandButton" DockPanel.Dock="Right" Content="Expand..." Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Opens the list in a large window with line numbers and a count. You can also drag the handle under the box to make it taller."/>
+                    <WrapPanel>
+                      <RadioButton GroupName="Source" x:Name="UseCsvRadio" Content="From a CSV list" IsChecked="True"/>
+                      <RadioButton GroupName="Source" x:Name="UseListRadio" Content="Type or paste names"/>
+                    </WrapPanel>
+                  </DockPanel>
                   <StackPanel x:Name="CsvPanel" Margin="0,4,0,0">
                     <DockPanel>
                       <Button x:Name="SampleCsvButton" DockPanel.Dock="Right" Content="Save sample CSV..." Margin="8,0,0,0" ToolTip="Saves a ready-to-fill CSV with every supported column and example rows."/>
@@ -643,9 +689,10 @@ catch { }
                                Text="One column is enough: Username, LogonName, SamAccountName, GroupName or EmailAddress. Optional: Migrate, NewEmailAddress."
                                ToolTip="Optional columns: Migrate (Yes/No) leaves rows out; NewEmailAddress gives someone a specific new address. Not sure? Save the sample CSV and fill it in."/>
                   </StackPanel>
-                  <TextBox x:Name="IdentityListBox" Visibility="Collapsed" AcceptsReturn="True" Height="80" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0"
+                  <TextBox x:Name="IdentityListBox" Visibility="Collapsed" AcceptsReturn="True" Height="76" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0"
                            ToolTip="One per line: logon name, display name, group name or email address. Lines starting with # are ignored."/>
-                  <TextBlock Text="Or find everyone on the old domain, optionally only in one OU or group:" Style="{StaticResource Hint}" Margin="0,10,0,4"/>
+                  <Thumb x:Name="NamesSizer" Style="{StaticResource Grip}" Margin="0,0,0,-4" Visibility="Collapsed" ToolTip="Drag to make the box taller or shorter. Double-click to reset."/>
+                  <TextBlock Text="Or find everyone on the old domain, optionally only in one OU or group:" Style="{StaticResource Hint}" Margin="0,6,0,4"/>
                   <DockPanel Margin="0,2,0,2">
                     <TextBlock Style="{StaticResource Label}" Text="Only in OU" Width="96" DockPanel.Dock="Left"/>
                     <Button x:Name="PickOuButton" DockPanel.Dock="Right" Content="Browse OUs..." Margin="8,0,0,0"/>
@@ -665,13 +712,7 @@ catch { }
           </ScrollViewer>
 
           <!-- Drag to give steps 2 and 3 more or less room (shown while they are open above a list). -->
-          <Thumb x:Name="SetupSizer" Grid.Row="1" Height="10" Cursor="SizeNS" Margin="0,-6,0,2" Visibility="Collapsed" ToolTip="Drag to resize. Double-click to reset.">
-            <Thumb.Template>
-              <ControlTemplate TargetType="Thumb">
-                <Border Background="Transparent"><Border Width="48" Height="4" CornerRadius="2" Background="{DynamicResource B.Line}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-              </ControlTemplate>
-            </Thumb.Template>
-          </Thumb>
+          <Thumb x:Name="SetupSizer" Grid.Row="1" Style="{StaticResource Grip}" Margin="0,-6,0,2" Visibility="Collapsed" ToolTip="Drag to share the height between the settings and the list. Double-click to reset."/>
 
           <DockPanel x:Name="CheckBar" Grid.Row="2" Margin="0,0,0,8">
             <Button x:Name="PreflightButton" DockPanel.Dock="Left" Content="Step 4: Check (no changes)" Style="{StaticResource Primary}" VerticalAlignment="Top"/>
@@ -728,7 +769,11 @@ catch { }
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
               <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="80"/>
-              <DataGridTextColumn Header="Input" Binding="{Binding InputIdentifier}" Width="170"/>
+              <DataGridTextColumn Header="Input" Binding="{Binding InputIdentifier}" Width="210">
+                <DataGridTextColumn.ElementStyle>
+                  <Style TargetType="TextBlock"><Setter Property="Margin" Value="2,0"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="ToolTip" Value="{Binding InputIdentifier}"/></Style>
+                </DataGridTextColumn.ElementStyle>
+              </DataGridTextColumn>
               <DataGridTextColumn Header="Type" Binding="{Binding ObjectType}" Width="64"/>
               <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="150"/>
               <DataGridTextColumn Header="Current address" Binding="{Binding CurrentPrimarySMTP}" Width="220"/>
@@ -737,7 +782,18 @@ catch { }
               <DataGridTextColumn Header="New sign-in" Binding="{Binding ProposedUPN}" Width="170"/>
               <DataGridTextColumn Header="targetAddress now" Binding="{Binding CurrentTargetAddress}" Width="170" Visibility="Collapsed"/>
               <DataGridTextColumn Header="New targetAddress" Binding="{Binding ProposedTargetAddress}" Width="170" Visibility="Collapsed"/>
-              <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="360"/>
+              <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="*" MinWidth="280">
+                <DataGridTextColumn.ElementStyle>
+                  <Style TargetType="TextBlock">
+                    <Setter Property="Margin" Value="2,0"/>
+                    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                    <Setter Property="ToolTip" Value="{Binding Reason}"/>
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding Reason}" Value=""><Setter Property="ToolTip" Value="{x:Null}"/></DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </DataGridTextColumn.ElementStyle>
+              </DataGridTextColumn>
             </DataGrid.Columns>
           </DataGrid>
 
@@ -749,7 +805,6 @@ catch { }
               <Button x:Name="SelectInvertButton" Content="Invert" Margin="0,0,8,0" ToolTip="Select the rows that are not selected"/>
               <TextBlock x:Name="SelectionText" Style="{StaticResource Hint}" VerticalAlignment="Center" Text="0 selected"/>
             </StackPanel>
-            <TextBlock Style="{StaticResource Label}" Text="Pilot and batches" FontWeight="SemiBold" Margin="0,0,8,6"/>
             <Button x:Name="ExcludeButton" Content="Leave out selected" Margin="0,0,8,6"/>
             <Button x:Name="IncludeButton" Content="Put back selected" Margin="0,0,8,6"/>
             <StackPanel Orientation="Horizontal" Margin="0,0,8,6">
@@ -758,9 +813,8 @@ catch { }
               <Button x:Name="FirstNButton" Content="Keep" Margin="6,0,0,0"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" Margin="0,0,8,6">
-              <TextBlock Style="{StaticResource Label}" Text="Split into batches of"/>
+              <TextBlock Style="{StaticResource Label}" Text="Batches of"/>
               <TextBox x:Name="BatchSizeBox" Width="56" Text="100" ToolTip="How many accounts go in each batch file"/>
-              <TextBlock Style="{StaticResource Label}" Text="accounts" Margin="6,0,0,0"/>
               <Button x:Name="BatchButton" Content="Save batch files..." Margin="6,0,0,0" ToolTip="Saves the accounts marked 'Will change' as separate CSV files (Batch-01.csv, Batch-02.csv, ...). Nothing is changed. Later, load one file at a time in Step 3, check it and apply it, so you can migrate in stages."/>
             </StackPanel>
             <Button x:Name="NoticeButton" Content="Save user notice..." Margin="0,0,8,6" ToolTip="Writes a filled-in notice for each person (name, old and new address, sign-in change, the date and who to contact), plus a list for a mail merge"/>
@@ -1052,13 +1106,7 @@ catch { }
             <Button x:Name="LogToggle" Content="Show activity log" Margin="0" MinHeight="28" Padding="10,3"/>
           </StackPanel>
         </Grid>
-        <Thumb x:Name="LogSizer" Height="10" Cursor="SizeNS" Margin="0,4,0,-6" Visibility="Collapsed" ToolTip="Drag to resize the log. Double-click to reset.">
-          <Thumb.Template>
-            <ControlTemplate TargetType="Thumb">
-              <Border Background="Transparent"><Border Width="48" Height="4" CornerRadius="2" Background="{DynamicResource B.Line}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-            </ControlTemplate>
-          </Thumb.Template>
-        </Thumb>
+        <Thumb x:Name="LogSizer" Style="{StaticResource Grip}" Margin="0,4,0,-6" Visibility="Collapsed" ToolTip="Drag to make the activity log taller or shorter. Double-click to reset."/>
         <TextBox x:Name="LogBox" IsReadOnly="True" FontFamily="Consolas" FontSize="12" Height="140" Margin="0,8,0,0" Visibility="Collapsed"
                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap" VerticalContentAlignment="Top"/>
       </StackPanel>
@@ -1186,7 +1234,14 @@ function Set-ResponsiveLayout {
     if ($w -le 0) { return }
     $narrow = $w -lt 1100
     $ui.Tabs.TabStripPlacement = $(if ($narrow) { 'Top' } else { 'Left' })
-    $content = $w - $(if ($narrow) { 40 } else { 270 })
+    # The menu on the left can be dragged wider or narrower (remembered).
+    $side = [Math]::Max(150, [Math]::Min(420, (Get-LayoutNumber 'SideWidth' 210)))
+    $menu = Get-TabPart 'HeaderPanel'
+    if ($menu) {
+        if ($narrow) { $menu.ClearValue([System.Windows.FrameworkElement]::WidthProperty) } else { $menu.Width = $side }
+        Initialize-SideSizer
+    }
+    $content = $w - $(if ($narrow) { 40 } else { $side + 60 })
 
     # Two cards side by side when there is room, otherwise one above the other.
     foreach ($pair in @(@('AdCard', 'CloudCard', 'ConnectGap', 760), @('Step2Card', 'Step3Card', 'StepsGap', 900))) {
@@ -1203,6 +1258,7 @@ function Set-ResponsiveLayout {
             $gap.Visibility = 'Collapsed'
         }
     }
+    Set-StepsSplit
     Set-MigrateLayout
     $ui.ToolsScroll.MaxHeight = [Math]::Max(200, $h * 0.5)
     $ui.UpdateNoticeHost.Width = [Math]::Min(380, [Math]::Max(260, $w - 40))
@@ -1242,6 +1298,54 @@ function Get-SetupSummary {
     return ($parts -join $dot)
 }
 
+function Get-TabPart {
+    # A named part of the menu's template (once the window has been drawn), or nothing.
+    param([string]$Name)
+    try { if ($ui.Tabs.Template) { return $ui.Tabs.Template.FindName($Name, $ui.Tabs) } } catch { }
+    return $null
+}
+
+$script:SideSizerReady = $false
+function Initialize-SideSizer {
+    # The handle between the menu and the page lives in the menu's template, so it is wired up here.
+    if ($script:SideSizerReady) { return }
+    $sizer = Get-TabPart 'SideSizer'
+    if (-not $sizer) { return }
+    $script:SideSizerReady = $true
+    $sizer.Add_DragDelta({
+            param($src, $e)
+            $menu = Get-TabPart 'HeaderPanel'
+            if (-not $menu) { return }
+            Set-LayoutNumber 'SideWidth' ([Math]::Max(150, [Math]::Min(420, $menu.ActualWidth + $e.HorizontalChange)))
+            Set-ResponsiveLayout
+        })
+    $sizer.Add_DragCompleted({ Set-LayoutNumber 'SideWidth' (Get-LayoutNumber 'SideWidth' 210) -Save })
+    $sizer.Add_MouseDoubleClick({ $script:AppSettings.Layout.Remove('SideWidth'); if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }; Set-ResponsiveLayout })
+}
+
+function Set-StepsSplit {
+    # Steps 2 and 3 side by side: step 2 gets a sensible width (not half of a very wide window)
+    # unless it was dragged; step 3, with the box for names, gets the rest.
+    $cols = $ui.StepsGrid.ColumnDefinitions
+    $sideBySide = ([System.Windows.Controls.Grid]::GetRow($ui.Step3Card) -eq 0)
+    $total = $ui.MigrateScroll.ActualWidth
+    if (-not $sideBySide -or $total -le 0) {
+        $cols[0].Width = New-Object System.Windows.GridLength 11, ([System.Windows.GridUnitType]::Star)
+        $cols[2].Width = New-Object System.Windows.GridLength 9, ([System.Windows.GridUnitType]::Star)
+        return
+    }
+    $default = [Math]::Min($total * 0.55, 760)
+    $width = [Math]::Max(380, [Math]::Min($total - 12 - 340, (Get-LayoutNumber 'Step2Width' $default)))
+    $cols[0].Width = New-Object System.Windows.GridLength $width
+    $cols[2].Width = New-Object System.Windows.GridLength 1, ([System.Windows.GridUnitType]::Star)
+}
+
+function Get-NamesHeight {
+    # Height of the box for typed names: what was dragged, else the given default.
+    param([double]$Default = 76)
+    return [Math]::Max(48, [Math]::Min(700, (Get-LayoutNumber 'NamesHeight' $Default)))
+}
+
 $script:InMigrateLayout = $false
 
 function Test-InsideElement {
@@ -1276,6 +1380,8 @@ function Set-MigrateLayout {
 
         $view = $ui.MigrateScroll.ActualHeight
         if ($view -le 0) { return }
+        $namesFixed = ($script:AppSettings.Layout -and $script:AppSettings.Layout.ContainsKey('NamesHeight'))
+        $ui.IdentityListBox.Height = Get-NamesHeight
         $ui.MigrateGrid.UpdateLayout()
         $fixed = [Math]::Max($ui.CheckBar.ActualHeight, 36) + 8 + [Math]::Max($ui.Step5Card.ActualHeight, 100) + 12 + $listMin
         if ($hasPlan) { $fixed += [Math]::Max($ui.PlanActions.ActualHeight, 40) + 8 }
@@ -1294,6 +1400,12 @@ function Set-MigrateLayout {
                 $need = $fixed + $height + 12
             }
             else {
+                # Nothing to list yet: the box for names takes spare height instead of an empty area.
+                if (-not $namesFixed -and $ui.IdentityListBox.IsVisible -and ($room - $content - 72) -gt 24) {
+                    $ui.IdentityListBox.Height = [Math]::Min(320, 76 + ($room - $content - 72))
+                    $ui.MigrateGrid.UpdateLayout()
+                    $content = $ui.StepsGrid.ActualHeight
+                }
                 $max = [Math]::Max(180, $room)
                 $ui.StepsScroll.Height = [double]::NaN
                 $ui.StepsScroll.MaxHeight = $max
@@ -1561,7 +1673,17 @@ function Set-ClipboardText([string]$Text) {
 
 function Copy-TextToClipboard([string]$Text, [string]$What) {
     $script:LastCopyOk = [bool](Set-ClipboardText $Text)
-    if ($script:LastCopyOk) { Set-Status "Copied $What." 100 }
+    if ($script:LastCopyOk) {
+        Set-Status "Copied $What." 100
+        if (-not $SmokeTest) {
+            # The line clears itself, so an old "Copied" is not mistaken for the latest click.
+            $t = New-Object System.Windows.Threading.DispatcherTimer
+            $t.Interval = [TimeSpan]::FromSeconds(6)
+            $t.Tag = "Copied $What."
+            $t.Add_Tick({ param($src, $e) $src.Stop(); if ([string]$ui.StatusText.Text -eq [string]$src.Tag) { $ui.StatusText.Text = '' } })
+            $t.Start()
+        }
+    }
     else { Set-Status "Could not copy $What because another program is using the clipboard. Try again." 0 }
 }
 
@@ -1708,14 +1830,13 @@ function Add-DomainInfoRow([string]$Label, [object[]]$Chips, [string]$CopyText, 
         $btn = New-Object System.Windows.Controls.Button
         $btn.Content = 'Copy'
         $btn.Style = $window.FindResource('Quiet')
-        $btn.Margin = New-Object System.Windows.Thickness 8, 0, 0, 6
-        $btn.VerticalAlignment = 'Top'
+        $btn.Margin = New-Object System.Windows.Thickness 6, 0, 0, 6
+        $btn.VerticalAlignment = 'Center'
         $btn.ToolTip = "Copy $($Label.ToLowerInvariant())"
         $btn.Tag = @{ Text = $CopyText; What = $Label.ToLowerInvariant() }
         $btn.Add_Click({ param($src, $e); Copy-TextToClipboard $src.Tag.Text $src.Tag.What })
-        [System.Windows.Controls.Grid]::SetRow($btn, $row)
-        [System.Windows.Controls.Grid]::SetColumn($btn, 2)
-        [void]$grid.Children.Add($btn)
+        # Right after the domains, not at the far edge of a wide window.
+        [void]$wrap.Children.Add($btn)
     }
 }
 
@@ -2893,6 +3014,32 @@ function Invoke-SmokeAndScreenshots {
                 $stillFits = ([Math]::Abs($large - $ui.StepsGrid.ActualHeight) -lt 1)
                 $script:AppSettings.Layout.Remove('SetupHeight')
                 $log.Add("Resizable steps: $([int]$before) by default, $([int]$small) when dragged small, $([int]$large) when dragged large")
+                # Every drag handle can be seen and found: a grip with a resize cursor and a tooltip,
+                # between the menu and the page, between steps 2 and 3, under the box for names,
+                # between the settings and the list, and above the activity log.
+                $sideSizer = Get-TabPart 'SideSizer'
+                $grips = @($ui.SetupSizer, $ui.StepsGap, $ui.NamesSizer, $ui.LogSizer, $sideSizer)
+                $gripsOk = (@($grips | Where-Object { $_ -and $_.ToolTip -and ([string]$_.Cursor -match '^Size') }).Count -eq 5)
+                $gripsShown = [bool]($sideSizer -and $sideSizer.IsVisible -and $ui.SetupSizer.IsVisible -and $ui.StepsGap.IsVisible -and $ui.NamesSizer.IsVisible -and $ui.NamesExpandButton.IsVisible -and $ui.SetupSizer.ActualHeight -ge 10 -and $ui.StepsGap.ActualWidth -ge 10)
+                $namesBefore = $ui.IdentityListBox.ActualHeight
+                $ui.NamesSizer.RaiseEvent((New-Object System.Windows.Controls.Primitives.DragDeltaEventArgs 0, 40))
+                $ui.MigrateGrid.UpdateLayout()
+                $namesAfter = $ui.IdentityListBox.ActualHeight
+                $script:AppSettings.Layout.Remove('NamesHeight')
+                Set-LayoutNumber 'Step2Width' 420; Set-StepsSplit; $ui.MigrateGrid.UpdateLayout()
+                $step2Dragged = $ui.Step2Card.ActualWidth
+                $script:AppSettings.Layout.Remove('Step2Width'); Set-StepsSplit
+                Set-LayoutNumber 'SideWidth' 260; Set-ResponsiveLayout; $window.UpdateLayout()
+                $menuDragged = (Get-TabPart 'HeaderPanel').ActualWidth
+                $script:AppSettings.Layout.Remove('SideWidth'); Set-ResponsiveLayout; $window.UpdateLayout()
+                $menuBack = (Get-TabPart 'HeaderPanel').ActualWidth
+                Set-MigrateLayout; $ui.MigrateGrid.UpdateLayout()
+                $editor = Show-NamesEditor -Text "jdoe`r`n# a note`r`nJane Smith" -NoShow
+                $editorOk = ([string]$editor.Tag.Count.Text -eq '2 name(s), 1 note line(s) starting with #' -and [string]$editor.Tag.Numbers.Text -eq "1`r`n2`r`n3" -and [string]$editor.Tag.Box.Text -match 'Jane Smith')
+                $editor.Close()
+                $reasonFills = [bool](@($ui.PlanGrid.Columns | Where-Object { [string]$_.Header -eq 'Reason' })[0].Width.IsStar)
+                $log.Add("Drag handles: all five have a grip, cursor and tooltip $gripsOk, shown $gripsShown, names box $([int]$namesBefore) then $([int]$namesAfter) after a 40 px drag, step 2 dragged to $([int]$step2Dragged), menu dragged to $([int]$menuDragged) and back to $([int]$menuBack), large editor $editorOk, reason column fills $reasonFills")
+                if (-not ($gripsOk -and $gripsShown -and [Math]::Abs($namesAfter - $namesBefore - 40) -le 2 -and [Math]::Abs($step2Dragged - 420) -le 2 -and [Math]::Abs($menuDragged - 260) -le 2 -and [Math]::Abs($menuBack - 210) -le 2 -and $editorOk -and $reasonFills)) { $ok = $false; $log.Add('A drag handle, the large editor for names or the list columns are not as expected.') }
                 $keptPlan = $state.Preflight
                 $state.Preflight = $null
                 $beforeCheck = & $fits 'before a check' @($ui.Step2Card, $ui.Step3Card, $ui.PreflightButton, $ui.Step5Card, $ui.ApplyButton, $ui.SyncButton) $false
@@ -3455,6 +3602,9 @@ $toggleSource = {
     $csv = [bool]$ui.UseCsvRadio.IsChecked
     $ui.CsvPanel.Visibility = if ($csv) { 'Visible' } else { 'Collapsed' }
     $ui.IdentityListBox.Visibility = if ($csv) { 'Collapsed' } else { 'Visible' }
+    $ui.NamesSizer.Visibility = $ui.IdentityListBox.Visibility
+    $ui.NamesExpandButton.Visibility = $ui.IdentityListBox.Visibility
+    Set-MigrateLayout
     Update-ApplyState
 }
 $ui.UseCsvRadio.Add_Checked($toggleSource)
@@ -3567,6 +3717,24 @@ $ui.SetupSizer.Add_DragDelta({
     })
 $ui.SetupSizer.Add_DragCompleted({ Set-LayoutNumber 'SetupHeight' ([Math]::Max(120, $ui.StepsScroll.ActualHeight)) -Save })
 $ui.SetupSizer.Add_MouseDoubleClick({ $script:AppSettings.Layout.Remove('SetupHeight'); if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }; Set-MigrateLayout })
+$ui.StepsGap.Add_DragDelta({
+        param($src, $e)
+        Set-LayoutNumber 'Step2Width' ([Math]::Max(380, $ui.Step2Card.ActualWidth + $e.HorizontalChange))
+        Set-StepsSplit; Set-MigrateLayout
+    })
+$ui.StepsGap.Add_DragCompleted({ Set-LayoutNumber 'Step2Width' ([Math]::Max(380, $ui.Step2Card.ActualWidth)) -Save })
+$ui.StepsGap.Add_MouseDoubleClick({ $script:AppSettings.Layout.Remove('Step2Width'); if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }; Set-StepsSplit; Set-MigrateLayout })
+$ui.NamesSizer.Add_DragDelta({
+        param($src, $e)
+        Set-LayoutNumber 'NamesHeight' ([Math]::Max(48, [Math]::Min(700, $ui.IdentityListBox.ActualHeight + $e.VerticalChange)))
+        Set-MigrateLayout
+    })
+$ui.NamesSizer.Add_DragCompleted({ Set-LayoutNumber 'NamesHeight' (Get-NamesHeight) -Save })
+$ui.NamesSizer.Add_MouseDoubleClick({ $script:AppSettings.Layout.Remove('NamesHeight'); if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }; Set-MigrateLayout })
+$ui.NamesExpandButton.Add_Click({
+        $text = Show-NamesEditor -Text $ui.IdentityListBox.Text
+        if ($null -ne $text) { $ui.IdentityListBox.Text = $text }
+    })
 $ui.LogSizer.Add_DragDelta({
         param($src, $e)
         Set-LayoutNumber 'LogHeight' ([Math]::Max(80, $ui.LogBox.ActualHeight - $e.VerticalChange))
