@@ -246,6 +246,7 @@ function Get-MigProposedUpn {
 . (Join-Path $PSScriptRoot 'SmtpMigration.Domains.ps1')
 . (Join-Path $PSScriptRoot 'SmtpMigration.Guidance.ps1')
 . (Join-Path $PSScriptRoot 'SmtpMigration.Notify.ps1')
+. (Join-Path $PSScriptRoot 'SmtpMigration.Batches.ps1')
 
 # =============================================================================
 # Input
@@ -1591,6 +1592,7 @@ function Export-SmtpMigrationBatches {
     if ($ready.Count -eq 0) { return }
     if (-not (Test-Path -LiteralPath $OutputFolder)) { New-Item -ItemType Directory -Path $OutputFolder -Force | Out-Null }
 
+    $saved = New-Object System.Collections.Generic.List[string]
     $batchNumber = 0
     for ($i = 0; $i -lt $ready.Count; $i += $BatchSize) {
         $batchNumber++
@@ -1599,8 +1601,11 @@ function Export-SmtpMigrationBatches {
         $slice | ForEach-Object {
             [pscustomobject]@{ EmailAddress = $_.CurrentPrimarySMTP; Name = $_.Name; ObjectType = $_.ObjectType; NewPrimary = $_.ProposedPrimarySMTP; Directory = $_.Directory }
         } | Export-Csv -LiteralPath $path -NoTypeInformation -Encoding UTF8
+        $saved.Add($path)
         $path
     }
+    # The list the app's Batches window reads: what the batches are for and what happened to each.
+    $null = Save-SmtpMigrationBatchSet -Preflight $Preflight -Files $saved.ToArray() -OutputFolder $OutputFolder
 }
 
 function Get-SmtpMigrationUserNoticeList {
@@ -1995,6 +2000,7 @@ Export-ModuleMember -Function @(
     'Get-SmtpMigrationMailSender', 'Install-SmtpMigrationMailModule', 'Connect-SmtpMigrationMailSender', 'Disconnect-SmtpMigrationMailSender',
     'Get-SmtpMigrationFakeSentMail', 'Get-SmtpMigrationNoticeSendLog', 'Send-SmtpMigrationNoticeTest', 'Send-SmtpMigrationUserNotices',
     'Get-SmtpMigrationUserNoticeText', 'Format-SmtpMigrationNoticeDate', 'Format-SmtpMigrationTimeLeft', 'Get-SmtpMigrationRunHistory', 'Remove-SmtpMigrationRun',
+    'Save-SmtpMigrationBatchSet', 'Get-SmtpMigrationBatchSettings', 'Get-SmtpMigrationBatchSets', 'Get-SmtpMigrationBatches', 'Get-SmtpMigrationBatchProgress', 'Set-SmtpMigrationBatchMark', 'Add-SmtpMigrationBatchRun', 'New-SmtpMigrationBatchRetry', 'Remove-SmtpMigrationBatchFile',
     'Get-SmtpMigrationDomainSignIn', 'Get-SmtpMigrationSignInWarnings', 'Test-SmtpMigrationCloudSync',
     'Invoke-SmtpMigrationDeltaSync',
     'Connect-SmtpMigrationExchangeServer',

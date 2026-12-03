@@ -1353,6 +1353,250 @@ function Show-SendNotices {
 # Lists: clicking a row that is already selected deselects it
 # -----------------------------------------------------------------------------
 
+# -----------------------------------------------------------------------------
+# Batches: choose a saved batch and check it, see what has happened to each one.
+# -----------------------------------------------------------------------------
+
+function Set-ComboByTag {
+    param($Combo, [string]$Tag)
+    foreach ($item in $Combo.Items) { if ([string]$item.Tag -eq $Tag) { $Combo.SelectedItem = $item; return } }
+}
+
+function Set-FormFromBatchSettings {
+    # Puts the domains and options a set of batches was saved with back into steps 1 to 3,
+    # so a batch is checked the same way as the plan it came from.
+    param($Settings)
+    if (-not $Settings -or $Settings.Count -eq 0) { return }
+    if (-not $state.Demo) {
+        if ([string]$Settings['Directory'] -eq 'EXO') { $ui.TargetCloudRadio.IsChecked = $true }
+        elseif ([string]$Settings['Directory'] -eq 'AD') { $ui.TargetAdRadio.IsChecked = $true }
+    }
+    $change = [string]$Settings['Change']
+    if ($change -eq 'UpnOnly') { $ui.ChangeUpnRadio.IsChecked = $true }
+    elseif ($change -eq 'Smtp' -or -not $change) { $ui.ChangeSmtpRadio.IsChecked = $true }
+    else { $ui.ChangeRoutingRadio.IsChecked = $true; Set-ComboByTag $ui.RoutingActionBox $change }
+    if ($Settings['OldDomain']) { $ui.OldDomainBox.Text = [string]$Settings['OldDomain'] }
+    if ($Settings['NewDomain']) { $ui.NewDomainBox.Text = [string]$Settings['NewDomain'] }
+    if ($Settings['RoutingDomain']) { $ui.RoutingDomainBox.Text = [string]$Settings['RoutingDomain'] }
+    if ($change -eq 'Smtp' -and $Settings.ContainsKey('UpdateUpn')) { $ui.UpdateUpnBox.IsChecked = [bool]$Settings['UpdateUpn'] }
+    if ($Settings['UpnMode']) { Set-ComboByTag $ui.UpnModeBox ([string]$Settings['UpnMode']) }
+    if ($Settings['NewLocalPart']) { Set-ComboByTag $ui.NewLocalPartBox ([string]$Settings['NewLocalPart']) }
+}
+
+function Find-BatchForFile {
+    # The saved batch a CSV file belongs to (it sits beside a Batches.json that lists it), or nothing.
+    param([string]$File)
+    try {
+        if (-not $File -or -not (Test-Path -LiteralPath $File)) { return $null }
+        $full = (Get-Item -LiteralPath $File).FullName
+        $setPath = Join-Path (Split-Path -Parent $full) 'Batches.json'
+        if (-not (Test-Path -LiteralPath $setPath)) { return $null }
+        $hit = @(Get-SmtpMigrationBatches -SetPath $setPath | Where-Object { [string]$_.File -eq $full })
+        if ($hit.Count -eq 0) { return $null }
+        return @{ SetPath = $setPath; Name = [string]$hit[0].Name; File = $full }
+    }
+    catch { return $null }
+}
+
+function Start-BatchCheck {
+    # Loads one batch as the list of accounts, restores the set's options and runs the check.
+    # Nothing is changed: applying stays a separate, confirmed step. Returns $true when the
+    # check ran and the batch is now linked to its run.
+    param([string]$SetPath, [string]$Name)
+    $batch = @(Get-SmtpMigrationBatches -SetPath $SetPath | Where-Object { $_.Name -eq $Name })
+    if ($batch.Count -eq 0) { Show-Error "Batch '$Name' is no longer in the list."; return $false }
+    if (-not $batch[0].FileExists) { Show-Error "The file of batch '$Name' has been deleted, so it cannot be checked."; return $false }
+    Set-FormFromBatchSettings (Get-SmtpMigrationBatchSettings -SetPath $SetPath)
+    $ui.UseCsvRadio.IsChecked = $true
+    $ui.CsvBox.Text = [string]$batch[0].File
+    $ui.Tabs.SelectedIndex = 0
+    Write-Log "Batch $Name ($($batch[0].Accounts) account(s)): running the check. Nothing is changed until you apply."
+    $ui.PreflightButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+    return [bool]($state.Batch -and [string]$state.Batch.Name -eq $Name)
+}
+
+function Show-BatchRun {
+    # Shows a batch's run on the Undo page, where it can be previewed and undone.
+    param([string]$BackupPath)
+    if (-not $BackupPath -or -not (Test-Path -LiteralPath $BackupPath)) { Show-Message 'This run is no longer in the reports folder, so it cannot be shown or undone from here.' -Icon 'Warning'; return $false }
+    $ui.BackupBox.Text = $BackupPath
+    $ui.UndoTab.IsSelected = $true
+    Update-RunHistory
+    return $true
+}
+
+function Remove-BatchFile {
+    # Deletes one batch's file (Recycle Bin). Asks first unless Settings says never to ask.
+    param([string]$SetPath, $Batch, $Owner)
+    if (-not $Batch) { return $false }
+    if ([string]$script:AppSettings.RunDeleteConfirm -ne 'Never') {
+        $text = "Delete the file of $($Batch.Name) ($($Batch.Accounts) account(s))?`n`nIt goes to the Recycle Bin. No account is changed, and runs and their backups are kept."
+        if ($Batch.Pending) { $text += "`n`nThis batch has not been applied yet. Without the file it cannot be run from here." }
+        if (-not (Confirm-Action -Text $text -Title 'Delete this batch file?' -OkText 'Delete the file' -Danger -Owner $Owner)) { return $false }
+    }
+    try { Remove-SmtpMigrationBatchFile -SetPath $SetPath -Name ([string]$Batch.Name); Write-Log "Deleted the file of batch $($Batch.Name)."; return $true }
+    catch { Show-Error "Could not delete the batch file. $($_.Exception.Message)"; return $false }
+}
+
+function Show-BatchManager {
+    # The Batches window: every saved set of batches, what has happened to each batch, and the
+    # buttons to check one, check the next, run failures again, mark, open, show its run, delete.
+    # -NoShow returns the window without opening it (window test).
+    param([string]$SetPath, [switch]$NoShow)
+    $root = $ui.OutputBox.Text.Trim()
+    $sets = @(Get-SmtpMigrationBatchSets -Root $root)
+    if ($sets.Count -eq 0) {
+        if ($NoShow) { return $null }
+        Show-Message "There are no saved batches in:`n$root`n`nTo make some: run a check, then choose 'Save batch files...' under the list. They will appear here, ready to run one at a time."
+        return
+    }
+    $d = New-DialogWindow -Title 'Batches' -Width 1000 -Height 620
+    $dock = New-Object System.Windows.Controls.DockPanel
+    $dock.Margin = '16'
+
+    $top = New-Object System.Windows.Controls.StackPanel
+    [System.Windows.Controls.DockPanel]::SetDock($top, 'Top')
+    [void]$top.Children.Add((New-GuiText -Value 'Batches' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
+    [void]$top.Children.Add((New-GuiText -Value 'Run a migration in stages. Choose a batch and check it: the app loads its accounts with the same domains and options, and shows the list. You then apply it as usual, with the same backup and confirmation. Nothing here changes an account.' -Brush 'B.Muted' -Space '0,0,0,10'))
+    $setBox = New-Object System.Windows.Controls.ComboBox
+    $setBox.Name = 'BatchSetBox'
+    $setBox.Margin = '0,0,0,8'
+    foreach ($s in $sets) {
+        $item = New-Object System.Windows.Controls.ComboBoxItem
+        $item.Content = [string]$s.Label; $item.Tag = [string]$s.SetPath
+        [void]$setBox.Items.Add($item)
+    }
+    [void]$top.Children.Add($setBox)
+    $bar = New-Object System.Windows.Controls.ProgressBar
+    $bar.Height = 8; $bar.Minimum = 0; $bar.Maximum = 1; $bar.Margin = '0,0,0,4'
+    [void]$top.Children.Add($bar)
+    $progress = New-GuiText -Value '' -Space '0,0,0,10'
+    [void]$top.Children.Add($progress)
+
+    $bottom = New-Object System.Windows.Controls.StackPanel
+    [System.Windows.Controls.DockPanel]::SetDock($bottom, 'Bottom')
+    $note = New-GuiText -Value '' -Brush 'B.Muted' -Space '0,8,0,0'
+    $more = New-Object System.Windows.Controls.WrapPanel
+    $more.Margin = '0,10,0,0'
+    $main = New-Object System.Windows.Controls.StackPanel
+    $main.Orientation = 'Horizontal'; $main.HorizontalAlignment = 'Right'; $main.Margin = '0,12,0,0'
+
+    $grid = New-Object System.Windows.Controls.DataGrid
+    $grid.Name = 'BatchGrid'
+    $grid.AutoGenerateColumns = $false
+    $grid.IsReadOnly = $true
+    $grid.SelectionMode = 'Single'
+    foreach ($c in @(@('Batch', 'Name', 150), @('Accounts', 'Accounts', 80), @('Status', 'Status', 160), @('When', 'When', 140), @('Changed', 'Changed', 80), @('Failed', 'Failed', 70), @('Its run (for undo)', 'Run', 240))) {
+        $col = New-Object System.Windows.Controls.DataGridTextColumn
+        $col.Header = $c[0]; $col.Binding = (New-Object System.Windows.Data.Binding $c[1]); $col.Width = $c[2]
+        [void]$grid.Columns.Add($col)
+    }
+
+    $mk = { param($Text, $Tip, [switch]$Primary) $b = New-DialogButton $Text -Primary:$Primary; $b.ToolTip = $Tip; $b.Margin = '0,0,8,6'; $b }
+    $checkButton = & $mk 'Check this batch' 'Loads this batch with its domains and options and runs the check. Nothing is changed.' -Primary
+    $nextButton = & $mk 'Check the next one' 'Checks the first batch that has not been applied, skipped or marked done.'
+    $retryButton = & $mk 'Run failures again...' 'Makes a new batch with only the accounts that failed in this batch''s last run.'
+    $doneButton = & $mk 'Mark done' 'For a batch you handled outside this window. It then counts as done.'
+    $skipButton = & $mk 'Mark skipped' 'Leaves this batch out. "Check the next one" passes over it.'
+    $clearButton = & $mk 'Clear mark' 'Removes "done" or "skipped" so the batch is waiting again.'
+    $runButton = & $mk 'Show its run' 'Opens this batch''s run on the Undo page, where you can preview and undo it.'
+    $fileButton = & $mk 'Open file' 'Opens the batch''s CSV file.'
+    $folderButton = & $mk 'Open folder' 'Opens the folder that holds these batch files.'
+    $deleteButton = & $mk 'Delete file...' 'Deletes this batch''s file (Recycle Bin). Runs and their backups are kept.'
+    foreach ($b in @($retryButton, $doneButton, $skipButton, $clearButton, $runButton, $fileButton, $folderButton, $deleteButton)) { [void]$more.Children.Add($b) }
+    $close = New-DialogButton 'Close'
+    foreach ($b in @($nextButton, $checkButton, $close)) { $b.Margin = '8,0,0,0'; [void]$main.Children.Add($b) }
+    [void]$bottom.Children.Add($more); [void]$bottom.Children.Add($note); [void]$bottom.Children.Add($main)
+
+    $view = @{ SetPath = ''; Rows = @(); Grid = $grid; SetBox = $setBox; Progress = $progress; Bar = $bar; Note = $note
+        Check = $checkButton; Next = $nextButton; Retry = $retryButton; Done = $doneButton; Skip = $skipButton; Clear = $clearButton; Run = $runButton; File = $fileButton; Delete = $deleteButton }
+    $d.Tag = $view
+
+    $arm = {
+        $row = $view.Grid.SelectedItem
+        $view.Check.IsEnabled = [bool]($row -and $row.FileExists)
+        $view.Retry.IsEnabled = [bool]($row -and $row.CanRetry)
+        $view.Done.IsEnabled = [bool]($row -and $row.Mark -ne 'Done')
+        $view.Skip.IsEnabled = [bool]($row -and $row.Mark -ne 'Skipped')
+        $view.Clear.IsEnabled = [bool]($row -and $row.Mark)
+        $view.Run.IsEnabled = [bool]($row -and $row.BackupPath)
+        $view.File.IsEnabled = [bool]($row -and $row.FileExists)
+        $view.Delete.IsEnabled = [bool]($row -and $row.FileExists)
+        $view.Next.IsEnabled = (@($view.Rows | Where-Object { $_.Pending -and -not $_.Mark }).Count -gt 0)
+    }
+    $refresh = {
+        param([string]$Keep)
+        $rows = @()
+        try { $rows = @(Get-SmtpMigrationBatches -SetPath $view.SetPath) } catch { $view.Note.Text = "Could not read this list of batches. $($_.Exception.Message)" }
+        $view.Rows = $rows
+        $view.Grid.ItemsSource = $rows
+        $p = Get-SmtpMigrationBatchProgress -Batches $rows
+        $view.Progress.Text = [string]$p.Text
+        $view.Bar.Maximum = [Math]::Max(1, $p.Total)
+        $view.Bar.Value = $p.Done + $p.Skipped
+        $pick = @($rows | Where-Object { $_.Name -eq $Keep })
+        if ($pick.Count -eq 0) { $pick = @($rows | Where-Object { $_.Pending -and -not $_.Mark }) }
+        if ($pick.Count -gt 0) { $view.Grid.SelectedItem = $pick[0] }
+        & $arm
+    }
+    $mark = {
+        param([string]$Mark)
+        $row = $view.Grid.SelectedItem
+        if (-not $row) { return }
+        try { Set-SmtpMigrationBatchMark -SetPath $view.SetPath -Name ([string]$row.Name) -Mark $Mark; & $refresh ([string]$row.Name) }
+        catch { $view.Note.Text = "Could not save the mark. $($_.Exception.Message)" }
+    }
+    $check = {
+        param($Row)
+        if (-not $Row) { return }
+        if ($state.Preflight -and -not $state.Results -and -not (Confirm-Action -Text "The list on the Migrate page has been checked but not applied. Checking $($Row.Name) replaces it.`n`nNothing is lost: its backup and reports stay in the reports folder." -Title 'Replace the current list?' -OkText "Check $($Row.Name)" -Kind 'Question' -Owner $d)) { return }
+        $d.Tag.Started = [string]$Row.Name
+        $d.Close()
+    }
+
+    $setBox.Add_SelectionChanged({
+            $item = $view.SetBox.SelectedItem
+            if (-not $item) { return }
+            $view.SetPath = [string]$item.Tag
+            $view.Note.Text = "Files: $(Split-Path -Parent $view.SetPath)"
+            & $refresh ''
+        })
+    $grid.Add_SelectionChanged({ & $arm })
+    $grid.Add_MouseDoubleClick({ if ($view.Grid.SelectedItem -and $view.Check.IsEnabled) { & $check $view.Grid.SelectedItem } })
+    $checkButton.Add_Click({ & $check $view.Grid.SelectedItem })
+    $nextButton.Add_Click({ & $check (@($view.Rows | Where-Object { $_.Pending -and -not $_.Mark }) | Select-Object -First 1) })
+    $doneButton.Add_Click({ & $mark 'Done' })
+    $skipButton.Add_Click({ & $mark 'Skipped' })
+    $clearButton.Add_Click({ & $mark '' })
+    $retryButton.Add_Click({
+            $row = $view.Grid.SelectedItem
+            if (-not $row) { return }
+            try { $new = New-SmtpMigrationBatchRetry -SetPath $view.SetPath -Name ([string]$row.Name); Write-Log "Made batch $new from the failures of $($row.Name)."; & $refresh $new }
+            catch { $view.Note.Text = [string]$_.Exception.Message }
+        })
+    $runButton.Add_Click({
+            $row = $view.Grid.SelectedItem
+            if ($row -and (Show-BatchRun ([string]$row.BackupPath))) { $d.Close() }
+        })
+    $fileButton.Add_Click({ $row = $view.Grid.SelectedItem; if ($row) { try { Start-Process -FilePath ([string]$row.File) } catch { $view.Note.Text = "Could not open the file. $($_.Exception.Message)" } } })
+    $folderButton.Add_Click({ try { Start-Process explorer.exe -ArgumentList "`"$(Split-Path -Parent $view.SetPath)`"" } catch { } })
+    $deleteButton.Add_Click({ $row = $view.Grid.SelectedItem; if ($row -and (Remove-BatchFile -SetPath $view.SetPath -Batch $row -Owner $d)) { & $refresh '' } })
+    $close.Add_Click({ $d.Close() })
+
+    [void]$dock.Children.Add($top)
+    [void]$dock.Children.Add($bottom)
+    [void]$dock.Children.Add($grid)
+    $d.Content = $dock
+
+    $first = 0
+    for ($i = 0; $i -lt $sets.Count; $i++) { if ($SetPath -and [string]$sets[$i].SetPath -eq $SetPath) { $first = $i } }
+    $setBox.SelectedIndex = $first
+    if ($NoShow) { return $d }
+    [void]$d.ShowDialog()
+    # The check runs after the window has closed, on the Migrate page where its result shows.
+    if ($view.ContainsKey('Started')) { [void](Start-BatchCheck -SetPath $view.SetPath -Name ([string]$view.Started)) }
+}
+
 function Get-NamesSummary {
     # "12 name(s), 1 note line" for the list of typed names (lines starting with # are notes).
     param([string]$Text)
