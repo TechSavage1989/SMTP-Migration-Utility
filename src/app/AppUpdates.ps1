@@ -171,7 +171,7 @@ function ConvertFrom-AppReleaseNotes {
     # Returns blocks: Kind = Heading | Bullet | Text, with inline Segments.
     param([string]$Markdown)
     $blocks = New-Object System.Collections.Generic.List[object]
-    if (-not $Markdown) { return , $blocks.ToArray() }
+    if (-not $Markdown) { return $blocks.ToArray() }
     foreach ($raw in ($Markdown -split "`r?`n")) {
         $line = $raw.TrimEnd()
         if ($line.Trim() -eq '' -or $line.Trim() -match '^(-{3,}|\*{3,})$' -or $line.Trim().StartsWith('<!--')) { continue }
@@ -185,7 +185,7 @@ function ConvertFrom-AppReleaseNotes {
             $blocks.Add((New-Object PSObject -Property @{ Kind = 'Text'; Segments = (ConvertFrom-AppInlineMarkdown $line.Trim()) }))
         }
     }
-    return , $blocks.ToArray()
+    return $blocks.ToArray()
 }
 
 function Get-AppReleaseHighlights {

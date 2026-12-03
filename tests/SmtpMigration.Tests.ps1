@@ -194,8 +194,9 @@ Describe 'Preflight' {
     }
 
     It 'skips when the proposed UPN is taken' {
+        # No jsmith@ alias, so only the UPN (not an address) clashes with 'other'.
         Connect-SmtpMigrationFakeDirectory -UpnSuffixes @('new.example.gov') -Objects @(
-            $script:John
+            New-SmtpMigrationFakeObject -Type User -SamAccountName 'jsmith' -Name 'John Smith' -UserPrincipalName 'jsmith@corp.local' -Mail 'john.smith@old.example.com' -ProxyAddresses @('SMTP:john.smith@old.example.com')
             New-SmtpMigrationFakeObject -Type User -SamAccountName 'other' -UserPrincipalName 'jsmith@new.example.gov' -ProxyAddresses @()
         ) | Out-Null
         $p = Invoke-SmtpMigrationPreflight -Targets @(Import-SmtpMigrationTargets -Identity 'jsmith') -OldDomain $script:Old -NewDomain $script:New -UpdateUpn -UpnMode KeepUpnPrefix
@@ -465,8 +466,9 @@ Describe 'Exchange server commands use the OnPrem prefix' {
 
 Describe 'Built-in self-test (same checks as the GUI button)' {
     BeforeAll {
-        . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Samples\DemoDirectory.ps1')
-        . (Join-Path $PSScriptRoot 'Invoke-SelfTest.ps1')
+        $app = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\app'
+        . (Join-Path $app 'Samples\DemoDirectory.ps1')
+        . (Join-Path $app 'SelfTest\Invoke-SelfTest.ps1')
         $script:selfTest = @(Invoke-SmtpMigrationSelfTest)
     }
     It 'passes every self-test check' {

@@ -1019,6 +1019,7 @@ function Invoke-SmtpMigrationApply {
 
         $doUpn = [bool]$settings.UpdateUpn -and -not [string]::IsNullOrWhiteSpace($item.ProposedUPN)
         $written = $false
+        $addressesDone = $false
         $upnResult = $(if ($doUpn) { 'Pending' } elseif ($item.ObjectType -eq 'Group') { 'Not applicable' } else { 'Not requested' })
 
         $newDomain = $(if ($item.PSObject.Properties['TargetDomain'] -and $item.TargetDomain) { [string]$item.TargetDomain } else { [string]$settings.NewDomain })
@@ -1117,6 +1118,7 @@ function Invoke-SmtpMigrationApply {
 
             $written = $true    # from here on a failure may leave a partial change
             Set-MigProxyAndMail -ObjectGUID $item.ObjectGUID -Directory $directory -ProxyAddresses $newProxies -Mail $item.ProposedPrimarySMTP
+            $addressesDone = $true
 
             if ($doUpn) {
                 if ((Get-MigString $obj 'UserPrincipalName') -ceq $item.ProposedUPN) {
@@ -1189,7 +1191,7 @@ function Invoke-SmtpMigrationApply {
                     UPNResult      = $upnResult
                     TargetAddress  = ''
                     Result         = 'FAILED'
-                    PartialChange  = $(if ($written) { 'POSSIBLY - check it, or roll this object back' } else { 'No' })
+                    PartialChange  = $(if ($addressesDone) { 'YES - the addresses changed but a later step failed; roll this object back or finish it by hand' } elseif ($written) { 'POSSIBLY - check it, or roll this object back' } else { 'No' })
                     Error          = $_.Exception.Message
                     ObjectGUID     = $item.ObjectGUID
                 })
