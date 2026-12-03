@@ -21,7 +21,7 @@ A Windows app that moves mail addresses and sign-in names between domains in AD,
 ## Never re-run tests on unchanged code; release fast
 
 - **Never re-run tests that already passed on the same code, data or files.** Re-test only what changed, plus anything that depends on it. Record what was verified, and at which commit, in `DEVELOPMENT_HANDOFF.md`.
-- `scripts/tested_before.py` fingerprints every tracked file except documentation (`docs/`, `*.md`) and finds a green `ci.yml` run of the same code. CI skips the Windows job when one exists (so docs-only changes, such as new screenshots, aren't re-tested), and `release.yml` skips its test suite. The release still checks the bytes signing changed (`Test-Package.ps1 -Signed`: signature, version resource, embedded scripts, real window).
+- `scripts/tested_before.py` fingerprints every tracked file except documentation (`docs/`, `*.md`) and the files CI never runs (`release.yml`, `delete-merged-branches.yml`, the script itself) and finds a green `ci.yml` run of the same code. CI skips the Windows job when one exists (so docs-only changes, such as new screenshots, aren't re-tested), and `release.yml` skips its test suite. The release still checks the bytes signing changed (`Test-Package.ps1 -Signed`: signature, version resource, embedded scripts, real window).
 - **Ship releases, signed ones included, as fast as possible.** Build, sign and publish in one pass. Never skip signing, hash verification or checks for anything that changed.
 
 ## Versions and releases
@@ -49,6 +49,12 @@ One update design, drawn by these functions in `Start-SmtpMigrationGui.ps1`; reu
 ## Layout
 
 Root allowlist (enforced by `scripts/check_layout.py` in CI): `README.md`, `AGENTS.md`, `CLAUDE.md`, `DEVELOPMENT_HANDOFF.md`, `VERSION`, `go.mod` (Go requires it at the module root), `.gitignore`, `.gitattributes`, `.github`, `src`, `tests`, `scripts`, `docs`. A new root entry needs an allowlist edit and a reason here, in the same pull request. Images only as PNG under `docs/images/`. Never commit builds, `.syso`, ZIPs or logs.
+
+## Gotchas
+
+- Windows PowerShell 5.1 with `$ErrorActionPreference = 'Stop'` turns any stderr line from a native tool (`gh`, `git`, `az`, `sign`) into a terminating error, even with `2>$null`. Workflow steps set `'Continue'` and check `$LASTEXITCODE`.
+- Objects from `New-Object` stored into an `object`-typed slot (for example `ResourceDictionary`) stay wrapped in a PSObject; WPF then sees text. Store `$x.PSObject.BaseObject`.
+- A method that returns a value (for example `Dispatcher.Invoke`) inside a callback adds that value to the calling function's output. Discard it with `[void]` or `$null =`.
 
 ## Branches
 

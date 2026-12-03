@@ -2,7 +2,8 @@
 
 Prints the URL of a successful CI run whose code fingerprint matches HEAD and
 exits 0, or exits 1 when there is none. The fingerprint covers every tracked
-file except documentation (docs/ and *.md), so a docs-only change, such as new
+file except documentation (docs/ and *.md) and the release and branch-cleanup
+workflows, which CI does not run, so a docs-only change, such as new
 README screenshots, reuses the earlier result instead of testing again.
 
     python scripts/tested_before.py --repo OWNER/NAME [--workflow ci.yml] [--exclude-run ID]
@@ -20,8 +21,12 @@ def git(*args):
     return subprocess.run(['git', *args], capture_output=True, text=True, check=True).stdout
 
 
+# Files CI does not exercise: documentation, and workflows that CI never runs.
+NOT_TESTED = {'.github/workflows/release.yml', '.github/workflows/delete-merged-branches.yml', 'scripts/tested_before.py'}
+
+
 def is_doc(path):
-    return path.startswith('docs/') or path.lower().endswith('.md')
+    return path.startswith('docs/') or path.lower().endswith('.md') or path in NOT_TESTED
 
 
 def fingerprint(rev='HEAD'):

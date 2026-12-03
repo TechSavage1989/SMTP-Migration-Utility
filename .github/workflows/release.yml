@@ -53,6 +53,7 @@ jobs:
         id: version
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Continue'  # native tools write to stderr; exit codes are checked
           $v = (Get-Content VERSION -Raw).Trim()
           if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "VERSION must be X.Y.Z, got '$v'" }
           $dry = '${{ inputs.dry_run }}' -eq 'true'
@@ -71,6 +72,7 @@ jobs:
         id: tested
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Continue'  # native tools write to stderr; exit codes are checked
           $run = python scripts/tested_before.py --repo '${{ github.repository }}'
           if ($LASTEXITCODE -eq 0) {
             Write-Output "CI already passed for this code: $run. Not testing again."
@@ -84,6 +86,7 @@ jobs:
         if: steps.tested.outputs.tested != 'true'
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Continue'  # native tools write to stderr; exit codes are checked
           Install-Module Pester -RequiredVersion 5.6.1 -Force -SkipPublisherCheck -Scope CurrentUser
           Import-Module Pester -RequiredVersion 5.6.1
           $cfg = New-PesterConfiguration; $cfg.Run.Path = '.\tests'; $cfg.Run.Exit = $true
@@ -105,6 +108,7 @@ jobs:
       - name: Install the Azure Artifact Signing client
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Continue'  # native tools write to stderr; exit codes are checked
           dotnet tool install --global sign --version $env:SIGN_TOOL_VERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Sign in to Azure with OIDC (no stored password)
@@ -117,6 +121,7 @@ jobs:
       - name: Sign the PowerShell scripts before they are embedded
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Continue'  # native tools write to stderr; exit codes are checked
           # Signed scripts also run where Group Policy enforces AllSigned or RemoteSigned.
           $files = @(Get-ChildItem .\src\app -Recurse -File -Include *.ps1, *.psm1, *.psd1 | ForEach-Object { $_.FullName })
           sign code artifact-signing --artifact-signing-endpoint $env:SIGN_ENDPOINT --artifact-signing-account $env:SIGN_ACCOUNT --artifact-signing-certificate-profile $env:SIGN_PROFILE --azure-credential-type azure-cli --timestamp-url $env:SIGN_TIMESTAMP_URL --timestamp-digest SHA256 --file-digest SHA256 --description 'SMTP Migration Utility' --description-url 'https://github.com/${{ github.repository }}' @files
@@ -135,6 +140,7 @@ jobs:
       - name: Sign the executable
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Continue'  # native tools write to stderr; exit codes are checked
           $exe = (Resolve-Path dist\SmtpMigrationUtility.exe).Path
           sign code artifact-signing --artifact-signing-endpoint $env:SIGN_ENDPOINT --artifact-signing-account $env:SIGN_ACCOUNT --artifact-signing-certificate-profile $env:SIGN_PROFILE --azure-credential-type azure-cli --timestamp-url $env:SIGN_TIMESTAMP_URL --timestamp-digest SHA256 --file-digest SHA256 --description 'SMTP Migration Utility' --description-url 'https://github.com/${{ github.repository }}' $exe
           if ($LASTEXITCODE -ne 0) { throw 'Code signing failed' }
@@ -145,7 +151,10 @@ jobs:
       - name: Sign out of Azure
         if: always()
         shell: powershell
-        run: az logout 2>$null; exit 0
+        run: |
+          $ErrorActionPreference = 'Continue'
+          az logout 2>$null
+          exit 0
 
       - name: Check the signed bytes (version, embedded scripts, real window)
         shell: powershell
@@ -154,6 +163,7 @@ jobs:
       - name: Checksum
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Continue'  # native tools write to stderr; exit codes are checked
           $hash = (Get-FileHash -Algorithm SHA256 dist\SmtpMigrationUtility.exe).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText("$PWD\dist\SmtpMigrationUtility.exe.sha256", "$hash  SmtpMigrationUtility.exe`n")
           Write-Output "SHA-256: $hash"
@@ -170,6 +180,7 @@ jobs:
         if: steps.version.outputs.dry != 'true'
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Continue'  # native tools write to stderr; exit codes are checked
           $v = '${{ steps.version.outputs.version }}'
           gh release create "v$v" dist\SmtpMigrationUtility.exe dist\SmtpMigrationUtility.exe.sha256 --title "SMTP Migration Utility $v" --notes-file "docs\releases\v$v.md" --target $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Publishing failed' }
