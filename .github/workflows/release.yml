@@ -67,6 +67,7 @@ jobs:
           }
           "version=$v" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
           "dry=$($dry.ToString().ToLowerInvariant())" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          exit 0  # gh's expected 404 above must not become the step's exit code
 
       - name: Was this code already tested? (documentation excluded)
         id: tested
@@ -81,6 +82,7 @@ jobs:
             Write-Output 'No green CI run for this code; running the tests here.'
             'tested=false' | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
+          exit 0
 
       - name: Tests (only when this tree was not tested yet)
         if: steps.tested.outputs.tested != 'true'

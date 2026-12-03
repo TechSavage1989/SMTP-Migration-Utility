@@ -52,7 +52,7 @@ Root allowlist (enforced by `scripts/check_layout.py` in CI): `README.md`, `AGEN
 
 ## Gotchas
 
-- Windows PowerShell 5.1 with `$ErrorActionPreference = 'Stop'` turns any stderr line from a native tool (`gh`, `git`, `az`, `sign`) into a terminating error, even with `2>$null`. Workflow steps set `'Continue'` and check `$LASTEXITCODE`.
+- Windows PowerShell 5.1 with `$ErrorActionPreference = 'Stop'` turns any stderr line from a native tool (`gh`, `git`, `az`, `sign`) into a terminating error, even with `2>$null`. Workflow steps set `'Continue'` and check `$LASTEXITCODE`. A step also fails with the last native command's exit code, so a step whose last native call may expectedly fail ends with `exit 0`.
 - Objects from `New-Object` stored into an `object`-typed slot (for example `ResourceDictionary`) stay wrapped in a PSObject; WPF then sees text. Store `$x.PSObject.BaseObject`.
 - A method that returns a value (for example `Dispatcher.Invoke`) inside a callback adds that value to the calling function's output. Discard it with `[void]` or `$null =`.
 
