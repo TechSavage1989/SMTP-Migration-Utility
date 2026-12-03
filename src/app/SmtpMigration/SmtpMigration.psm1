@@ -1721,6 +1721,44 @@ function Export-SmtpMigrationUserNotice {
     return [pscustomobject]@{ ListCsv = $csv; Template = $txt; Filled = $filled; Folder = $(if ($list.Count) { $each } else { '' }); Count = $list.Count }
 }
 
+function New-SmtpMigrationOutlookDrafts {
+    <#
+    .SYNOPSIS
+        Puts one filled-in notice per person in the Drafts folder of the Outlook on this computer.
+        Nothing is sent: a person reviews the drafts and sends them from Outlook.
+    .OUTPUTS
+        One row per person: Name, To, Result (DRAFT or FAILED), Error.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][object[]]$Rows,
+        [string]$ChangeDate,
+        [string]$Organization,
+        [string]$Contact,
+        [scriptblock]$OnProgress
+    )
+    $list = @(Get-SmtpMigrationUserNoticeList -Rows $Rows -ChangeDate $ChangeDate)
+    if ($list.Count -eq 0) { return }
+    $outlook = $null
+    try { $outlook = New-Object -ComObject Outlook.Application -ErrorAction Stop }
+    catch { throw "Outlook drafts need the classic Outlook desktop app on this computer, and it could not be started ($($_.Exception.Message)). Use the .eml files in the User-Notices folder instead: each one opens as a draft." }
+    $index = 0
+    foreach ($person in $list) {
+        $index++
+        $n = Get-SmtpMigrationUserNoticeText -Person $person -ChangeDate $ChangeDate -Organization $Organization -Contact $Contact
+        if ($OnProgress) { & $OnProgress $index $list.Count "Draft for $($person.Name)" }
+        $result = 'DRAFT'; $problem = ''
+        try {
+            $mail = $outlook.CreateItem(0)
+            $mail.To = [string]$n.To
+            $mail.Subject = [string]$n.Subject
+            $mail.Body = [string]$n.Body
+            $mail.Save()
+        }
+        catch { $result = 'FAILED'; $problem = $_.Exception.Message }
+        [pscustomobject]@{ Status = $(if ($result -eq 'DRAFT') { 'OK' } else { 'ERROR' }); Result = $result; Name = $person.Name; To = $n.To; Error = $problem }
+    }
+}
+
 function Invoke-SmtpMigrationDeltaSync {
     <#
     .SYNOPSIS
@@ -1790,6 +1828,7 @@ Export-ModuleMember -Function @(
     'Export-SmtpMigrationBatches',
     'Export-SmtpMigrationUserNotice',
     'Get-SmtpMigrationUserNoticeList',
+    'New-SmtpMigrationOutlookDrafts',
     'Get-SmtpMigrationUserNoticeText',
     'Invoke-SmtpMigrationDeltaSync',
     'Connect-SmtpMigrationExchangeServer',

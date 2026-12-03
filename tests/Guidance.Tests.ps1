@@ -256,3 +256,17 @@ Describe 'User notice' {
         $text | Should -Match 'contact the IT help desk'
     }
 }
+
+Describe 'Outlook drafts' {
+    It 'explains what to do when Outlook is not on this computer' {
+        $outlookHere = $false
+        try { $outlookHere = [bool][Type]::GetTypeFromProgID('Outlook.Application') } catch { }
+        if ($outlookHere) { Set-ItResult -Skipped -Because 'Outlook is installed here, and this test must not create drafts'; return }
+        $plan = Get-DemoPlan
+        { New-SmtpMigrationOutlookDrafts -Rows $plan.Plan } | Should -Throw '*classic Outlook*'
+    }
+
+    It 'does nothing when nobody is marked to change' {
+        @(New-SmtpMigrationOutlookDrafts -Rows @()).Count | Should -Be 0
+    }
+}

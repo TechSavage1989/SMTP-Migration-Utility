@@ -690,6 +690,7 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
               <Button x:Name="BatchButton" Content="Save batch files..." Margin="6,0,0,0" ToolTip="Saves the accounts marked 'Will change' as separate CSV files (Batch-01.csv, Batch-02.csv, ...). Nothing is changed. Later, load one file at a time in Step 3, check it and apply it, so you can migrate in stages."/>
             </StackPanel>
             <Button x:Name="NoticeButton" Content="Save user notice..." Margin="0,0,8,6" ToolTip="Writes a filled-in notice for each person (name, old and new address, sign-in change, the date and who to contact), plus a list for a mail merge"/>
+            <Button x:Name="OutlookDraftsButton" Content="Create Outlook drafts..." Margin="0,0,8,6" IsEnabled="False" ToolTip="After Save user notice: puts each person's filled-in notice in the Drafts folder of Outlook on this computer, so you can review and send them. Nothing is sent by the app."/>
             <Button x:Name="OpenNoticeButton" Content="Open notice" Margin="0,0,8,6" IsEnabled="False" ToolTip="Open the saved, filled-in notices in their default app"/>
             <Button x:Name="ReportButton" Content="Build a report..." Margin="0,0,8,6" ToolTip="Save any list from this run (the plan, skipped rows, results, the Microsoft 365 comparison and more) as CSV or a printable page, with the columns and filters you choose"/>
             <Button x:Name="OpenFolderButton" Content="Open reports folder" Margin="0,0,8,6"/>
@@ -995,6 +996,7 @@ $state = @{
     Reconciliation  = $null
     RollbackResults = $null
     SyncServers     = $null
+    NoticeOptions   = $null
     ThemeName    = 'Light'
     Closing      = $false
 }
@@ -2440,6 +2442,7 @@ function Update-ApplyState {
     $ui.ApplyButton.IsEnabled = [bool]($canConfirm -and $ui.ApplyConfirmBox.Text -ceq 'APPLY')
     foreach ($n in @('SelectAllBox', 'SelectReadyButton', 'SelectExcludedButton', 'SelectInvertButton')) { $ui[$n].IsEnabled = [bool]$state.Preflight }
     $ui.OpenNoticeButton.IsEnabled = [bool]($state.NoticePath -and (Test-Path -LiteralPath $state.NoticePath))
+    $ui.OutlookDraftsButton.IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight -and $state.NoticeOptions)
     foreach ($n in @('ExcludeButton', 'IncludeButton', 'FirstNButton', 'BatchButton', 'NoticeButton')) {
         $ui[$n].IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight -and (-not $applied))
     }
@@ -2559,6 +2562,7 @@ function Clear-Plan {
     $state.Preflight = $null
     $state.Results = $null
     $state.Reconciliation = $null
+    $state.NoticeOptions = $null
     $state.Paths = $null
     $ui.ApplyConfirmBox.Text = ''
     $ui.SummaryText.Text = ''
@@ -3107,9 +3111,28 @@ $ui.NoticeButton.Add_Click({
         $notice = Export-SmtpMigrationUserNotice -Rows $rows -OutputFolder $state.Paths.Folder -ChangeDate $opts.ChangeDate -Organization $opts.Organization -Contact $opts.Contact
         Write-Log "User notice: $($notice.Count) person/people. Filled notices: $($notice.Filled)  List: $($notice.ListCsv)  Template: $($notice.Template)"
         $state.NoticePath = [string]$notice.Filled
+        $state.NoticeOptions = $opts
         Update-ApplyState
         $text = "Saved a filled-in notice for each of $($notice.Count) account(s).`n`nAll in one file:`n$($notice.Filled)`n`nOne .txt and one .eml (opens as an email draft) per person:`n$($notice.Folder)`n`nList for a mail merge and the template:`n$($notice.ListCsv)`n$($notice.Template)`n`nOpen the filled-in notices now?"
         if ([System.Windows.MessageBox]::Show($window, $text, 'SMTP Migration Utility', 'YesNo', 'Information') -eq 'Yes') { Open-NoticeFile }
+    })
+
+$ui.OutlookDraftsButton.Add_Click({
+        if (-not $state.Preflight -or -not $state.NoticeOptions) { return }
+        $rows = if ($state.Results) { $state.Results } else { $state.Preflight.Plan }
+        $count = @(Get-SmtpMigrationUserNoticeList -Rows $rows).Count
+        if ($count -eq 0) { Show-Message 'No account is marked to change, so there is nobody to notify.'; return }
+        if ($state.Demo) { Write-Log "Demo mode: $count Outlook draft(s) would be created now."; Show-Message "Demo mode: no drafts were created. With real accounts this puts $count notice(s) in your Outlook Drafts folder."; return }
+        if (-not (Confirm-Action "Create $count draft(s) in the Drafts folder of Outlook on this computer?`n`nNothing is sent. You review the drafts in Outlook and send them yourself." 'Create Outlook drafts')) { return }
+        Invoke-Guarded 'Could not create the Outlook drafts.' {
+            $o = $state.NoticeOptions
+            $made = @(New-SmtpMigrationOutlookDrafts -Rows $rows -ChangeDate $o.ChangeDate -Organization $o.Organization -Contact $o.Contact -OnProgress $progressCallback)
+            $good = @($made | Where-Object { $_.Result -eq 'DRAFT' }).Count
+            foreach ($m in @($made | Where-Object { $_.Result -ne 'DRAFT' })) { Write-Log "  FAILED draft for $($m.Name): $($m.Error)" }
+            Write-Log "Outlook drafts: $good created, $($made.Count - $good) failed."
+            Set-Status "Outlook drafts: $good created, $($made.Count - $good) failed." 100
+            Show-Message "$good draft(s) are in your Outlook Drafts folder, $($made.Count - $good) failed. Open Outlook to review and send them." -Icon $(if ($made.Count - $good) { 'Warning' } else { 'Information' })
+        }
     })
 
 function Open-NoticeFile {
