@@ -1021,7 +1021,7 @@ catch { }
                       <TextBox x:Name="CsvBox"/>
                     </DockPanel>
                     <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" FontSize="12"
-                               Text="A CSV list or an Excel review workbook (.xlsx). In a CSV one column is enough: Username, LogonName, SamAccountName, GroupName or EmailAddress."
+                               Text="CSV or Excel review workbook. One CSV column is enough: Username, LogonName, SamAccountName, GroupName or EmailAddress."
                                ToolTip="Optional columns: Migrate (Yes/No) leaves rows out; NewEmailAddress gives someone a specific new address. Not sure? Save the sample CSV and fill it in."/>
                   </StackPanel>
                   <Grid>

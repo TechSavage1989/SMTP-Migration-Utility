@@ -598,7 +598,7 @@ function Show-FixDialog {
 
     [void]$root.Children.Add($foundRow)
     [void]$root.Children.Add($results)
-    if ($buttons.Children.Count -gt 2) { $mainButton = $buttons.Children[0]; $buttons.Children.RemoveAt(0); [void]$buttons.Children.Add($mainButton) }
+    if ($buttons.Children.Count -gt 2) { $mainButton = $buttons.Children[0]; $buttons.Children.RemoveAt(0); $mainButton.Margin = '8,0,0,0'; [void]$buttons.Children.Add($mainButton) }
     $buttons.HorizontalAlignment = 'Right'
     Set-DialogFooter -Dialog $d -Scroll $scroll -Footer @($buttons)
     if ($NoShow) { return $d }
