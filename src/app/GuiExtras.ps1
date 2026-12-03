@@ -415,6 +415,86 @@ function Use-FixCandidate {
     return $true
 }
 
+$script:FixFieldLabels = @{ Why = 'Why'; SamAccountName = 'Logon name'; Mail = 'Email'; UserPrincipalName = 'Sign-in name'; DistinguishedName = 'Where it is'; ObjectClass = 'Type'; Type = 'Type'; Directory = 'Directory'; DisplayName = 'Display name' }
+
+function Get-FixCandidateText {
+    # One found object as plain text (for Copy and Copy all).
+    param($Candidate)
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($p in $Candidate.PSObject.Properties) {
+        $v = [string]$p.Value
+        if (-not $v) { continue }
+        $label = $(if ($script:FixFieldLabels.ContainsKey($p.Name)) { $script:FixFieldLabels[$p.Name] } else { $p.Name })
+        $lines.Add("${label}: $v")
+    }
+    return ($lines -join "`r`n")
+}
+
+function New-FixCandidateCard {
+    # One found object as a card: its name, then each value with a plain-word label. Every value
+    # can be selected and has its own Copy; the card has a Copy for all of it. Handlers read
+    # only the sender's Tag, so each button copies its own value.
+    param($Candidate, [switch]$AllowUse)
+    $card = New-GuiCard
+    $card.Card.Margin = '0,8,0,0'; $card.Card.Padding = '14,10'
+    $head = New-Object System.Windows.Controls.DockPanel
+    $copyCard = New-Object System.Windows.Controls.Button
+    $copyCard.Content = 'Copy'; $copyCard.Style = $window.FindResource('Quiet'); $copyCard.Padding = '9,1'; $copyCard.MinHeight = 24; $copyCard.Margin = '8,0,0,0'
+    $copyCard.ToolTip = 'Copy everything on this card'
+    $copyCard.Tag = Get-FixCandidateText $Candidate
+    $copyCard.Add_Click({ param($src, $e); Copy-TextToClipboard ([string]$src.Tag) 'the details' })
+    [System.Windows.Controls.DockPanel]::SetDock($copyCard, 'Right')
+    [void]$head.Children.Add($copyCard)
+    $useButton = $null
+    if ($AllowUse) {
+        $useButton = New-Object System.Windows.Controls.Button
+        $useButton.Content = 'Use this account'; $useButton.Style = $window.FindResource('Primary'); $useButton.Padding = '12,2'; $useButton.MinHeight = 26; $useButton.Margin = '8,0,0,0'
+        $useButton.ToolTip = 'Puts this account in place of the name that was not found'
+        $useButton.Tag = $Candidate
+        [System.Windows.Controls.DockPanel]::SetDock($useButton, 'Right')
+        [void]$head.Children.Add($useButton)
+    }
+    $title = [string](Get-RowValue $Candidate 'Name')
+    if (-not $title) { $title = [string](Get-RowValue $Candidate 'SamAccountName') }
+    if (-not $title) { $title = [string](Get-RowValue $Candidate 'Mail') }
+    $name = New-GuiText -Value $title -Weight 'SemiBold' -Size 14
+    $name.VerticalAlignment = 'Center'
+    [void]$head.Children.Add($name)
+    [void]$card.Panel.Children.Add($head)
+
+    $grid = New-Object System.Windows.Controls.Grid
+    $grid.Margin = '0,6,0,0'
+    foreach ($w in @('Auto', '*', 'Auto')) { $c = New-Object System.Windows.Controls.ColumnDefinition; $c.Width = $w; [void]$grid.ColumnDefinitions.Add($c) }
+    $copies = New-Object System.Collections.Generic.List[object]
+    foreach ($p in $Candidate.PSObject.Properties) {
+        $v = [string]$p.Value
+        if (-not $v -or $p.Name -eq 'Name') { continue }
+        $r = $grid.RowDefinitions.Count
+        $def = New-Object System.Windows.Controls.RowDefinition; $def.Height = 'Auto'; [void]$grid.RowDefinitions.Add($def)
+        $labelText = $(if ($script:FixFieldLabels.ContainsKey($p.Name)) { $script:FixFieldLabels[$p.Name] } else { $p.Name })
+        $label = New-GuiText -Value $labelText -Brush 'B.Muted' -Space '0,3,14,3'
+        $label.VerticalAlignment = 'Top'; $label.ToolTip = $p.Name
+        [System.Windows.Controls.Grid]::SetRow($label, $r)
+        $value = New-Object System.Windows.Controls.TextBox
+        $value.Text = $v; $value.IsReadOnly = $true; $value.TextWrapping = 'Wrap'
+        $value.BorderThickness = '0'; $value.Background = [System.Windows.Media.Brushes]::Transparent; $value.Padding = '0'; $value.MinHeight = 0; $value.Margin = '0,3,0,3'
+        $value.VerticalAlignment = 'Top'; $value.ToolTip = 'You can select this text, or use Copy'
+        [System.Windows.Controls.Grid]::SetRow($value, $r); [System.Windows.Controls.Grid]::SetColumn($value, 1)
+        $copy = New-Object System.Windows.Controls.Button
+        $copy.Content = 'Copy'; $copy.Style = $window.FindResource('Quiet'); $copy.Padding = '8,0'; $copy.MinHeight = 22; $copy.Margin = '8,0,0,0'; $copy.FontSize = 12
+        $copy.VerticalAlignment = 'Top'
+        $copy.ToolTip = "Copy the $($labelText.ToLower())"
+        $copy.Tag = @{ Text = $v; What = "the $($labelText.ToLower())" }
+        $copy.Add_Click({ param($src, $e); Copy-TextToClipboard ([string]$src.Tag.Text) ([string]$src.Tag.What) })
+        [System.Windows.Controls.Grid]::SetRow($copy, $r); [System.Windows.Controls.Grid]::SetColumn($copy, 2)
+        foreach ($x in @($label, $value, $copy)) { [void]$grid.Children.Add($x) }
+        $copies.Add($copy)
+    }
+    [void]$card.Panel.Children.Add($grid)
+    $card.Card.Tag = @{ CopyCard = $copyCard; Use = $useButton; Copies = $copies; Grid = $grid }
+    return $card.Card
+}
+
 function Show-FixDialog {
     # -NoShow returns the window without opening it (for the window test).
     param($Row, [switch]$NoShow)
@@ -463,22 +543,22 @@ function Show-FixDialog {
         [void]$root.Children.Add((New-GuiText -Value "$n.  $s" -Space '0,0,0,5'))
     }
 
-    $results = New-Object System.Windows.Controls.DataGrid
-    $results.AutoGenerateColumns = $true
-    $results.IsReadOnly = $true
-    $results.SelectionMode = 'Single'
-    $results.MaxHeight = 190
-    $results.Margin = '0,10,0,0'
+    # What was found: one card per object, in the app's own look, with everything copyable.
+    $results = New-Object System.Windows.Controls.StackPanel
     $results.Visibility = 'Collapsed'
-    $found = New-GuiText -Value '' -Brush 'B.Muted' -Space '0,8,0,0'
-    $found.Visibility = 'Collapsed'
+    $foundRow = New-Object System.Windows.Controls.DockPanel
+    $foundRow.Margin = '0,14,0,0'; $foundRow.Visibility = 'Collapsed'
+    $copyAll = New-Object System.Windows.Controls.Button
+    $copyAll.Content = 'Copy all'; $copyAll.Style = $window.FindResource('Quiet'); $copyAll.Padding = '9,1'; $copyAll.MinHeight = 24; $copyAll.Margin = '8,0,0,0'
+    $copyAll.ToolTip = 'Copy every object found, as text'
+    $copyAll.Add_Click({ param($src, $e); if ($src.Tag) { Copy-TextToClipboard ([string]$src.Tag) 'everything found' } })
+    [System.Windows.Controls.DockPanel]::SetDock($copyAll, 'Right')
+    [void]$foundRow.Children.Add($copyAll)
+    $found = New-GuiText -Value '' -Brush 'B.Muted'
+    $found.VerticalAlignment = 'Center'
+    [void]$foundRow.Children.Add($found)
 
     $buttons = New-Object System.Windows.Controls.WrapPanel
-    $buttons.Margin = '0,14,0,0'
-    $use = New-Object System.Windows.Controls.Button
-    $use.Content = 'Use this account'
-    $use.IsEnabled = $false
-    $use.Visibility = 'Collapsed'
     if ($g.Action) {
         $find = New-Object System.Windows.Controls.Button
         $find.Style = $window.FindResource('Primary')
@@ -489,20 +569,23 @@ function Show-FixDialog {
                 try {
                     $window.Cursor = [System.Windows.Input.Cursors]::Wait
                     $list = @(Get-SmtpMigrationFixCandidates -Row $Row -Action $g.Action)
-                    $results.ItemsSource = $list
+                    $results.Children.Clear()
+                    foreach ($item in $list) {
+                        $one = New-FixCandidateCard -Candidate $item -AllowUse:($g.Action -ne 'ShowOwner')
+                        if ($one.Tag.Use) { $one.Tag.Use.Add_Click({ param($src, $e); if (Use-FixCandidate -Row $Row -Candidate $src.Tag) { $d.Close() } }) }
+                        [void]$results.Children.Add($one)
+                    }
+                    $copyAll.Tag = (@($list | ForEach-Object { Get-FixCandidateText $_ }) -join "`r`n`r`n")
+                    $copyAll.Visibility = $(if ($list.Count) { 'Visible' } else { 'Collapsed' })
                     $results.Visibility = 'Visible'
-                    $found.Visibility = 'Visible'
+                    $foundRow.Visibility = 'Visible'
                     $found.Text = $(if ($list.Count) { "$($list.Count) found. Nothing was changed." } else { 'Nothing found. Check the spelling, or look in the other directory (Step 2).' })
-                    if ($g.Action -ne 'ShowOwner' -and $list.Count) { $use.Visibility = 'Visible' }
                 }
-                catch { $found.Visibility = 'Visible'; $found.Text = "The lookup failed: $($_.Exception.Message)" }
+                catch { $foundRow.Visibility = 'Visible'; $copyAll.Visibility = 'Collapsed'; $found.Text = "The lookup failed: $($_.Exception.Message)" }
                 finally { $window.Cursor = $null }
             })
         [void]$buttons.Children.Add($find)
     }
-    $results.Add_SelectionChanged({ $use.IsEnabled = ($null -ne $results.SelectedItem) })
-    $use.Add_Click({ if ($results.SelectedItem -and (Use-FixCandidate -Row $Row -Candidate $results.SelectedItem)) { $d.Close() } })
-    [void]$buttons.Children.Add($use)
     $guide = New-Object System.Windows.Controls.Button
     $guide.Content = 'Open the guide'
     $guide.Style = $window.FindResource('Quiet')
@@ -512,7 +595,7 @@ function Show-FixDialog {
     $close.Add_Click({ $d.Close() })
     [void]$buttons.Children.Add($close)
 
-    [void]$root.Children.Add($found)
+    [void]$root.Children.Add($foundRow)
     [void]$root.Children.Add($results)
     Set-DialogFooter -Dialog $d -Scroll $scroll -Footer @($buttons)
     if ($NoShow) { return $d }

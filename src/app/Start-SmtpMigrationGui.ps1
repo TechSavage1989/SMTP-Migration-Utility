@@ -3123,6 +3123,20 @@ function Invoke-SmokeAndScreenshots {
 
             $sendWindow = Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -NoShow
             $sendTexts = @(Get-LogicalText $sendWindow.Content)
+            # What "How to fix" finds is a card per object, and every value on it can be copied.
+            $fixFound = New-Object PSObject -Property @{ Name = 'External Ben'; SamAccountName = 'contact-bw'; Mail = 'ben.walker@new.example.gov'; UserPrincipalName = '' }
+            $fixCard = New-FixCandidateCard -Candidate $fixFound -AllowUse
+            $fixCardTexts = @(Get-LogicalText $fixCard)
+            $clipWas = $script:ClipboardHook
+            $script:ClipboardHook = { param($t) $script:SmokeClip = $t }
+            $fixCopied = @()
+            foreach ($b in @($fixCard.Tag.Copies)) { $script:SmokeClip = ''; $b.RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent))); $fixCopied += [string]$script:SmokeClip }
+            $script:SmokeClip = ''; $fixCard.Tag.CopyCard.RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent))); $fixWhole = [string]$script:SmokeClip
+            $script:ClipboardHook = $clipWas
+            $fixCardOk = ($fixCardTexts -contains 'External Ben' -and $fixCardTexts -contains 'Logon name' -and $fixCardTexts -contains 'Email' -and $fixCardTexts -notcontains 'Sign-in name' -and $fixCopied.Count -eq 2 -and
+                $fixCopied -contains 'contact-bw' -and $fixCopied -contains 'ben.walker@new.example.gov' -and $fixWhole -match 'Logon name: contact-bw' -and $fixWhole -match 'Email: ben\.walker@new\.example\.gov' -and $null -ne $fixCard.Tag.Use)
+            $log.Add("How to fix, what was found: a card with plain-word labels, each value copies itself ($($fixCopied -join ' | ')), the card copies everything, Use this account on the card: $fixCardOk")
+            if (-not $fixCardOk) { $ok = $false; $log.Add("The card for a found object is not as expected: $($fixCardTexts -join ' | ') / $fixWhole") }
             # The main buttons of a window that scrolls sit in a footer outside the scrolling part.
             $footed = @($fixWindow, $sendWindow, $annSend | ForEach-Object { ($_.Content -is [System.Windows.Controls.DockPanel]) -and ([string]$_.Content.Children[0].Name -eq 'DialogFooter') -and (@(Get-LogicalButtons $_.Content.Children[0]) -contains 'Close') })
             $log.Add("Dialog footers: How to fix, send notices and send announcement keep their buttons outside the scrolling part: $($footed -join ', ')")
