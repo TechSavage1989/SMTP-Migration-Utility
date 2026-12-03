@@ -782,7 +782,7 @@ catch { }
               <DataGridTextColumn Header="New sign-in" Binding="{Binding ProposedUPN}" Width="170"/>
               <DataGridTextColumn Header="targetAddress now" Binding="{Binding CurrentTargetAddress}" Width="170" Visibility="Collapsed"/>
               <DataGridTextColumn Header="New targetAddress" Binding="{Binding ProposedTargetAddress}" Width="170" Visibility="Collapsed"/>
-              <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="*" MinWidth="280">
+              <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="360">
                 <DataGridTextColumn.ElementStyle>
                   <Style TargetType="TextBlock">
                     <Setter Property="Margin" Value="2,0"/>
@@ -1338,6 +1338,19 @@ function Set-StepsSplit {
     $width = [Math]::Max(380, [Math]::Min($total - 12 - 340, (Get-LayoutNumber 'Step2Width' $default)))
     $cols[0].Width = New-Object System.Windows.GridLength $width
     $cols[2].Width = New-Object System.Windows.GridLength 1, ([System.Windows.GridUnitType]::Star)
+}
+
+function Set-ReasonWidth {
+    # The last column of the list takes the width the others leave (never less than 280).
+    # Not a star column: that would squeeze the other columns instead of letting the list scroll.
+    $grid = $ui.PlanGrid
+    if ($grid.ActualWidth -le 0) { return }
+    $reason = $null; $used = 0.0
+    foreach ($c in $grid.Columns) {
+        if ([string]$c.Header -eq 'Reason') { $reason = $c }
+        elseif ([string]$c.Visibility -eq 'Visible') { $used += $c.ActualWidth }
+    }
+    if ($reason) { $reason.Width = New-Object System.Windows.Controls.DataGridLength ([Math]::Max(280, [Math]::Floor($grid.ActualWidth - $used - 28))) }
 }
 
 function Get-NamesHeight {
@@ -3037,8 +3050,10 @@ function Invoke-SmokeAndScreenshots {
                 $editor = Show-NamesEditor -Text "jdoe`r`n# a note`r`nJane Smith" -NoShow
                 $editorOk = ([string]$editor.Tag.Count.Text -eq '2 name(s), 1 note line(s) starting with #' -and [string]$editor.Tag.Numbers.Text -eq "1`r`n2`r`n3" -and [string]$editor.Tag.Box.Text -match 'Jane Smith')
                 $editor.Close()
-                $reasonFills = [bool](@($ui.PlanGrid.Columns | Where-Object { [string]$_.Header -eq 'Reason' })[0].Width.IsStar)
-                $log.Add("Drag handles: all five have a grip, cursor and tooltip $gripsOk, shown $gripsShown, names box $([int]$namesBefore) then $([int]$namesAfter) after a 40 px drag, step 2 dragged to $([int]$step2Dragged), menu dragged to $([int]$menuDragged) and back to $([int]$menuBack), large editor $editorOk, reason column fills $reasonFills")
+                Set-ReasonWidth; $ui.PlanGrid.UpdateLayout()
+                $listColumns = @($ui.PlanGrid.Columns | Where-Object { [string]$_.Visibility -eq 'Visible' })
+                $reasonFills = (@($listColumns | Where-Object { [string]$_.Header -eq 'Reason' })[0].ActualWidth -ge 279 -and @($listColumns | Where-Object { [string]$_.Header -eq 'Input' })[0].ActualWidth -ge 209 -and @($listColumns | Where-Object { [string]$_.Header -eq 'Name' })[0].ActualWidth -ge 149)
+                $log.Add("Drag handles: all five have a grip, cursor and tooltip $gripsOk, shown $gripsShown, names box $([int]$namesBefore) then $([int]$namesAfter) after a 40 px drag, step 2 dragged to $([int]$step2Dragged), menu dragged to $([int]$menuDragged) and back to $([int]$menuBack), large editor $editorOk, list columns keep their width and the reason column fills $reasonFills")
                 if (-not ($gripsOk -and $gripsShown -and [Math]::Abs($namesAfter - $namesBefore - 40) -le 2 -and [Math]::Abs($step2Dragged - 420) -le 2 -and [Math]::Abs($menuDragged - 260) -le 2 -and [Math]::Abs($menuBack - 210) -le 2 -and $editorOk -and $reasonFills)) { $ok = $false; $log.Add('A drag handle, the large editor for names or the list columns are not as expected.') }
                 $keptPlan = $state.Preflight
                 $state.Preflight = $null
@@ -3717,6 +3732,7 @@ $ui.SetupSizer.Add_DragDelta({
     })
 $ui.SetupSizer.Add_DragCompleted({ Set-LayoutNumber 'SetupHeight' ([Math]::Max(120, $ui.StepsScroll.ActualHeight)) -Save })
 $ui.SetupSizer.Add_MouseDoubleClick({ $script:AppSettings.Layout.Remove('SetupHeight'); if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }; Set-MigrateLayout })
+$ui.PlanGrid.Add_SizeChanged({ Set-ReasonWidth })
 $ui.StepsGap.Add_DragDelta({
         param($src, $e)
         Set-LayoutNumber 'Step2Width' ([Math]::Max(380, $ui.Step2Card.ActualWidth + $e.HorizontalChange))
