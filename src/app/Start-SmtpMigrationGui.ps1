@@ -208,10 +208,52 @@ catch { }
         <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="0.92"/></Trigger>
       </Style.Triggers>
     </Style>
+    <!-- The compact form of the standard button, for small actions beside a heading or a value.
+         It has the same border, fill and hover as every other button: nothing clickable is a bare text link. -->
     <Style x:Key="Quiet" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Padding" Value="10,4"/>
+      <Setter Property="MinHeight" Value="28"/>
+    </Style>
+
+    <!-- The small menus of the bar under the list: a card that opens above its button. -->
+    <Style x:Key="MenuCard" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource B.Surface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource B.Line}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="Padding" Value="0,8"/>
+      <Setter Property="Margin" Value="8"/>
+      <Setter Property="TextElement.Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="Effect"><Setter.Value><DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity="0.28"/></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="MenuHead" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{DynamicResource B.Muted}"/>
+      <Setter Property="Margin" Value="12,6,12,4"/>
+    </Style>
+    <Style x:Key="MenuItem" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
       <Setter Property="Background" Value="Transparent"/>
-      <Setter Property="BorderBrush" Value="Transparent"/>
-      <Setter Property="Foreground" Value="{DynamicResource B.AccentText}"/>
+      <Setter Property="Padding" Value="12,7"/>
+      <Setter Property="Margin" Value="4,0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.Hover}"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.Hover}"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.45"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
     </Style>
 
     <!-- A small round button: the "?" that opens the guide, and icons on a field. -->
@@ -566,8 +608,8 @@ catch { }
       <Setter Property="VerticalContentAlignment" Value="Center"/>
       <Style.Triggers>
         <Trigger Property="IsSelected" Value="True">
-          <Setter Property="Background" Value="{DynamicResource B.Accent}"/>
-          <Setter Property="Foreground" Value="{DynamicResource B.OnAccent}"/>
+          <Setter Property="Background" Value="{DynamicResource B.AccentSoft}"/>
+          <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
         </Trigger>
       </Style.Triggers>
     </Style>
@@ -951,37 +993,77 @@ catch { }
             </DataGrid.Columns>
           </DataGrid>
 
+          <!-- One line of grouped commands under the list. Each group opens a small menu; what acts on the
+               ticked rows, and How to fix for the selected row, stay on the bar. -->
           <WrapPanel x:Name="PlanActions" Grid.Row="4" Margin="0,8,0,0" Visibility="Collapsed">
-            <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
-              <TextBlock Style="{StaticResource Label}" Text="Select" FontWeight="SemiBold"/>
-              <Button x:Name="SelectReadyButton" Content="Ready" Margin="0,0,6,0" ToolTip="Select only READY rows"/>
-              <Button x:Name="SelectExcludedButton" Content="Left out" Margin="0,0,6,0" ToolTip="Select only rows you left out"/>
-              <Button x:Name="SelectInvertButton" Content="Invert" Margin="0,0,8,0" ToolTip="Select the rows that are not selected"/>
-              <TextBlock x:Name="SelectionText" Style="{StaticResource Hint}" VerticalAlignment="Center" Text="0 selected"/>
-            </StackPanel>
-            <Button x:Name="ExcludeButton" Content="Leave out selected" Margin="0,0,8,6"/>
-            <Button x:Name="IncludeButton" Content="Put back selected" Margin="0,0,8,6"/>
-            <StackPanel Orientation="Horizontal" Margin="0,0,8,6">
-              <TextBlock Style="{StaticResource Label}" Text="Only the first"/>
-              <TextBox x:Name="FirstNBox" Width="56" Text="5"/>
-              <Button x:Name="FirstNButton" Content="Keep" Margin="6,0,0,0"/>
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" Margin="0,0,8,6">
-              <TextBlock Style="{StaticResource Label}" Text="Batches of"/>
-              <TextBox x:Name="BatchSizeBox" Width="56" Text="100" ToolTip="How many accounts go in each batch file"/>
-              <Button x:Name="BatchButton" Content="Save batch files..." Margin="6,0,0,0" ToolTip="Saves the accounts marked 'Will change' as separate CSV files (Batch-01.csv, Batch-02.csv, ...). Nothing is changed. Then choose 'Batches...' to check and apply them one at a time, so you can migrate in stages."/>
-            </StackPanel>
-            <Button x:Name="NoticeButton" Content="Save user notice..." Margin="0,0,8,6" ToolTip="Writes a filled-in notice for each person (name, old and new address, sign-in change, the date and who to contact), plus a list for a mail merge"/>
-            <Button x:Name="OutlookDraftsButton" Content="Create Outlook drafts..." Margin="0,0,8,6" IsEnabled="False" ToolTip="After Save user notice: puts each person's filled-in notice in the Drafts folder of Outlook on this computer, so you can review and send them. Nothing is sent by the app."/>
-            <Button x:Name="SendNoticesButton" Content="Send notices..." Margin="0,0,8,6" IsEnabled="False" ToolTip="After Save user notice: sign in to Microsoft 365 and send each person their notice from the app, with a test message first, a typed confirmation and a send log. Best for hundreds or thousands of people."/>
-            <Button x:Name="AnnounceButton" Content="Announcement..." Margin="0,0,8,6" ToolTip="One general message for anyone or everyone: the addresses are changing, when, and what to expect. Choose who gets it, then save it as Outlook drafts or send it through Microsoft 365"/>
-            <Button x:Name="BannerButton" Content="Notice on outgoing mail..." Margin="0,0,8,6" ToolTip="Exchange Online adds a short notice to mail your people send to outside recipients, saying the address is new. One mail flow rule, with a backup, a confirmation and an undo"/>
-            <Button x:Name="OpenNoticeButton" Content="Open notice" Margin="0,0,8,6" IsEnabled="False" ToolTip="Open the saved, filled-in notices in their default app"/>
-            <Button x:Name="CopyRowsButton" Content="Copy rows" Margin="0,0,8,6" ToolTip="Copies the selected rows, or every row when none is selected, so you can paste them into Excel or an email"/>
-            <Button x:Name="ReportButton" Content="Build a report..." Margin="0,0,8,6" ToolTip="Save any list from this run (the plan, skipped rows, results, the Microsoft 365 comparison and more) as CSV or a printable page, with the columns and filters you choose"/>
-            <Button x:Name="OpenFolderButton" Content="Open folder" Margin="0,0,8,6" ToolTip="Opens this run's folder with its backup and reports"/>
-            <Button x:Name="BatchListButton" Content="Batches..." Margin="0,0,8,6" ToolTip="Saved batches: choose one and check it, see which are done, run the next one or run failures again"/>
-            <Button x:Name="FixButton" Content="How to fix..." Margin="0,0,8,6" IsEnabled="False" ToolTip="Explains in plain words why the selected row is skipped or failed, and how to fix it. You can also double-click a row."/>
+            <Button x:Name="SelectMenuButton" Margin="0,0,8,6" ToolTip="Tick rows by group: the ones that will change, the ones left out, or the opposite of what is ticked">
+              <StackPanel Orientation="Horizontal"><TextBlock Text="Select"/><Path Data="M0,0 L4,4 L8,0" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="8,2,0,0" VerticalAlignment="Center"/></StackPanel>
+            </Button>
+            <Popup x:Name="SelectMenu" PlacementTarget="{Binding ElementName=SelectMenuButton}" Placement="Top" StaysOpen="False" AllowsTransparency="True" VerticalOffset="-2" HorizontalOffset="-8">
+              <Border Style="{StaticResource MenuCard}">
+                <StackPanel MinWidth="240">
+                  <TextBlock Style="{StaticResource MenuHead}" Text="Tick rows"/>
+                  <Button x:Name="SelectReadyButton" Content="Rows that will change" Style="{StaticResource MenuItem}"  ToolTip="Select only READY rows"/>
+                  <Button x:Name="SelectExcludedButton" Content="Rows that are left out" Style="{StaticResource MenuItem}"  ToolTip="Select only rows you left out"/>
+                  <Button x:Name="SelectInvertButton" Content="The opposite of what is ticked" Style="{StaticResource MenuItem}"  ToolTip="Select the rows that are not selected"/>
+                </StackPanel>
+              </Border>
+            </Popup>
+            <TextBlock x:Name="SelectionText" Style="{StaticResource Hint}" VerticalAlignment="Center" Text="0 selected" Margin="2,0,10,6"/>
+            <Button x:Name="ExcludeButton" Content="Leave out" Margin="0,0,6,6" />
+            <Button x:Name="IncludeButton" Content="Put back" Margin="0,0,18,6" />
+            <Button x:Name="PilotMenuButton" Margin="0,0,8,6" ToolTip="Try a few accounts first, or split the run into batches">
+              <StackPanel Orientation="Horizontal"><TextBlock Text="Pilot and batches"/><Path Data="M0,0 L4,4 L8,0" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="8,2,0,0" VerticalAlignment="Center"/></StackPanel>
+            </Button>
+            <Popup x:Name="PilotMenu" PlacementTarget="{Binding ElementName=PilotMenuButton}" Placement="Top" StaysOpen="False" AllowsTransparency="True" VerticalOffset="-2" HorizontalOffset="-8">
+              <Border Style="{StaticResource MenuCard}">
+                <StackPanel MinWidth="240">
+                  <TextBlock Style="{StaticResource MenuHead}" Text="Pilot"/>
+                  <StackPanel Orientation="Horizontal" Margin="12,2,12,8">
+                    <TextBlock Style="{StaticResource Label}" Text="Only the first"/>
+                    <TextBox x:Name="FirstNBox" Width="56" Text="5"/>
+                    <Button x:Name="FirstNButton" Content="Keep" Margin="6,0,0,0" />
+                  </StackPanel>
+                  <TextBlock Style="{StaticResource MenuHead}" Text="Batches"/>
+                  <StackPanel Orientation="Horizontal" Margin="12,2,12,4">
+                    <TextBlock Style="{StaticResource Label}" Text="Batches of"/>
+                    <TextBox x:Name="BatchSizeBox" Width="56" Text="100" ToolTip="How many accounts go in each batch file"/>
+                    <Button x:Name="BatchButton" Content="Save batch files..." Margin="6,0,0,0" ToolTip="Saves the accounts marked 'Will change' as separate CSV files (Batch-01.csv, Batch-02.csv, ...). Nothing is changed. Then choose 'Batches...' to check and apply them one at a time, so you can migrate in stages."/>
+                  </StackPanel>
+                  <Button x:Name="BatchListButton" Content="Saved batches..." Style="{StaticResource MenuItem}"  ToolTip="Saved batches: choose one and check it, see which are done, run the next one or run failures again"/>
+                </StackPanel>
+              </Border>
+            </Popup>
+            <Button x:Name="NotifyMenuButton" Margin="0,0,8,6" ToolTip="Tell people about the change: a notice for each person, one announcement for everyone, or a notice on outgoing mail">
+              <StackPanel Orientation="Horizontal"><TextBlock Text="Notify people"/><Path Data="M0,0 L4,4 L8,0" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="8,2,0,0" VerticalAlignment="Center"/></StackPanel>
+            </Button>
+            <Popup x:Name="NotifyMenu" PlacementTarget="{Binding ElementName=NotifyMenuButton}" Placement="Top" StaysOpen="False" AllowsTransparency="True" VerticalOffset="-2" HorizontalOffset="-8">
+              <Border Style="{StaticResource MenuCard}">
+                <StackPanel MinWidth="240">
+                  <TextBlock Style="{StaticResource MenuHead}" Text="A notice for each person"/>
+                  <Button x:Name="NoticeButton" Content="Write and save the notices..." Style="{StaticResource MenuItem}"  ToolTip="Writes a filled-in notice for each person (name, old and new address, sign-in change, the date and who to contact), plus a list for a mail merge"/>
+                  <Button x:Name="OutlookDraftsButton" Content="Create Outlook drafts..." Style="{StaticResource MenuItem}" IsEnabled="False" ToolTip="After Save user notice: puts each person's filled-in notice in the Drafts folder of Outlook on this computer, so you can review and send them. Nothing is sent by the app."/>
+                  <Button x:Name="SendNoticesButton" Content="Send the notices..." Style="{StaticResource MenuItem}" IsEnabled="False" ToolTip="After Save user notice: sign in to Microsoft 365 and send each person their notice from the app, with a test message first, a typed confirmation and a send log. Best for hundreds or thousands of people."/>
+                  <Button x:Name="OpenNoticeButton" Content="Open the saved notice" Style="{StaticResource MenuItem}" IsEnabled="False" ToolTip="Open the saved, filled-in notices in their default app"/>
+                  <TextBlock Style="{StaticResource MenuHead}" Text="For everyone"/>
+                  <Button x:Name="AnnounceButton" Content="Announcement..." Style="{StaticResource MenuItem}"  ToolTip="One general message for anyone or everyone: the addresses are changing, when, and what to expect. Choose who gets it, then save it as Outlook drafts or send it through Microsoft 365"/>
+                  <Button x:Name="BannerButton" Content="Notice on outgoing mail..." Style="{StaticResource MenuItem}"  ToolTip="Exchange Online adds a short notice to mail your people send to outside recipients, saying the address is new. One mail flow rule, with a backup, a confirmation and an undo"/>
+                </StackPanel>
+              </Border>
+            </Popup>
+            <Button x:Name="ExportMenuButton" Margin="0,0,8,6" ToolTip="Copy the rows, build a report or open the folder of this run">
+              <StackPanel Orientation="Horizontal"><TextBlock Text="Export"/><Path Data="M0,0 L4,4 L8,0" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="8,2,0,0" VerticalAlignment="Center"/></StackPanel>
+            </Button>
+            <Popup x:Name="ExportMenu" PlacementTarget="{Binding ElementName=ExportMenuButton}" Placement="Top" StaysOpen="False" AllowsTransparency="True" VerticalOffset="-2" HorizontalOffset="-8">
+              <Border Style="{StaticResource MenuCard}">
+                <StackPanel MinWidth="240">
+                  <Button x:Name="CopyRowsButton" Content="Copy rows" Style="{StaticResource MenuItem}"  ToolTip="Copies the selected rows, or every row when none is selected, so you can paste them into Excel or an email"/>
+                  <Button x:Name="ReportButton" Content="Build a report..." Style="{StaticResource MenuItem}"  ToolTip="Save any list from this run (the plan, skipped rows, results, the Microsoft 365 comparison and more) as CSV or a printable page, with the columns and filters you choose"/>
+                  <Button x:Name="OpenFolderButton" Content="Open folder" Style="{StaticResource MenuItem}"  ToolTip="Opens this run's folder with its backup and reports"/>
+                </StackPanel>
+              </Border>
+            </Popup>
+            <Button x:Name="FixButton" Content="How to fix..." Margin="10,0,8,6" IsEnabled="False" ToolTipService.ShowOnDisabled="True" ToolTip="Explains in plain words why the selected row is skipped or failed, and how to fix it. You can also double-click a row."/>
             <Button x:Name="HelpTipPilot" Tag="pilot" Content="?" Style="{StaticResource RoundIcon}" Margin="0,0,8,6" ToolTip="Show the guide for pilots, batches and reports"/>
           </WrapPanel>
 
@@ -1204,7 +1286,7 @@ catch { }
                 <Expander x:Name="UpdateInfoExpander" Header="Update information" Foreground="{DynamicResource B.Text}" Margin="0,4,0,0">
                   <StackPanel Margin="20,6,0,0">
                     <TextBlock x:Name="UpdateInfoText" Style="{StaticResource Hint}"/>
-                    <Button x:Name="ReleaseHistoryButton" Content="Release history" Style="{StaticResource Quiet}" HorizontalAlignment="Left" Margin="-12,6,0,0"/>
+                    <Button x:Name="ReleaseHistoryButton" Content="Release history" Style="{StaticResource Quiet}" HorizontalAlignment="Left" Margin="0,8,0,0"/>
                   </StackPanel>
                 </Expander>
               </StackPanel>
@@ -1652,11 +1734,11 @@ function New-DialogButton {
 
 function Show-TypedConfirm {
     # A clear "type WORD to continue" dialog. Returns $true only if the word was typed exactly.
-    param([string]$Title, [string]$Text, [string]$Word, [string]$ActionText)
+    # -NoShow returns the window without opening it (window test).
+    param([string]$Title, [string]$Text, [string]$Word, [string]$ActionText, [switch]$NoShow)
     $d = New-DialogWindow -Title $Title -Width 520 -Height 300
     $d.SizeToContent = 'Height'
     $root = New-Object System.Windows.Controls.StackPanel
-    $root.Margin = '20'
     $t = New-Object System.Windows.Controls.TextBlock
     $t.Text = $Text; $t.TextWrapping = 'Wrap'; $t.Margin = '0,0,0,12'
     [void]$root.Children.Add($t)
@@ -1675,52 +1757,61 @@ function Show-TypedConfirm {
         [void]$root.Children.Add($tick)
     }
     $buttons = New-Object System.Windows.Controls.StackPanel
-    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,16,0,0'
+    $buttons.Orientation = 'Horizontal'
     $cancel = New-DialogButton 'Cancel'
     $ok = New-DialogButton $ActionText -Primary
     $ok.IsEnabled = $false
     [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($ok)
-    [void]$root.Children.Add($buttons)
-    $d.Content = $root
+    Set-DialogFrame -Dialog $d -Top (New-DialogHeading -Title $Title) -Body $root -Footer $buttons
     $box.Add_TextChanged({ $ok.IsEnabled = ($box.Text -ceq $Word) })
     $cancel.Add_Click({ $d.DialogResult = $false })
     $ok.Add_Click({ $d.DialogResult = $true })
     $d.Add_ContentRendered({ [void]$box.Focus() })
+    if ($NoShow) { return $d }
     return [bool]$d.ShowDialog()
 }
 
 function Show-OuPicker {
     # Browse the domain's OUs as a tree, or search them by name. Returns a DN or $null.
-    param([object[]]$Ous, [string]$Current)
+    # -NoShow returns the window without opening it (window test).
+    param([object[]]$Ous, [string]$Current, [switch]$NoShow)
     $d = New-DialogWindow -Title 'Choose an OU' -Width 620 -Height 600
     $grid = New-Object System.Windows.Controls.Grid
-    $grid.Margin = '16'
     foreach ($h in @('Auto', '*', 'Auto', 'Auto')) { $r = New-Object System.Windows.Controls.RowDefinition; $r.Height = $h; [void]$grid.RowDefinitions.Add($r) }
     $search = New-Object System.Windows.Controls.TextBox
     $search.ToolTip = 'Type part of an OU name to search'
-    $search.Margin = '0,0,0,8'
-    [System.Windows.Controls.Grid]::SetRow($search, 0); [void]$grid.Children.Add($search)
+    $searchRow = New-Object System.Windows.Controls.DockPanel
+    $searchRow.Margin = '0,0,0,10'
+    $searchLabel = New-Object System.Windows.Controls.TextBlock
+    $searchLabel.Text = 'Search'; $searchLabel.VerticalAlignment = 'Center'; $searchLabel.Margin = '0,0,10,0'; $searchLabel.Foreground = Get-Brush 'B.Muted'
+    [void]$searchRow.Children.Add($searchLabel); [void]$searchRow.Children.Add($search)
+    [System.Windows.Controls.Grid]::SetRow($searchRow, 0); [void]$grid.Children.Add($searchRow)
 
     $tree = New-Object System.Windows.Controls.TreeView
     $tree.Background = Get-Brush 'B.Surface'; $tree.Foreground = Get-Brush 'B.Text'; $tree.BorderBrush = Get-Brush 'B.Line'; $tree.Padding = '4'
     $list = New-Object System.Windows.Controls.ListBox
     $list.Background = Get-Brush 'B.Surface'; $list.Foreground = Get-Brush 'B.Text'; $list.BorderBrush = Get-Brush 'B.Line'; $list.Visibility = 'Collapsed'
     $list.DisplayMemberPath = 'Display'
-    [System.Windows.Controls.Grid]::SetRow($tree, 1); [void]$grid.Children.Add($tree)
-    [System.Windows.Controls.Grid]::SetRow($list, 1); [void]$grid.Children.Add($list)
+    $tree.BorderThickness = '0'; $list.BorderThickness = '0'
+    $tree.Background = [System.Windows.Media.Brushes]::Transparent; $list.Background = [System.Windows.Media.Brushes]::Transparent
+    $treeCard = New-Object System.Windows.Controls.Border
+    $treeCard.Background = Get-Brush 'B.Surface'; $treeCard.BorderBrush = Get-Brush 'B.Line'; $treeCard.BorderThickness = '1'; $treeCard.CornerRadius = '10'; $treeCard.Padding = '8'
+    $treeHost = New-Object System.Windows.Controls.Grid
+    [void]$treeHost.Children.Add($tree); [void]$treeHost.Children.Add($list)
+    $treeCard.Child = $treeHost
+    [System.Windows.Controls.Grid]::SetRow($treeCard, 1); [void]$grid.Children.Add($treeCard)
 
     $pathText = New-Object System.Windows.Controls.TextBlock
     $pathText.Margin = '0,8,0,0'; $pathText.TextWrapping = 'Wrap'; $pathText.Foreground = Get-Brush 'B.Muted'
     [System.Windows.Controls.Grid]::SetRow($pathText, 2); [void]$grid.Children.Add($pathText)
 
     $buttons = New-Object System.Windows.Controls.StackPanel
-    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,12,0,0'
+    $buttons.Orientation = 'Horizontal'
     $cancel = New-DialogButton 'Cancel'
     $ok = New-DialogButton 'Use this OU' -Primary
     $ok.IsEnabled = $false
     [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($ok)
-    [System.Windows.Controls.Grid]::SetRow($buttons, 3); [void]$grid.Children.Add($buttons)
-    $d.Content = $grid
+    Set-DialogFrame -Dialog $d -Top (New-DialogHeading -Title 'Choose an OU' -Intro 'Open the tree, or type part of a name in the box to search. Accounts in the OUs under the one you choose are included.') -Body $grid -Footer $buttons
 
     # Build the tree: parents first (the list is sorted by path).
     $items = @{}
@@ -1755,16 +1846,17 @@ function Show-OuPicker {
     $tree.Add_MouseDoubleClick({ if ($pick.DN) { $d.DialogResult = $true } })
     $list.Add_MouseDoubleClick({ if ($pick.DN) { $d.DialogResult = $true } })
     $d.Add_ContentRendered({ [void]$search.Focus() })
+    if ($NoShow) { return $d }
     if ($d.ShowDialog()) { return $pick.DN }
     return $null
 }
 
 function Show-GroupPicker {
     # Search the directory's groups by name, logon name or email. Returns the chosen group (name or DN) or $null.
-    param([string]$Initial)
+    # -NoShow returns the window, already searched, without opening it (window test).
+    param([string]$Initial, [switch]$NoShow)
     $d = New-DialogWindow -Title 'Choose a group' -Width 720 -Height 600
     $grid = New-Object System.Windows.Controls.Grid
-    $grid.Margin = '16'
     foreach ($h in @('Auto', 'Auto', '*', 'Auto')) { $r = New-Object System.Windows.Controls.RowDefinition; $r.Height = $h; [void]$grid.RowDefinitions.Add($r) }
     $top = New-Object System.Windows.Controls.DockPanel
     $go = New-DialogButton 'Search' -Primary
@@ -1788,13 +1880,12 @@ function Show-GroupPicker {
     }
     [System.Windows.Controls.Grid]::SetRow($dg, 2); [void]$grid.Children.Add($dg)
     $buttons = New-Object System.Windows.Controls.StackPanel
-    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,12,0,0'
+    $buttons.Orientation = 'Horizontal'
     $cancel = New-DialogButton 'Cancel'
     $ok = New-DialogButton 'Use this group' -Primary
     $ok.IsEnabled = $false
     [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($ok)
-    [System.Windows.Controls.Grid]::SetRow($buttons, 3); [void]$grid.Children.Add($buttons)
-    $d.Content = $grid
+    Set-DialogFrame -Dialog $d -Top (New-DialogHeading -Title 'Choose a group' -Intro 'Search by part of the name, logon name or email address. Members of groups inside the one you choose are included.') -Body $grid -Footer $buttons
 
     $found = @{ Rows = @() }
     $runSearch = {
@@ -1815,6 +1906,7 @@ function Show-GroupPicker {
     $ok.Add_Click({ $d.DialogResult = $true })
     $dg.Add_MouseDoubleClick({ if ($dg.SelectedItem) { $d.DialogResult = $true } })
     $d.Add_ContentRendered({ & $runSearch; [void]$search.Focus() })
+    if ($NoShow) { & $runSearch; return $d }
     if ($d.ShowDialog() -and $dg.SelectedItem) {
         $g = $dg.SelectedItem
         # A name is easier to read; use the full DN only if the name is not unique.
@@ -3308,6 +3400,47 @@ function Invoke-SmokeAndScreenshots {
                 if ($confirmWindow) { $c = $confirmWindow.Content; $confirmWindow.Content = $null; $shot = New-Object System.Windows.Controls.Border; $shot.Child = $c; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'confirm-changes.png') -Element $shot -Width 760 -Height 570 }
             }
             catch { $ok = $false; $log.Add("Dialog screenshots failed: $($_.Exception.Message)") }
+            # Every other window too, so each can be looked at after a change (one look for every window).
+            $shots = @(
+                @('notice-options.png', 1200, 760, { Show-NoticeOptions -Rows $state.Preflight.Plan -NoShow }),
+                @('announcement-options.png', 1200, 760, { Show-NoticeOptions -Rows $state.Preflight.Plan -Announcement (Get-AnnouncementDomains) -NoShow }),
+                @('send-notices.png', 720, 760, { Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -NoShow }),
+                @('names-editor.png', 900, 640, { Show-NamesEditor -Text "jsmith`r`nalice.doe@old.example.com`r`n# a note`r`nSales Team" -NoShow }),
+                @('rows-window.png', 980, 600, { Show-RowsDialog -Heading 'Microsoft 365 comparison' -Intro 'Rows marked WARN usually mean the directory sync has not run yet. Nothing was changed.' -Rows @($state.Preflight.Plan | Select-Object -First 8) -ReportName 'Check: every account' -NoShow }),
+                @('ou-picker.png', 620, 600, { Show-OuPicker -Ous @(Get-SmtpMigrationOrganizationalUnits) -NoShow }),
+                @('group-picker.png', 720, 600, { Show-GroupPicker -Initial '' -NoShow }),
+                @('typed-confirm.png', 520, 300, { Show-TypedConfirm -Title 'Add a sign-in suffix' -Word 'ADD' -ActionText 'Add suffix' -Text "Add 'new.example.gov' as a sign-in (UPN) suffix for the whole forest?" -NoShow })
+            )
+            $framed = New-Object System.Collections.Generic.List[string]
+            $linkLike = New-Object System.Collections.Generic.List[string]
+            foreach ($bare in @(Get-LinkStyleButtons $window.Content)) { $linkLike.Add("main window: $bare") }
+            foreach ($one in $shots) {
+                try {
+                    $w = & $one[3]
+                    if ($null -eq $w) { $log.Add("No window for $($one[0])"); continue }
+                    $c = $w.Content
+                    foreach ($bare in @(Get-LinkStyleButtons $c)) { $linkLike.Add("$($one[0]): $bare") }
+                    $w.Content = $null
+                    if (($c -is [System.Windows.Controls.DockPanel]) -and ([string]$c.Children[0].Name -eq 'DialogFooter')) { $framed.Add([string]$one[0]) }
+                    $shot = New-Object System.Windows.Controls.Border; $shot.Background = Get-Brush 'B.Bg'; $shot.Child = $c
+                    Save-DetachedImage -Path (Join-Path $ScreenshotDir $one[0]) -Element $shot -Width $one[1] -Height $one[2]
+                    try { if ($w.Tag -is [hashtable] -and $w.Tag.ContainsKey('Sending')) { $w.Tag.Sending = $false }; $w.Close() } catch { }
+                }
+                catch { $ok = $false; $log.Add("Window screenshot $($one[0]) failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
+            }
+            foreach ($menuShot in @('Select', 'Pilot', 'Notify', 'Export')) {
+                try {
+                    $mp = $ui["${menuShot}Menu"]; $c = $mp.Child; $mp.Child = $null
+                    $shot = New-Object System.Windows.Controls.Border; $shot.Background = Get-Brush 'B.Bg'; $shot.Child = $c
+                    Save-DetachedImage -Path (Join-Path $ScreenshotDir "menu-$($menuShot.ToLower()).png") -Element $shot -Width 340 -Height 300
+                    $shot.Child = $null; $mp.Child = $c
+                }
+                catch { $ok = $false; $log.Add("Menu screenshot $menuShot failed: $($_.Exception.Message)") }
+            }
+            $log.Add("One button design: $($linkLike.Count) action(s) drawn as a bare text link: '$($linkLike -join ', ')'")
+            if ($linkLike.Count) { $ok = $false; $log.Add('Every clickable action must look like a button (see AGENTS.md).') }
+            $log.Add("Window frames: $($framed.Count) of $($shots.Count) windows drawn with the shared frame and footer: $($framed -join ', ')")
+            foreach ($must in @('names-editor.png', 'rows-window.png', 'ou-picker.png', 'group-picker.png', 'typed-confirm.png', 'send-notices.png')) { if ($framed -notcontains $must) { $ok = $false; $log.Add("$must is not drawn with the shared frame.") } }
             try { if ($guideWindow) { $guideWindow.Close() }; if ($fixWindow) { $fixWindow.Close() }; if ($confirmWindow) { $confirmWindow.Close() } } catch { }
             Save-WindowImage (Join-Path $ScreenshotDir 'hero.png')
             $ui.Tabs.SelectedIndex = 0
@@ -3352,6 +3485,27 @@ function Invoke-SmokeAndScreenshots {
                 $state.SetupCollapsed = $true
                 $afterCheck = & $fits 'after a check' @($ui.SetupShowButton, $ui.PreflightButton, $ui.FixButton, $ui.PlanGrid, $ui.PlanActions, $ui.Step5Card, $ui.ApplyButton, $ui.SyncButton, $ui.ReconcileButton) $false
                 $listRoom = $ui.PlanGrid.ActualHeight -ge 150
+                # The commands under the list: one line of groups at this width, and menus that open and close.
+                $barOneLine = ($ui.PlanActions.ActualHeight -le 46)
+                $menusOk = $true
+                foreach ($menuName in @('Select', 'Pilot', 'Notify', 'Export')) {
+                    $mb = [System.Windows.Controls.Button]$ui["${menuName}MenuButton"]; $mp = $ui["${menuName}Menu"]
+                    $menuClick = New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent)
+                    $mb.RaiseEvent($menuClick); Update-Ui
+                    $opened = [bool]$mp.IsOpen
+                    $mp.IsOpen = $false; Update-Ui
+                    if (-not $opened -or $mp.IsOpen) { $menusOk = $false }
+                }
+                $ui.SelectMenu.IsOpen = $true; Update-Ui
+                $invertClick = New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent)
+                ([System.Windows.Controls.Button]$ui.SelectInvertButton).RaiseEvent($invertClick); Update-Ui
+                $closesOnChoice = (-not $ui.SelectMenu.IsOpen)
+                $ui.PlanGrid.UnselectAll()
+                $ui.NotifyMenu.IsOpen = $true; Update-Ui
+                Save-WindowImage (Join-Path $ScreenshotDir 'action-bar.png')
+                $ui.NotifyMenu.IsOpen = $false; Update-Ui
+                $log.Add("Action bar: one line at 1280 wide $barOneLine ($([int]$ui.PlanActions.ActualHeight) px), every menu opens and closes $menusOk, a menu closes when something in it is chosen $closesOnChoice")
+                if (-not ($barOneLine -and $menusOk -and $closesOnChoice)) { $ok = $false; $log.Add('The bar under the list is not on one line, or a menu did not open and close.') }
                 Save-WindowImage (Join-Path $ScreenshotDir 'fit-1280x768.png')
                 $state.SetupCollapsed = $false
                 # With both open the page may scroll on a screen this small, but steps 2 and 3 are shown whole.
@@ -3511,9 +3665,15 @@ function Invoke-SmokeAndScreenshots {
             $setPath = Join-Path $bFolder 'Batches.json'
             $setListed = (@(Get-SmtpMigrationBatchSets -Root $ui.OutputBox.Text.Trim() | Where-Object { [string]$_.SetPath -eq $setPath }).Count -eq 1)
             $bWindow = Show-BatchManager -SetPath $setPath -NoShow
+            $bFramed = (($bWindow.Content -is [System.Windows.Controls.DockPanel]) -and ([string]$bWindow.Content.Children[0].Name -eq 'DialogFooter'))
+            if (-not $bFramed) { $ok = $false; $log.Add('The Batches window is not drawn with the shared frame.') }
             $bRows = @($bWindow.Tag.Grid.ItemsSource).Count
             $bProgress = [string]$bWindow.Tag.Progress.Text
             $bPicked = [string]$bWindow.Tag.SetPath
+            if ($ScreenshotDir) {
+                try { $c = $bWindow.Content; $bWindow.Content = $null; $shot = New-Object System.Windows.Controls.Border; $shot.Background = Get-Brush 'B.Bg'; $shot.Child = $c; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'batches.png') -Element $shot -Width 1000 -Height 660 }
+                catch { $log.Add("Batches screenshot failed: $($_.Exception.Message)") }
+            }
             $bWindow.Close()
             $bRan = Start-BatchCheck -SetPath $setPath -Name 'Batch-01'
             $bNow = @(Get-SmtpMigrationBatches -SetPath $setPath)
@@ -3598,6 +3758,23 @@ function Get-LogicalText {
         if ($runs.Count) { $runs -join '' } else { $Root.Text }
     }
     foreach ($c in [System.Windows.LogicalTreeHelper]::GetChildren($Root)) { Get-LogicalText $c -Images:$Images }
+}
+
+function Get-LinkStyleButtons {
+    # Buttons drawn as bare text (no fill and no border). The rule is that every clickable action
+    # looks like a button; the entries of a menu are the one exception. Returns their captions.
+    param($Root)
+    if ($null -eq $Root -or -not ($Root -is [System.Windows.DependencyObject])) { return }
+    if ($Root -is [System.Windows.Controls.Button]) {
+        $clear = { param($brush) ($null -eq $brush) -or (($brush -is [System.Windows.Media.SolidColorBrush]) -and $brush.Color.A -eq 0) }
+        if ($Root.Style -ne $window.FindResource('MenuItem') -and (& $clear $Root.Background) -and (& $clear $Root.BorderBrush)) {
+            $caption = [string]$Root.Content
+            if ($Root.Name) { $caption = [string]$Root.Name }
+            $caption
+        }
+        return
+    }
+    foreach ($c in [System.Windows.LogicalTreeHelper]::GetChildren($Root)) { Get-LinkStyleButtons $c }
 }
 
 function Get-LogicalButtons {
@@ -3825,6 +4002,7 @@ function Show-SummaryChips([object[]]$Chips) {
         $btn.ToolTip = $c.Tip
         $btn.Tag = [string]$c.Filter
         $btn.SetResourceReference([System.Windows.Controls.Control]::BackgroundProperty, [string]$c.Soft)
+        $btn.SetResourceReference([System.Windows.Controls.Control]::BorderBrushProperty, [string]$c.Soft)
         $panel = New-Object System.Windows.Controls.StackPanel
         $panel.Orientation = 'Horizontal'
         $dot = New-Object System.Windows.Shapes.Ellipse
@@ -4141,6 +4319,20 @@ $ui.LogToggle.Add_Click({
     })
 $ui.ThemeLightButton.Add_Click({ Select-AppTheme 'Light' })
 # Sections: fold, unfold and drag to resize. Sizes are remembered (Settings file, "Layout").
+# The menus of the bar under the list: a click opens one above its button, and choosing
+# something in it (or clicking anywhere else) closes it. Handlers read only the sender and its Tag.
+foreach ($menuName in @('Select', 'Pilot', 'Notify', 'Export')) {
+    $menuButton = $ui["${menuName}MenuButton"]
+    $menuPopup = $ui["${menuName}Menu"]
+    $menuButton.Tag = $menuPopup
+    $menuPopup.Tag = $menuButton
+    $menuPopup.Child.Tag = $menuPopup
+    $menuButton.Add_Click({ param($src, $e) $src.Tag.IsOpen = $true })
+    # While it is open the button ignores the mouse, so a click on it closes the menu instead of reopening it.
+    $menuPopup.Add_Opened({ param($src, $e) $src.Tag.IsHitTestVisible = $false })
+    $menuPopup.Add_Closed({ param($src, $e) $src.Tag.IsHitTestVisible = $true })
+    $menuPopup.Child.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, [System.Windows.RoutedEventHandler] { param($src, $e) $src.Tag.IsOpen = $false })
+}
 $ui.SetupShowButton.Add_Click({ $state.SetupCollapsed = $false; $state.SetupFolded = $false; Set-MigrateLayout })
 $ui.SetupHideButton.Add_Click({ $state.SetupCollapsed = $true; $state.SetupFolded = $true; Set-MigrateLayout })
 function Set-Step5Folded {
