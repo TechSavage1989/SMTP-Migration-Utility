@@ -281,22 +281,22 @@ function Get-AppWindowPlacement {
     }
     if ($n.Width -lt 100 -or $n.Height -lt 100) { return $null }
     $midX = $n.Left + ($n.Width / 2); $barY = $n.Top + 15
-    $home = $null
+    $area = $null
     foreach ($s in @($Screens)) {
-        if ($midX -ge $s.Left -and $midX -lt ($s.Left + $s.Width) -and $barY -ge $s.Top -and $barY -lt ($s.Top + $s.Height)) { $home = $s; break }
+        if ($midX -ge $s.Left -and $midX -lt ($s.Left + $s.Width) -and $barY -ge $s.Top -and $barY -lt ($s.Top + $s.Height)) { $area = $s; break }
     }
     $moved = $false
-    if ($null -eq $home) { $home = @($Screens)[0]; $moved = $true }
-    $w = [Math]::Max([Math]::Min($n.Width, $home.Width), [Math]::Min($MinWidth, $home.Width))
-    $h = [Math]::Max([Math]::Min($n.Height, $home.Height), [Math]::Min($MinHeight, $home.Height))
+    if ($null -eq $area) { $area = @($Screens)[0]; $moved = $true }
+    $w = [Math]::Max([Math]::Min($n.Width, $area.Width), [Math]::Min($MinWidth, $area.Width))
+    $h = [Math]::Max([Math]::Min($n.Height, $area.Height), [Math]::Min($MinHeight, $area.Height))
     $left = $n.Left; $top = $n.Top
-    if ($moved) { $left = $home.Left + (($home.Width - $w) / 2); $top = $home.Top + (($home.Height - $h) / 2) }
+    if ($moved) { $left = $area.Left + (($area.Width - $w) / 2); $top = $area.Top + (($area.Height - $h) / 2) }
     else {
         # Keep the whole window on its screen when it fits there.
-        if ($left + $w -gt $home.Left + $home.Width) { $left = $home.Left + $home.Width - $w }
-        if ($left -lt $home.Left) { $left = $home.Left }
-        if ($top + $h -gt $home.Top + $home.Height) { $top = $home.Top + $home.Height - $h }
-        if ($top -lt $home.Top) { $top = $home.Top }
+        if ($left + $w -gt $area.Left + $area.Width) { $left = $area.Left + $area.Width - $w }
+        if ($left -lt $area.Left) { $left = $area.Left }
+        if ($top + $h -gt $area.Top + $area.Height) { $top = $area.Top + $area.Height - $h }
+        if ($top -lt $area.Top) { $top = $area.Top }
     }
     return @{ Left = [Math]::Round($left); Top = [Math]::Round($top); Width = [Math]::Round($w); Height = [Math]::Round($h); Maximized = ([string]$Saved['State'] -eq 'Maximized'); Moved = $moved }
 }
