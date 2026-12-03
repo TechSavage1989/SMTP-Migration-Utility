@@ -2281,6 +2281,140 @@ function Remove-BatchFile {
     catch { Show-Error "Could not delete the batch file. $($_.Exception.Message)"; return $false }
 }
 
+function Use-WorkbookList {
+    # Puts one list of an imported review workbook into steps 1 to 3: where it is changed, what
+    # changes, the domains and the file. Nothing is checked or changed here.
+    param($Result, $List)
+    $settings = @{ Directory = [string]$List.Directory; Change = [string]$List.Change; UpdateUpn = [bool]$List.UpdateUpn }
+    if ([string]$Result.OldDomain) { $settings['OldDomain'] = [string]$Result.OldDomain }
+    if ([string]$Result.NewDomain) { $settings['NewDomain'] = [string]$Result.NewDomain }
+    if ([bool]$List.UpdateUpn -and [string]$Result.UpnMode) { $settings['UpnMode'] = [string]$Result.UpnMode }
+    Set-FormFromBatchSettings $settings
+    $ui.UpnModeBox.IsEnabled = [bool]$ui.UpdateUpnBox.IsChecked
+    $ui.UseCsvRadio.IsChecked = $true
+    $ui.CsvBox.Text = [string]$List.File
+    $ui.Tabs.SelectedIndex = 0
+    Write-Log "Workbook list loaded: $($List.Label), $($List.Count) row(s). Connect to that directory and run the check. Nothing is changed until you apply."
+}
+
+function Show-WorkbookImport {
+    # What an imported review workbook gave: one card per list with a button that loads it, and
+    # the rows that were not imported with the reason. -NoShow returns the window (window test).
+    param($Result, [switch]$NoShow)
+    $d = New-DialogWindow -Title 'Review workbook' -Width 780 -Height 640
+    $c = $Result.Counts
+    $top = New-DialogHeading -Title 'Review workbook' -Intro "$($c.Rows) row(s) read: $($c.Yes) marked Yes, $($c.No) marked No, $($c.NotApplicable) with nothing to change, $($c.NotImported) to look at. Only rows marked Yes are in the lists below. Load a list, connect to the directory it names, and run the check as usual."
+    $top.Children[1].TextWrapping = 'Wrap'
+
+    $scroll = New-Object System.Windows.Controls.ScrollViewer
+    $scroll.VerticalScrollBarVisibility = 'Auto'
+    $body = New-Object System.Windows.Controls.StackPanel
+    $scroll.Content = $body
+    $view = @{ Picked = $null; Buttons = @(); Result = $Result }
+    $d.Tag = $view
+
+    if (@($Result.Lists).Count -eq 0) {
+        $card = New-GuiCard
+        $card.Card.Margin = '0,0,0,10'
+        $t = New-GuiText -Value 'No row in this workbook is marked Yes, so there is nothing to load yet.'
+        $t.TextWrapping = 'Wrap'
+        [void]$card.Panel.Children.Add($t)
+        [void]$body.Children.Add($card.Card)
+    }
+    foreach ($list in @($Result.Lists)) {
+        $card = New-GuiCard
+        $card.Card.Margin = '0,0,0,10'
+        $row = New-Object System.Windows.Controls.DockPanel
+        $load = New-DialogButton 'Load this list' -Primary
+        $load.ToolTip = 'Fills in steps 1 to 3 with this list. Nothing is checked or changed until you press Run check.'
+        $load.Tag = @{ Dialog = $d; List = $list }
+        $load.VerticalAlignment = 'Center'
+        [System.Windows.Controls.DockPanel]::SetDock($load, 'Right')
+        [void]$row.Children.Add($load)
+        $text = New-Object System.Windows.Controls.StackPanel
+        [void]$text.Children.Add((New-GuiText -Value "$($list.Label)" -Weight 'SemiBold' -Space '0,0,0,4'))
+        $detail = "$($list.Count) row(s)."
+        if ([string]$list.Change -eq 'UpnOnly') { $detail += ' These people keep their email address and get a new sign-in name.' }
+        elseif ([bool]$list.UpdateUpn) { $detail += ' Sign-in names change too, except for the people marked No, who keep theirs.' }
+        else { $detail += ' Sign-in names are not changed.' }
+        $dt = New-GuiText -Value $detail -Brush 'B.Muted' -Space '0,0,12,4'
+        $dt.TextWrapping = 'Wrap'
+        [void]$text.Children.Add($dt)
+        $ft = New-GuiText -Value (Split-Path -Leaf ([string]$list.File)) -Brush 'B.Muted' -Size 12 -Space '0,0,12,0'
+        $ft.ToolTip = [string]$list.File
+        [void]$text.Children.Add($ft)
+        [void]$row.Children.Add($text)
+        [void]$card.Panel.Children.Add($row)
+        [void]$body.Children.Add($card.Card)
+        $view.Buttons += $load
+        $load.Add_Click({
+                param($src, $e)
+                $src.Tag.Dialog.Tag.Picked = $src.Tag.List
+                $src.Tag.Dialog.Close()
+            })
+    }
+
+    $heldRows = @($Result.NotImported)
+    if ($heldRows.Count -gt 0) {
+        $card = New-GuiCard
+        $card.Card.Margin = '0,0,0,10'
+        [void]$card.Panel.Children.Add((New-GuiText -Value "To look at: $($heldRows.Count) row(s)" -Weight 'SemiBold' -Space '0,0,0,6'))
+        $shown = 0
+        foreach ($h in $heldRows) {
+            if ($shown -ge 8) { break }
+            $shown++
+            $line = New-GuiText -Value "$($h.Name) ($($h.Sheet), row $($h.Row)): $($h.Reason)" -Space '0,0,0,3'
+            $line.TextWrapping = 'Wrap'
+            [void]$card.Panel.Children.Add($line)
+        }
+        if ($heldRows.Count -gt $shown) { [void]$card.Panel.Children.Add((New-GuiText -Value "and $($heldRows.Count - $shown) more in the file." -Brush 'B.Muted' -Space '0,0,0,3')) }
+        if ([string]$Result.NotImportedFile) {
+            $openHeld = New-DialogButton 'Open the full list'
+            $openHeld.HorizontalAlignment = 'Left'; $openHeld.Margin = '0,8,0,0'
+            $openHeld.Tag = [string]$Result.NotImportedFile
+            $openHeld.Add_Click({ param($src, $e) try { Start-Process -FilePath ([string]$src.Tag) } catch { Show-Error "Could not open the list: $($_.Exception.Message)" } })
+            [void]$card.Panel.Children.Add($openHeld)
+        }
+        [void]$body.Children.Add($card.Card)
+    }
+
+    $footer = New-Object System.Windows.Controls.StackPanel
+    $footer.Orientation = 'Horizontal'
+    $folderButton = New-DialogButton 'Open folder'
+    $folderButton.ToolTip = 'The folder that holds the lists made from this workbook.'
+    $folderButton.Tag = [string]$Result.Folder
+    $folderButton.Add_Click({ param($src, $e) try { Start-Process explorer.exe -ArgumentList "`"$([string]$src.Tag)`"" } catch { } })
+    $close = New-DialogButton 'Close'
+    $close.Margin = '8,0,0,0'
+    $close.Tag = $d
+    $close.Add_Click({ param($src, $e) $src.Tag.Close() })
+    [void]$footer.Children.Add($folderButton)
+    [void]$footer.Children.Add($close)
+    $note = New-GuiText -Value 'The workbook itself is not changed.' -Brush 'B.Muted'
+    Set-DialogFrame -Dialog $d -Top $top -Body $scroll -Footer $footer -FooterLeft $note
+
+    if ($NoShow) { return $d }
+    [void]$d.ShowDialog()
+    if ($null -ne $view.Picked) { Use-WorkbookList -Result $Result -List $view.Picked }
+}
+
+function Import-WorkbookFile {
+    # Reads a review workbook chosen with Browse and shows what it gave. Files only.
+    param([string]$Path)
+    try {
+        Set-Status 'Reading the workbook...'
+        $result = Import-SmtpMigrationReviewWorkbook -Path $Path -OutputRoot $ui.OutputBox.Text.Trim()
+        Write-Log "Workbook read: $($result.Counts.Rows) row(s), $($result.Counts.Yes) marked Yes, $($result.Counts.NotImported) to look at. Lists saved in $($result.Folder)"
+        Set-Status 'Workbook read.'
+    }
+    catch {
+        Set-Status 'The workbook could not be read.'
+        Show-Error "The workbook could not be read.`n`n$($_.Exception.Message)"
+        return
+    }
+    Show-WorkbookImport -Result $result
+}
+
 function Show-BatchManager {
     # The Batches window: every saved set of batches, what has happened to each batch, and the
     # buttons to check one, check the next, run failures again, mark, open, show its run, delete.

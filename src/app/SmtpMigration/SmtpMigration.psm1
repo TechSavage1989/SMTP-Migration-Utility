@@ -248,6 +248,7 @@ function Get-MigProposedUpn {
 . (Join-Path $PSScriptRoot 'SmtpMigration.Notify.ps1')
 . (Join-Path $PSScriptRoot 'SmtpMigration.Batches.ps1')
 . (Join-Path $PSScriptRoot 'SmtpMigration.Banner.ps1')
+. (Join-Path $PSScriptRoot 'SmtpMigration.Workbook.ps1')
 
 # =============================================================================
 # Input
@@ -272,6 +273,9 @@ function Import-SmtpMigrationTargets {
             throw "The CSV file '$CsvPath' does not exist."
         }
 
+        if ([System.IO.Path]::GetExtension($CsvPath) -ieq '.xlsx') {
+            throw "'$(Split-Path -Leaf $CsvPath)' is an Excel workbook. Import it first (Browse... in the app, or Import-SmtpMigrationReviewWorkbook), then check one of the lists it writes."
+        }
         $rows = @(Import-Csv -LiteralPath $CsvPath)
         if ($rows.Count -eq 0) { return }
 
@@ -867,7 +871,14 @@ function Invoke-SmtpMigrationPreflight {
                 continue
             }
 
-            if ($UpdateUpn -and $upnCapable) {
+            # A row can keep its sign-in name while the rest of the list changes: UpdateUpn = No.
+            # A row can never switch the change on; that is the option of the whole check.
+            $rowUpn = [bool]$UpdateUpn
+            $rowKeepsUpn = $false
+            $rowChoice = (Get-MigString $row 'UpdateUpn').Trim().ToLowerInvariant()
+            if ($rowUpn -and $upnCapable -and $rowChoice -and @('n', 'no', 'false', '0') -contains $rowChoice) { $rowUpn = $false; $rowKeepsUpn = $true }
+
+            if ($rowUpn -and $upnCapable) {
                 $proposedUpn = Get-MigProposedUpn -CurrentUpn $base.CurrentUPN -NewPrimary $newPrimary -NewDomain $targetDomain -Mode $UpnMode
                 if (-not $proposedUpn) {
                     & $skip "Could not work out a new UPN from the current UPN '$($base.CurrentUPN)'." $proposal
@@ -899,6 +910,7 @@ function Invoke-SmtpMigrationPreflight {
             if ($Directory -eq 'AD' -and [bool](Get-MigProp $obj 'AddressPolicyEnabled')) {
                 $values['Reason'] = 'Note: an Exchange email address policy applies to this account. If an on-premises Exchange server still applies policies, update the policy to the new domain (or untick "Automatically update email addresses") or it may switch the address back.'
             }
+            if ($rowKeepsUpn) { $values['Reason'] = ('Note: the sign-in name is kept (UpdateUpn = No in the list). ' + [string]$values['Reason']).Trim() }
             $plan.Add((New-MigPlanItem $values))
         }
         catch {
@@ -1599,8 +1611,11 @@ function Export-SmtpMigrationBatches {
         $batchNumber++
         $slice = @($ready[$i..([Math]::Min($i + $BatchSize, $ready.Count) - 1)])
         $path = Join-Path $OutputFolder ('Batch-{0:D2}.csv' -f $batchNumber)
+        # A person whose sign-in name was kept in this plan keeps it when the batch is checked again.
+        $planUpn = [bool](Get-MigProp $Preflight.Settings 'UpdateUpn') -and ([string](Get-MigProp $Preflight.Settings 'Change') -eq 'Smtp')
         $slice | ForEach-Object {
-            [pscustomobject]@{ EmailAddress = $_.CurrentPrimarySMTP; Name = $_.Name; ObjectType = $_.ObjectType; NewPrimary = $_.ProposedPrimarySMTP; Directory = $_.Directory }
+            $keep = $(if ($planUpn -and $_.ObjectType -eq 'User' -and [string]::IsNullOrWhiteSpace([string](Get-MigProp $_ 'ProposedUPN'))) { 'No' } else { '' })
+            [pscustomobject]@{ EmailAddress = $_.CurrentPrimarySMTP; Name = $_.Name; ObjectType = $_.ObjectType; NewPrimary = $_.ProposedPrimarySMTP; Directory = $_.Directory; UpdateUpn = $keep }
         } | Export-Csv -LiteralPath $path -NoTypeInformation -Encoding UTF8
         $saved.Add($path)
         $path
@@ -2261,6 +2276,7 @@ Export-ModuleMember -Function @(
     'Set-SmtpMigrationPlanInclusion',
     'Limit-SmtpMigrationPlan',
     'Export-SmtpMigrationBatches',
+    'Get-SmtpMigrationReviewWorkbook', 'Import-SmtpMigrationReviewWorkbook',
     'Export-SmtpMigrationUserNotice',
     'Get-SmtpMigrationUserNoticeList',
     'New-SmtpMigrationOutlookDrafts',

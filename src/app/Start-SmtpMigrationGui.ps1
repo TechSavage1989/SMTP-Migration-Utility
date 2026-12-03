@@ -192,7 +192,7 @@ catch { }
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.Hover}"/></Trigger>
-              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderThickness" Value="2"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderThickness" Value="2"/><Setter TargetName="Bd" Property="Margin" Value="-1"/></Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.45"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -277,7 +277,7 @@ catch { }
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.Hover}"/><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/></Trigger>
-              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderThickness" Value="2"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderThickness" Value="2"/><Setter TargetName="Bd" Property="Margin" Value="-1"/></Trigger>
               <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter Property="Foreground" Value="{DynamicResource B.OnAccent}"/></Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.45"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
             </ControlTemplate.Triggers>
@@ -302,7 +302,7 @@ catch { }
               <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
             </Border>
             <ControlTemplate.Triggers>
-              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderThickness" Value="2"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderThickness" Value="2"/><Setter TargetName="Bd" Property="Margin" Value="-1"/></Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.5"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -3409,6 +3409,17 @@ function Invoke-SmokeAndScreenshots {
                 @('rows-window.png', 980, 600, { Show-RowsDialog -Heading 'Microsoft 365 comparison' -Intro 'Rows marked WARN usually mean the directory sync has not run yet. Nothing was changed.' -Rows @($state.Preflight.Plan | Select-Object -First 8) -ReportName 'Check: every account' -NoShow }),
                 @('ou-picker.png', 620, 600, { Show-OuPicker -Ous @(Get-SmtpMigrationOrganizationalUnits) -NoShow }),
                 @('group-picker.png', 720, 600, { Show-GroupPicker -Initial '' -NoShow }),
+                @('review-workbook.png', 780, 640, { Show-WorkbookImport -NoShow -Result ([pscustomobject]@{
+                            Folder = $state.Paths.Folder; Workbook = 'Review.xlsx'; OldDomain = 'old.example.com'; NewDomain = 'new.example.org'; UpnMode = 'KeepUpnPrefix'; NotImportedFile = ''
+                            Counts = [pscustomobject]@{ Rows = 24; Yes = 17; No = 3; NotApplicable = 2; NotImported = 2 }
+                            Lists = @(
+                                [pscustomobject]@{ Key = 'AD-Email'; Label = 'Email addresses, changed in Active Directory'; Directory = 'AD'; Change = 'Smtp'; UpdateUpn = $true; Count = 11; File = (Join-Path $state.Paths.Folder 'Workbook-AD-Email.csv') },
+                                [pscustomobject]@{ Key = 'Cloud-Email'; Label = 'Email addresses, changed in Microsoft 365 (cloud-only)'; Directory = 'EXO'; Change = 'Smtp'; UpdateUpn = $false; Count = 5; File = (Join-Path $state.Paths.Folder 'Workbook-Cloud-Email.csv') },
+                                [pscustomobject]@{ Key = 'AD-SignInOnly'; Label = 'Sign-in names only, changed in Active Directory'; Directory = 'AD'; Change = 'UpnOnly'; UpdateUpn = $false; Count = 1; File = (Join-Path $state.Paths.Folder 'Workbook-AD-SignInOnly.csv') })
+                            NotImported = @(
+                                [pscustomobject]@{ Sheet = 'Users Review'; Row = 14; Name = 'Front Desk'; Type = 'User'; CurrentEmail = 'frontdesk@old.example.com'; CurrentSignInName = 'frontdesk@old.example.com'; Reason = 'The email address decision is still needed (not Yes, No or N/A).' },
+                                [pscustomobject]@{ Sheet = 'Users Review'; Row = 19; Name = 'Scanner'; Type = 'User'; CurrentEmail = ''; CurrentSignInName = 'scanner@old.example.com'; Reason = 'The sign-in name decision is still needed (not Yes, No or N/A).' })
+                        }) }),
                 @('typed-confirm.png', 520, 300, { Show-TypedConfirm -Title 'Add a sign-in suffix' -Word 'ADD' -ActionText 'Add suffix' -Text "Add 'new.example.gov' as a sign-in (UPN) suffix for the whole forest?" -NoShow })
             )
             $framed = New-Object System.Collections.Generic.List[string]
@@ -3440,7 +3451,7 @@ function Invoke-SmokeAndScreenshots {
             $log.Add("One button design: $($linkLike.Count) action(s) drawn as a bare text link: '$($linkLike -join ', ')'")
             if ($linkLike.Count) { $ok = $false; $log.Add('Every clickable action must look like a button (see AGENTS.md).') }
             $log.Add("Window frames: $($framed.Count) of $($shots.Count) windows drawn with the shared frame and footer: $($framed -join ', ')")
-            foreach ($must in @('names-editor.png', 'rows-window.png', 'ou-picker.png', 'group-picker.png', 'typed-confirm.png', 'send-notices.png')) { if ($framed -notcontains $must) { $ok = $false; $log.Add("$must is not drawn with the shared frame.") } }
+            foreach ($must in @('review-workbook.png', 'names-editor.png', 'rows-window.png', 'ou-picker.png', 'group-picker.png', 'typed-confirm.png', 'send-notices.png')) { if ($framed -notcontains $must) { $ok = $false; $log.Add("$must is not drawn with the shared frame.") } }
             try { if ($guideWindow) { $guideWindow.Close() }; if ($fixWindow) { $fixWindow.Close() }; if ($confirmWindow) { $confirmWindow.Close() } } catch { }
             Save-WindowImage (Join-Path $ScreenshotDir 'hero.png')
             $ui.Tabs.SelectedIndex = 0
@@ -3501,6 +3512,14 @@ function Invoke-SmokeAndScreenshots {
                 ([System.Windows.Controls.Button]$ui.SelectInvertButton).RaiseEvent($invertClick); Update-Ui
                 $closesOnChoice = (-not $ui.SelectMenu.IsOpen)
                 $ui.PlanGrid.UnselectAll()
+                # Focus must not change a button's size: 1.1.9 thickened the border and the whole bar moved by a pixel.
+                [void]$ui.PreflightButton.Focus(); Update-Ui
+                $barBefore = "$($ui.ExportMenuButton.ActualHeight) $($ui.PlanActions.ActualHeight) $($ui.FixButton.TranslatePoint((New-Object System.Windows.Point(0, 0)), $window).Y)"
+                [void]$ui.ExportMenuButton.Focus(); Update-Ui
+                $barFocused = "$($ui.ExportMenuButton.ActualHeight) $($ui.PlanActions.ActualHeight) $($ui.FixButton.TranslatePoint((New-Object System.Windows.Point(0, 0)), $window).Y)"
+                $focusKept = ($barBefore -eq $barFocused)
+                $log.Add("Focus keeps the layout: focused $([bool]$ui.ExportMenuButton.IsKeyboardFocused), before '$barBefore', focused '$barFocused'")
+                if (-not $focusKept) { $ok = $false; $log.Add('A focused button changed size or moved the bar.') }
                 $ui.NotifyMenu.IsOpen = $true; Update-Ui
                 Save-WindowImage (Join-Path $ScreenshotDir 'action-bar.png')
                 $ui.NotifyMenu.IsOpen = $false; Update-Ui
@@ -4486,8 +4505,9 @@ $ui.ConnectCloudButton.Add_Click({
     })
 
 $ui.BrowseCsvButton.Add_Click({
-        $file = Select-File -Filter 'CSV files (*.csv)|*.csv|All files (*.*)|*.*' -Title 'Select the list of accounts to change' -Current $ui.CsvBox.Text
-        if ($file) { $ui.CsvBox.Text = $file }
+        $file = Select-File -Filter 'Lists and review workbooks (*.csv;*.xlsx)|*.csv;*.xlsx|CSV files (*.csv)|*.csv|Excel workbooks (*.xlsx)|*.xlsx|All files (*.*)|*.*' -Title 'Select the list of accounts to change, or a review workbook' -Current $ui.CsvBox.Text
+        if ($file -and [System.IO.Path]::GetExtension($file) -ieq '.xlsx') { Import-WorkbookFile -Path $file }
+        elseif ($file) { $ui.CsvBox.Text = $file }
     })
 
 $ui.BrowseOutputButton.Add_Click({
