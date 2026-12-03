@@ -210,6 +210,21 @@ Describe 'Lists from a review workbook' {
         $script:result.UpnMode | Should -Be 'KeepUpnPrefix'
     }
 
+    It 'gives every row with its decision, for reading without any connection' {
+        $rows = @($script:result.Rows)
+        $rows.Count | Should -Be 11
+        @($rows | Where-Object { $_.Status -eq 'To look at' } | ForEach-Object { $_.Name }) | Should -Be @('Eve Ellis', 'Hal Hart')
+        @($rows | Where-Object { $_.Status -eq 'To look at' })[0].Reason | Should -BeLike '*decision is still needed*'
+        @($rows | Where-Object { $_.Status -eq 'Stays as it is' }).Count | Should -Be 1
+        @($rows | Where-Object { $_.Status -eq 'Nothing to change' }).Count | Should -Be 2
+        @($rows | Where-Object { $_.Status -eq 'Will change' }).Count | Should -Be (11 - 2 - 1 - 2)
+        $ann = @($rows | Where-Object { $_.Name -eq 'Ann Archer' })[0]
+        $ann.Status | Should -Be 'Will change'
+        $ann.CurrentAddress | Should -BeLike '*@old.example.com'
+        $ann.ChangedIn | Should -Match 'Active Directory|Microsoft 365'
+        @($rows | Where-Object { $_.Status -ne 'Will change' -and ($_.NewAddress -or $_.ProposedUPN) -and $_.Status -ne 'To look at' }).Count | Should -Be 0
+    }
+
     It 'leaves the workbook as it was and keeps its lists in a folder of their own' {
         Split-Path -Parent (& $script:list 'AD-Email').File | Should -Be $script:result.Folder
         Split-Path -Leaf $script:result.Folder | Should -BeLike 'Workbook-*'

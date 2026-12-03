@@ -271,7 +271,9 @@ function Import-SmtpMigrationReviewWorkbook {
         Workbook-NotImported.csv with the reason.
     .OUTPUTS
         An object with Folder, OldDomain, NewDomain, UpnMode, Lists (Key, Label, Directory, Change,
-        UpdateUpn, Count, File), NotImported (rows with a Reason), NotImportedFile and Counts.
+        UpdateUpn, Count, File), NotImported (rows with a Reason), NotImportedFile, Counts and
+        Rows: every row of the workbook with what was decided for it (Will change, Stays as it
+        is, Nothing to change or To look at), for reading without a connection to any directory.
     #>
     [CmdletBinding()]
     param(
@@ -285,8 +287,10 @@ function Import-SmtpMigrationReviewWorkbook {
     $anyUpn = @{ AD = $false; EXO = $false }
     $held = New-Object System.Collections.Generic.List[object]
     $counts = @{ Rows = 0; Yes = 0; No = 0; NotApplicable = 0; NotImported = 0 }
+    $heldWhy = @{}; $changed = @{}
     $hold = {
         param($Row, [string]$Reason)
+        $heldWhy["$($Row.Sheet)|$($Row.Row)"] = $Reason
         $held.Add([pscustomobject]@{ Sheet = $Row.Sheet; Row = $Row.Row; Name = $Row.Name; Type = $Row.Kind; CurrentEmail = $Row.CurrentEmail; CurrentSignInName = $Row.CurrentUpn; Reason = $Reason })
     }
 
@@ -307,6 +311,7 @@ function Import-SmtpMigrationReviewWorkbook {
             $from = Split-MigAddress -Address $r.CurrentEmail
             $to = Split-MigAddress -Address $r.NewEmail
             if ($null -ne $to -and $to.Local -ine $from.Local) { $newAddress = $r.NewEmail }
+            $changed["$($r.Sheet)|$($r.Row)"] = $true
             $email[$dir].Add([pscustomobject]@{ EmailAddress = $r.CurrentEmail; NewEmailAddress = $newAddress; UpdateUpn = $upnChoice; Name = $r.Name; Type = $(if ($r.Kind -eq 'Group') { $r.GroupType } else { 'User' }) })
             $counts.Yes++
             continue
@@ -314,6 +319,7 @@ function Import-SmtpMigrationReviewWorkbook {
 
         if ($r.UpnDecision -eq 'Yes') {
             if (-not (Split-MigAddress -Address $r.CurrentUpn)) { & $hold $r 'Sign-in name marked Yes, but the row has no current sign-in name.'; continue }
+            $changed["$($r.Sheet)|$($r.Row)"] = $true
             $signIn[$dir].Add([pscustomobject]@{ EmailAddress = $r.CurrentUpn; Name = $r.Name; Type = 'User' })
             $counts.Yes++
             continue
@@ -322,6 +328,29 @@ function Import-SmtpMigrationReviewWorkbook {
         if ($r.EmailDecision -eq 'No' -or $r.UpnDecision -eq 'No') { $counts.No++ } else { $counts.NotApplicable++ }
     }
     $counts.NotImported = $held.Count
+
+    # Every row with its decision in plain words, to read through (no directory is asked).
+    $review = New-Object System.Collections.Generic.List[object]
+    foreach ($r in @($book.Rows)) {
+        $key = "$($r.Sheet)|$($r.Row)"
+        $status = 'Nothing to change'
+        if ($heldWhy.ContainsKey($key)) { $status = 'To look at' }
+        elseif ($changed.ContainsKey($key)) { $status = 'Will change' }
+        elseif ($r.EmailDecision -eq 'No' -or $r.UpnDecision -eq 'No') { $status = 'Stays as it is' }
+        $review.Add((New-Object PSObject -Property ([ordered]@{
+                        Status         = $status
+                        Name           = [string]$r.Name
+                        Type           = $(if ($r.Kind -eq 'Group' -and $r.GroupType) { [string]$r.GroupType } else { [string]$r.Kind })
+                        ChangedIn      = $(if ([string]$r.Directory -eq 'AD') { 'Active Directory' } else { 'Microsoft 365 (cloud-only)' })
+                        CurrentAddress = [string]$r.CurrentEmail
+                        NewAddress     = $(if ($r.EmailDecision -eq 'Yes') { [string]$r.NewEmail } else { '' })
+                        CurrentUPN     = [string]$r.CurrentUpn
+                        ProposedUPN    = $(if ($r.UpnDecision -eq 'Yes') { [string]$r.NewUpn } else { '' })
+                        Reason         = $(if ($heldWhy.ContainsKey($key)) { [string]$heldWhy[$key] } else { '' })
+                        Sheet          = [string]$r.Sheet
+                        Row            = [string]$r.Row
+                    })))
+    }
 
     $folder = New-SmtpMigrationOutputFolder -Root $OutputRoot -Label 'Workbook'
     $lists = New-Object System.Collections.Generic.List[object]
@@ -355,5 +384,6 @@ function Import-SmtpMigrationReviewWorkbook {
         NotImported     = $held.ToArray()
         NotImportedFile = $heldFile
         Counts          = [pscustomobject]$counts
+        Rows            = $review.ToArray()
     }
 }

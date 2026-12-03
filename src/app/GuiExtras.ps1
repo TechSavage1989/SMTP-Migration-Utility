@@ -636,6 +636,7 @@ function Get-ReportDataSets {
             })
         & $add 'People to notify' $people 'People-To-Notify'
     }
+    if ($state.ContainsKey('WorkbookRows') -and $state.WorkbookRows) { & $add 'Review workbook: every row' @($state.WorkbookRows) 'Review-Workbook-Rows' }
     if ($state.Results) { & $add 'Apply: results' @($state.Results) 'Apply-Results' }
     if ($state.Reconciliation) { & $add 'Microsoft 365 comparison' @($state.Reconciliation) 'Microsoft-365-Comparison' }
     if ($state.RollbackPlan) { & $add 'Undo: preview' @($state.RollbackPlan) 'Undo-Preview' }
@@ -1064,6 +1065,46 @@ function Get-BannerPresetDate {
     return ([datetime]$day).ToString('yyyy-MM-dd')
 }
 
+function Get-BannerColorChoice {
+    # The colour chosen in the outgoing-mail notice window: a name, or what is typed for Custom.
+    param($View)
+    foreach ($k in @($View.Colors.Keys)) {
+        if ($View.Colors[$k].IsChecked) { if ($k -eq 'Custom') { return ([string]$View.ColorBox.Text).Trim() } else { return [string]$k } }
+    }
+    return 'Green'
+}
+
+function Set-BannerColorChoice {
+    # Ticks the colour in the window: a named one, or Custom with its code in the box.
+    param($View, [string]$Color)
+    $p = $null
+    try { $p = Get-SmtpMigrationBannerPalette -Color $Color } catch { $p = Get-SmtpMigrationBannerPalette -Color 'Green' }
+    if ($p.Name -eq 'Custom') { $View.ColorBox.Text = [string]$p.Accent }
+    $View.Colors[[string]$p.Name].IsChecked = $true
+}
+
+function Update-BannerColorView {
+    # Paints the preview in the chosen colour, shows the box for your own colour only when
+    # Custom is chosen, and remembers the choice. Uses only what is in the view.
+    param($View)
+    $custom = [bool]$View.Colors['Custom'].IsChecked
+    $View.ColorBox.Visibility = $(if ($custom) { 'Visible' } else { 'Collapsed' }); $View.ColorHint.Visibility = $View.ColorBox.Visibility
+    $choice = Get-BannerColorChoice $View
+    $p = $null
+    try { $p = Get-SmtpMigrationBannerPalette -Color $choice }
+    catch { $View.Problem.Text = [string]$_.Exception.Message; return }
+    $brush = { param($hex) New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString($hex)) }
+    $View.SampleBorder.Background = (& $brush $p.Background)
+    $View.SampleBorder.BorderBrush = (& $brush $p.Accent)
+    $View.Sample.Foreground = (& $brush $p.Text)
+    if ($custom) { $View.CustomDot.Fill = (& $brush $p.Accent) }
+    $keep = $(if ($p.Name -eq 'Custom') { [string]$p.Accent } else { [string]$p.Name })
+    if ([string]$script:AppSettings.BannerColor -ne $keep) {
+        $script:AppSettings.BannerColor = $keep
+        if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }
+    }
+}
+
 function Show-BannerRule {
     # Create, change, remove or undo the notice that Exchange Online adds to mail sent to
     # outside recipients. Every change: look first, backup, typed word and a pop-up, re-check,
@@ -1119,6 +1160,39 @@ function Show-BannerRule {
     $atBottom = New-GuiSegment -Text 'At the bottom' -Group 'BannerWhere' -Tag 'Bottom'
     [void]$whereRow.Children.Add($atTop); [void]$whereRow.Children.Add($atBottom)
     [void]$left.Children.Add($whereRow)
+    [void]$left.Children.Add((New-GuiText -Value 'Colour' -Weight 'SemiBold' -Space '0,12,0,6'))
+    # A named colour or your own; each choice shows its colour as a dot. Tag = @{ View } is
+    # filled in below, so the handlers need nothing but their sender.
+    $colorRow = New-Object System.Windows.Controls.WrapPanel
+    $colorSegments = @{}
+    $customDot = $null
+    $colorNames = @(Get-SmtpMigrationBannerColors) + @([pscustomobject]@{ Name = 'Custom'; Accent = '#8a94a6' })
+    foreach ($c in $colorNames) {
+        $seg = New-GuiSegment -Text ([string]$c.Name) -Group 'BannerColor' -Tag ([string]$c.Name) -Tip $(if ($c.Name -eq 'Custom') { 'Your own colour, typed as a colour code such as #7a3fd1' } else { "A $(([string]$c.Name).ToLowerInvariant()) bar and a light $(([string]$c.Name).ToLowerInvariant()) background" })
+        $seg.Margin = '0,0,6,6'
+        $inner = New-Object System.Windows.Controls.StackPanel
+        $inner.Orientation = 'Horizontal'
+        $dot = New-Object System.Windows.Shapes.Ellipse
+        $dot.Width = 10; $dot.Height = 10; $dot.Margin = '0,0,6,0'; $dot.VerticalAlignment = 'Center'
+        $dot.Fill = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString([string]$c.Accent))
+        $word = New-Object System.Windows.Controls.TextBlock
+        $word.Text = [string]$c.Name; $word.VerticalAlignment = 'Center'
+        [void]$inner.Children.Add($dot); [void]$inner.Children.Add($word)
+        $seg.Content = $inner
+        if ($c.Name -eq 'Custom') { $customDot = $dot }
+        [void]$colorRow.Children.Add($seg)
+        $colorSegments[[string]$c.Name] = $seg
+    }
+    [void]$left.Children.Add($colorRow)
+    $colorLine = New-Object System.Windows.Controls.DockPanel
+    $colorBox = New-Object System.Windows.Controls.TextBox
+    $colorBox.Width = 112; $colorBox.Margin = '0,0,8,0'; $colorBox.MaxLength = 7; $colorBox.Text = '#7a3fd1'
+    $colorBox.ToolTip = 'Your own colour as a colour code: # and six characters (0 to 9, a to f), for example #7a3fd1'
+    [System.Windows.Controls.DockPanel]::SetDock($colorBox, 'Left'); [void]$colorLine.Children.Add($colorBox)
+    $colorHint = New-GuiText -Value 'Colour code, for example #7a3fd1. It becomes the bar; the background is a light tint of it.' -Brush 'B.Muted'
+    $colorHint.VerticalAlignment = 'Center'
+    [void]$colorLine.Children.Add($colorHint)
+    [void]$left.Children.Add($colorLine)
     [void]$left.Children.Add((New-GuiText -Value 'Wording' -Weight 'SemiBold' -Space '0,12,0,4'))
     $textBox = New-Object System.Windows.Controls.TextBox
     $textBox.TextWrapping = 'Wrap'; $textBox.AcceptsReturn = $false; $textBox.Height = 60; $textBox.VerticalContentAlignment = 'Top'; $textBox.VerticalScrollBarVisibility = 'Auto'
@@ -1198,6 +1272,9 @@ function Show-BannerRule {
 
     $view = @{ Rule = $null; Connected = $false; Settings = $null; Busy = $false; Status = $status; Sample = $sampleText; Footer = $footer; Apply = $apply; Remove = $remove; Undo = $undo; Result = $result; Problem = $problem; WhoDomain = $whoDomain; WhoGroup = $whoGroup; GroupBox = $groupBox; AtTop = $atTop; AtBottom = $atBottom; TextBox = $textBox; StartBox = $startBox; EndBox = $endBox }
     $view.Dates = $dateStates; $view.Presets = $presetButtons
+    $view.Colors = $colorSegments; $view.ColorBox = $colorBox; $view.ColorHint = $colorHint; $view.CustomDot = $customDot; $view.SampleBorder = $sample; $view.Shown = $false
+    foreach ($c in @($colorSegments.Values) + @($colorBox)) { $c.Tag = @{ View = $view } }
+    Set-BannerColorChoice $view ([string]$script:AppSettings.BannerColor)
     $d.Tag = $view
     $root = { $ui.OutputBox.Text.Trim() }
     $lastBackup = { @(Get-SmtpMigrationBannerBackups -Root (& $root) | Where-Object { -not $_.Undone }) | Select-Object -First 1 }
@@ -1208,13 +1285,14 @@ function Show-BannerRule {
         $view.Settings = $null; $problem.Text = ''
         try {
             $view.Settings = Get-SmtpMigrationBannerSettings -NewDomain $about.NewDomain -OldDomain $about.OldDomain -Scope $(if ($groupOn) { 'Group' } else { 'Domain' }) -Group $groupBox.Text `
-                -Location $(if ($atBottom.IsChecked) { 'Bottom' } else { 'Top' }) -Text $textBox.Text -Start $startBox.Text.Trim() -End $endBox.Text.Trim()
-            $b = Get-SmtpMigrationBannerHtml -NewDomain $about.NewDomain -OldDomain $about.OldDomain -Text $textBox.Text
+                -Location $(if ($atBottom.IsChecked) { 'Bottom' } else { 'Top' }) -Text $textBox.Text -Start $startBox.Text.Trim() -End $endBox.Text.Trim() -Color (Get-BannerColorChoice $view)
+            $b = Get-SmtpMigrationBannerHtml -NewDomain $about.NewDomain -OldDomain $about.OldDomain -Text $textBox.Text -Color (Get-BannerColorChoice $view)
             $sampleText.Inlines.Clear()
             $bold = New-Object System.Windows.Documents.Run ([string]$b.Marker); $bold.FontWeight = 'Bold'
             [void]$sampleText.Inlines.Add($bold); [void]$sampleText.Inlines.Add((New-Object System.Windows.Documents.LineBreak)); [void]$sampleText.Inlines.Add((New-Object System.Windows.Documents.Run ([string]$b.Text)))
         }
         catch { $problem.Text = [string]$_.Exception.Message -replace 'Cannot convert value .* to type "System.DateTime".*', 'That is not a date. Use year-month-day, for example 2027-01-15.' }
+        Update-BannerColorView $view
         $rule = $view.Rule
         if (-not $view.Connected) { $status.Text = 'Not connected to Exchange Online. Connect in Step 1 (right-hand side), then open this window again.' }
         elseif ($null -eq $rule) { $status.Text = 'There is no notice yet.' }
@@ -1241,6 +1319,7 @@ function Show-BannerRule {
             if ($rule.Location -eq 'Bottom') { $atBottom.IsChecked = $true }
             if ($null -ne $rule.Start) { $startBox.Text = ([datetime]$rule.Start).ToString('yyyy-MM-dd') }
             if ($null -ne $rule.End) { $endBox.Text = ([datetime]$rule.End).ToString('yyyy-MM-dd') }
+            Set-BannerColorChoice $view ([string]$rule.Color)
         }
         & $draw
     }
@@ -1262,6 +1341,12 @@ function Show-BannerRule {
     }
     foreach ($c in @($whoDomain, $whoGroup, $atTop, $atBottom)) { $c.Add_Checked({ & $draw }) }
     foreach ($c in @($groupBox, $textBox, $startBox, $endBox)) { $c.Add_TextChanged({ & $draw }) }
+    # The colour: with the window open the whole notice is worked out again; before that (and
+    # in the window test) only the preview is painted.
+    $view.Draw = $draw
+    $onColor = { param($src, $e) $v = $src.Tag.View; if ($v.Shown) { & $v.Draw } else { Update-BannerColorView $v } }
+    foreach ($c in @($colorSegments.Values)) { $c.Add_Checked($onColor) }
+    $colorBox.Add_TextChanged($onColor)
     $close.Add_Click({ $d.Close() })
     $apply.Add_Click({
             if ($null -eq $view.Settings) { return }
@@ -1290,6 +1375,7 @@ function Show-BannerRule {
     Set-DialogFrame -Dialog $d -Top $top -Body $layout -Footer $buttons -FooterLeft $result
     & $load -Fill
     if ($NoShow) { return $d }
+    $view.Shown = $true
     [void]$d.ShowDialog()
 }
 
@@ -2811,7 +2897,7 @@ function Show-WorkbookImport {
     param($Result, [switch]$NoShow)
     $d = New-DialogWindow -Title 'Review workbook' -Width 780 -Height 640
     $c = $Result.Counts
-    $top = New-DialogHeading -Title 'Review workbook' -Intro "$($c.Rows) row(s) read: $($c.Yes) marked Yes, $($c.No) marked No, $($c.NotApplicable) with nothing to change, $($c.NotImported) to look at. Only rows marked Yes are in the lists below. Load a list, connect to the directory it names, and run the check as usual."
+    $top = New-DialogHeading -Title 'Review workbook' -Intro "$($c.Rows) row(s) read: $($c.Yes) marked Yes, $($c.No) marked No, $($c.NotApplicable) with nothing to change, $($c.NotImported) to look at. Only rows marked Yes are in the lists below. Reading the workbook needs no connection, so it can be reviewed on any computer; to go on, load a list, connect to the directory it names, and run the check as usual."
     $top.Children[1].TextWrapping = 'Wrap'
 
     $scroll = New-Object System.Windows.Controls.ScrollViewer
@@ -2888,6 +2974,21 @@ function Show-WorkbookImport {
 
     $footer = New-Object System.Windows.Controls.StackPanel
     $footer.Orientation = 'Horizontal'
+    # Every row of the workbook as cards, with its decision. Files only: works without a connection.
+    $allRows = @()
+    if ($Result.PSObject.Properties['Rows']) { $allRows = @($Result.Rows) }
+    if ($allRows.Count -gt 0) {
+        $rowsButton = New-DialogButton 'View every row...'
+        $rowsButton.ToolTip = 'Shows every row of the workbook with what was decided for it. Nothing is connected to, checked or changed.'
+        $rowsButton.Margin = '0,0,8,0'
+        $rowsButton.Tag = $allRows
+        $rowsButton.Add_Click({
+                param($src, $e)
+                Show-RowsDialog -Heading 'Review workbook: every row' -Intro 'Every row of the workbook with what was decided for it. This is the workbook only: no directory was asked, and nothing is changed.' -Rows @($src.Tag) -ReportName 'Review workbook: every row'
+            })
+        [void]$footer.Children.Add($rowsButton)
+        $view.RowsButton = $rowsButton
+    }
     $folderButton = New-DialogButton 'Open folder'
     $folderButton.ToolTip = 'The folder that holds the lists made from this workbook.'
     $folderButton.Tag = [string]$Result.Folder
@@ -2920,6 +3021,7 @@ function Import-WorkbookFile {
         Show-Error "The workbook could not be read.`n`n$($_.Exception.Message)"
         return
     }
+    $state.WorkbookRows = @($result.Rows)
     Show-WorkbookImport -Result $result
 }
 

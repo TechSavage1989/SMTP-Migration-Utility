@@ -2316,7 +2316,7 @@ Export-ModuleMember -Function @(
     'Set-SmtpMigrationFakeCloudView',
     'Get-SmtpMigrationReportColumns',
     'Select-SmtpMigrationReportRows',
-    'Export-SmtpMigrationCustomReport', 'Get-SmtpMigrationReportColumnLabel', 'Get-SmtpMigrationBannerHtml', 'Get-SmtpMigrationBannerSettings', 'Get-SmtpMigrationBannerRule', 'Set-SmtpMigrationBannerRule', 'Remove-SmtpMigrationBannerRule', 'Get-SmtpMigrationBannerBackups', 'Restore-SmtpMigrationBannerRule',
+    'Export-SmtpMigrationCustomReport', 'Get-SmtpMigrationReportColumnLabel', 'Get-SmtpMigrationBannerHtml', 'Get-SmtpMigrationBannerColors', 'Get-SmtpMigrationBannerPalette', 'Get-SmtpMigrationBannerSettings', 'Get-SmtpMigrationBannerRule', 'Set-SmtpMigrationBannerRule', 'Remove-SmtpMigrationBannerRule', 'Get-SmtpMigrationBannerBackups', 'Restore-SmtpMigrationBannerRule',
     'Find-SmtpMigrationSyncServer',
     'Get-MigSyncServerFromDescription',
     # Pure helpers exported for testing and scripting

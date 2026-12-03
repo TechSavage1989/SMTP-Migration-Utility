@@ -23,6 +23,28 @@ Describe 'Banner wording and settings' {
         (Get-SmtpMigrationBannerHtml -NewDomain 'new.example.org' -Text 'Use <b>this</b> & that').Html | Should -Match 'Use &lt;b&gt;this&lt;/b&gt; &amp; that'
     }
 
+    It 'is green unless another colour is chosen, and takes your own colour as a code only' {
+        $green = Get-SmtpMigrationBannerHtml -NewDomain 'new.example.org'
+        $green.Html | Should -Match 'bgcolor="#0f8a7a"'
+        $green.Html | Should -Match 'bgcolor="#e6f6f3"'
+        @(Get-SmtpMigrationBannerColors | ForEach-Object { $_.Name }) | Should -Be @('Green', 'Blue', 'Red', 'Orange', 'Yellow')
+        foreach ($c in Get-SmtpMigrationBannerColors) {
+            $h = (Get-SmtpMigrationBannerHtml -NewDomain 'new.example.org' -Color $c.Name).Html
+            $h | Should -Match ('bgcolor="' + $c.Accent + '"')
+            $h | Should -Match ('background-color:' + $c.Background + ';')
+            $h.Length | Should -Be $green.Html.Length
+        }
+        $own = Get-SmtpMigrationBannerPalette -Color '#7A3FD1'
+        $own.Name | Should -Be 'Custom'
+        $own.Accent | Should -Be '#7a3fd1'
+        $own.Background | Should -Be '#efe8f9'
+        (Get-SmtpMigrationBannerPalette -Color '#C62828').Name | Should -Be 'Red'
+        (Get-SmtpMigrationBannerPalette -Color '').Name | Should -Be 'Green'
+        foreach ($bad in @('purple', '#12345', '#12345g', '7a3fd1', '#7a3fd1" onload="x', 'red;background:url(x)')) {
+            { Get-SmtpMigrationBannerHtml -NewDomain 'new.example.org' -Color $bad } | Should -Throw '*not a colour*'
+        }
+    }
+
     It 'refuses a notice longer than Exchange allows' {
         { Get-SmtpMigrationBannerHtml -NewDomain 'new.example.org' -Text ('x' * 5000) } | Should -Throw '*5000*'
     }
@@ -54,6 +76,20 @@ Describe 'Banner rule in Exchange Online (demo)' {
         $script:folder = Join-Path $TestDrive ("banner-{0}" -f [Guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $folder | Out-Null
         $script:settings = Get-SmtpMigrationBannerSettings -NewDomain 'new.example.org' -OldDomain 'old.example.com'
+    }
+
+    It 'reads the colour back from a rule, and sees a change of colour alone' {
+        Set-SmtpMigrationBannerRule -Settings (Get-SmtpMigrationBannerSettings -NewDomain 'new.example.org' -Color 'Orange') -Confirmation 'APPLY' -BackupFolder $folder | Out-Null
+        $rule = Get-SmtpMigrationBannerRule
+        $rule.Color | Should -Be 'Orange'
+        $own = Get-SmtpMigrationBannerSettings -NewDomain 'new.example.org' -Color '#123abc'
+        InModuleScope SmtpMigration -Parameters @{ A = $rule.Settings; B = $own } {
+            param($A, $B)
+            $same = $B.Clone(); $same.WhenChanged = $A.WhenChanged
+            (Get-MigBannerStamp $A) | Should -Not -Be (Get-MigBannerStamp $same)
+        }
+        Set-SmtpMigrationBannerRule -Settings $own -Confirmation 'APPLY' -BackupFolder $folder -ExpectedStamp $rule.Stamp | Out-Null
+        (Get-SmtpMigrationBannerRule).Color | Should -Be '#123abc'
     }
 
     It 'needs Exchange Online' {

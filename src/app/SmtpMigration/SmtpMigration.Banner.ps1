@@ -13,6 +13,60 @@ $script:BannerRuleName = 'SMTP Migration Utility: address change notice'
 $script:BannerComment = 'Created by SMTP Migration Utility.'
 $script:BannerMarker = 'Address change notice'
 $script:BannerCommandHook = $null
+# The colours the notice can have: a bar (Accent) beside a light tint (Background). Green is
+# the first one and what the notice had before there was a choice.
+$script:BannerColors = @(
+    @{ Name = 'Green'; Accent = '#0f8a7a'; Background = '#e6f6f3' },
+    @{ Name = 'Blue'; Accent = '#1d6fd6'; Background = '#e6f0fc' },
+    @{ Name = 'Red'; Accent = '#c62828'; Background = '#fdeaea' },
+    @{ Name = 'Orange'; Accent = '#d9730d'; Background = '#fdeede' },
+    @{ Name = 'Yellow'; Accent = '#c79a00'; Background = '#fff7d6' }
+)
+
+function Get-SmtpMigrationBannerColors {
+    <#
+    .SYNOPSIS
+        The named colours of the notice on outgoing mail: Name, Accent (the bar) and Background.
+    #>
+    foreach ($c in $script:BannerColors) { [pscustomobject]@{ Name = [string]$c.Name; Accent = [string]$c.Accent; Background = [string]$c.Background } }
+}
+
+function Get-SmtpMigrationBannerPalette {
+    <#
+    .SYNOPSIS
+        The colours for one choice: a name (Green, Blue, Red, Orange, Yellow) or your own colour
+        as # and six characters, for example #7a3fd1. Your own colour becomes the bar, and a
+        light tint of it the background. Anything else is refused, because the value goes into
+        the message.
+    .OUTPUTS
+        Name (a named colour, or Custom), Accent, Background, Text.
+    #>
+    param([string]$Color)
+    if (-not $Color -or -not $Color.Trim()) { $Color = 'Green' }
+    $Color = $Color.Trim()
+    $text = '#14213d'
+    foreach ($c in $script:BannerColors) {
+        if ([string]$c.Name -eq $Color -or [string]$c.Accent -eq $Color.ToLowerInvariant()) { return [pscustomobject]@{ Name = [string]$c.Name; Accent = [string]$c.Accent; Background = [string]$c.Background; Text = $text } }
+    }
+    if ($Color -notmatch '^#[0-9a-fA-F]{6}$') { throw 'That is not a colour. Choose one of the colours, or type a colour code: # and six characters (0 to 9, a to f), for example #7a3fd1.' }
+    $hex = $Color.Substring(1).ToLowerInvariant()
+    $tint = ''
+    foreach ($i in @(0, 2, 4)) {
+        $v = [Convert]::ToInt32($hex.Substring($i, 2), 16)
+        $tint += ([int][Math]::Round(255 - ((255 - $v) * 0.12))).ToString('x2')
+    }
+    return [pscustomobject]@{ Name = 'Custom'; Accent = "#$hex"; Background = "#$tint"; Text = $text }
+}
+
+function Get-MigBannerColorOf {
+    # The colour choice a notice was made with, read back from its HTML: a name, or a colour code.
+    param([string]$Html)
+    $m = [regex]::Match([string]$Html, 'bgcolor="(#[0-9a-fA-F]{6})"')
+    if (-not $m.Success) { return 'Green' }
+    $p = Get-SmtpMigrationBannerPalette -Color $m.Groups[1].Value
+    if ($p.Name -eq 'Custom') { return [string]$p.Accent }
+    return [string]$p.Name
+}
 
 function Assert-MigBannerConnected {
     if (-not $script:Cloud.Connected) { throw 'Connect to Exchange Online first (Step 1). The notice on outgoing mail is an Exchange Online mail flow rule.' }
@@ -24,19 +78,20 @@ function Get-SmtpMigrationBannerHtml {
         The banner as HTML (one small table with inline styles, every value escaped) and the
         default wording. Exchange accepts at most 5000 characters.
     #>
-    param([Parameter(Mandatory = $true)][string]$NewDomain, [string]$OldDomain, [string]$Text)
+    param([Parameter(Mandatory = $true)][string]$NewDomain, [string]$OldDomain, [string]$Text, [string]$Color)
     $new = '@' + $NewDomain.Trim().TrimStart('@')
+    $p = Get-SmtpMigrationBannerPalette -Color $Color
     if (-not $Text -or -not $Text.Trim()) {
         $Text = "The sender of this message has a new email address ending in $new"
         if ($OldDomain) { $Text += " (it used to end in @$($OldDomain.Trim().TrimStart('@')))" }
         $Text += '. Please use the new address from now on and update it in your contacts and address books.'
     }
     $html = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 12px 0;"><tr>' +
-        '<td width="4" bgcolor="#0f8a7a" style="width:4px;background-color:#0f8a7a;font-size:1px;line-height:1px;">&nbsp;</td>' +
-        '<td bgcolor="#e6f6f3" style="background-color:#e6f6f3;padding:10px 14px;font-family:''Segoe UI'',Arial,sans-serif;font-size:13px;line-height:19px;color:#14213d;">' +
+        '<td width="4" bgcolor="' + $p.Accent + '" style="width:4px;background-color:' + $p.Accent + ';font-size:1px;line-height:1px;">&nbsp;</td>' +
+        '<td bgcolor="' + $p.Background + '" style="background-color:' + $p.Background + ';padding:10px 14px;font-family:''Segoe UI'',Arial,sans-serif;font-size:13px;line-height:19px;color:' + $p.Text + ';">' +
         '<span style="font-weight:bold;">' + $script:BannerMarker + '</span><br>' + (ConvertTo-MigHtmlText $Text.Trim()) + '</td></tr></table>'
     if ($html.Length -gt 5000) { throw "The notice is $($html.Length) characters long. Exchange allows 5000: shorten the text." }
-    return [pscustomobject]@{ Html = $html; Text = $Text.Trim(); Marker = $script:BannerMarker }
+    return [pscustomobject]@{ Html = $html; Text = $Text.Trim(); Marker = $script:BannerMarker; Palette = $p }
 }
 
 function Get-SmtpMigrationBannerSettings {
@@ -47,12 +102,14 @@ function Get-SmtpMigrationBannerSettings {
         Domain: everyone who sends from the new domain. Group: only the members of one group.
     .PARAMETER Location
         Top or Bottom of the message.
+    .PARAMETER Color
+        Green (the default), Blue, Red, Orange, Yellow, or your own colour such as #7a3fd1.
     #>
     param(
         [Parameter(Mandatory = $true)][string]$NewDomain, [string]$OldDomain,
         [ValidateSet('Domain', 'Group')][string]$Scope = 'Domain', [string]$Group,
         [ValidateSet('Top', 'Bottom')][string]$Location = 'Top',
-        [string]$Text, $Start, $End
+        [string]$Text, $Start, $End, [string]$Color
     )
     $new = (ConvertTo-SmtpMigrationDomain -Domain $NewDomain)
     if (-not $new) { throw 'The new domain is needed for the notice.' }
@@ -61,7 +118,7 @@ function Get-SmtpMigrationBannerSettings {
     if ($null -ne $Start -and "$Start" -ne '') { $startDate = ([datetime]$Start).Date }
     if ($null -ne $End -and "$End" -ne '') { $endDate = ([datetime]$End).Date }
     if ($null -ne $startDate -and $null -ne $endDate -and $endDate -le $startDate) { throw 'The last day must be after the first day.' }
-    $banner = Get-SmtpMigrationBannerHtml -NewDomain $new -OldDomain $OldDomain -Text $Text
+    $banner = Get-SmtpMigrationBannerHtml -NewDomain $new -OldDomain $OldDomain -Text $Text -Color $Color
     return @{
         Name                                = $script:BannerRuleName
         Comments                            = "$($script:BannerComment) Tells outside recipients that addresses now end in @$new."
@@ -150,7 +207,7 @@ function Get-SmtpMigrationBannerRule {
         Reads the notice rule from Exchange Online (read-only). Returns nothing when there is none.
     .OUTPUTS
         Exists, Ours (this app created it), Enabled, Location (Top/Bottom), Scope, Domain, Group,
-        Start, End, Html, Stamp (changes whenever the rule changes) and Settings.
+        Start, End, Color, Html, Stamp (changes whenever the rule changes) and Settings.
     #>
     $snap = ConvertTo-MigBannerSnapshot (Invoke-MigBannerCommand -Verb Get)
     if ($null -eq $snap) { return $null }
@@ -166,6 +223,7 @@ function Get-SmtpMigrationBannerRule {
         Start    = $snap.ActivationDate
         End      = $snap.ExpiryDate
         Html     = [string]$snap.ApplyHtmlDisclaimerText
+        Color    = $(try { Get-MigBannerColorOf ([string]$snap.ApplyHtmlDisclaimerText) } catch { 'Green' })
         Stamp    = (Get-MigBannerStamp $snap)
         Settings = $snap
     }
@@ -176,7 +234,7 @@ function Get-MigBannerStamp {
     param($Snapshot)
     if ($null -eq $Snapshot) { return '' }
     $parts = @(
-        [string]$Snapshot.WhenChanged, [string]$Snapshot.ApplyHtmlDisclaimerLocation, [string]([string]$Snapshot.ApplyHtmlDisclaimerText).Length,
+        [string]$Snapshot.WhenChanged, [string]$Snapshot.ApplyHtmlDisclaimerLocation, [string]([string]$Snapshot.ApplyHtmlDisclaimerText).Length, [string]([regex]::Match([string]$Snapshot.ApplyHtmlDisclaimerText, 'bgcolor="([^"]*)"').Groups[1].Value),
         (@($Snapshot.SenderDomainIs) -join ','), (@($Snapshot.FromMemberOf) -join ','), [string]$Snapshot.ActivationDate, [string]$Snapshot.ExpiryDate, [string]$Snapshot.Enabled
     )
     return ($parts -join '|')
