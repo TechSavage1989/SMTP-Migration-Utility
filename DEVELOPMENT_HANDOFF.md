@@ -4,7 +4,7 @@ Current state for whoever continues this app. Read [AGENTS.md](AGENTS.md) first.
 
 ## Current version
 
-- `VERSION`: **1.0.0** (not yet published).
+- `VERSION`: **1.0.0**, published 2026-12-03 as a signed release: https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/v1.0.0
 - Repository: https://github.com/TechSavage1989/SMTP-Migration-Utility (public; source and releases in the same repository).
 - Update feed: GitHub `releases/latest` of that repository, asset `SmtpMigrationUtility.exe` plus `SmtpMigrationUtility.exe.sha256`.
 - The PowerShell module inside is `SmtpMigration` 3.1.0 (the earlier folder-based v3 tool, now embedded).
@@ -50,7 +50,7 @@ python scripts/check_layout.py; python scripts/check_layout.py --self-test
 | `check_layout.py` and `--self-test` | Linux container, before the first push | Passed |
 | PowerShell syntax of every script | Parser check in the container | Passed |
 | Pester, self-test, build, `Test-Package.ps1` (real window, screenshots, update install and rollback) | Hosted CI `windows-latest` | See the first pull request's CI run |
-| Signed release | `release.yml` | Not run yet. Federated credential and `release` environment secrets added 2026-12-03 |
+| Signed release | `release.yml` | Passed 2026-12-03, run 47099911422 at ca1667f: tests skipped via fingerprint, signed via OIDC, `Test-Package.ps1 -Signed` passed, asset SHA-256 `ba3f1877...1b73` matches the published digest |
 
 Never re-run a row above on unchanged files; add a row when something new is verified.
 

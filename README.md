@@ -52,7 +52,7 @@ For IT staff who need to change an organization's email domain without scripting
 
 ## Download
 
-No release has been published yet. When one is, it will be on the [releases page](https://github.com/TechSavage1989/SMTP-Migration-Utility/releases) as **`SmtpMigrationUtility.exe`** with a `.sha256` file beside it. Release builds are signed with Azure Artifact Signing.
+Get the latest **`SmtpMigrationUtility.exe`** from the [releases page](https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/latest). A `.sha256` file sits beside it so you can check the download. Release builds are signed with Azure Artifact Signing.
 
 ## Requirements
 
