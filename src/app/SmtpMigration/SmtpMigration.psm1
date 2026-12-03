@@ -1441,7 +1441,7 @@ function Set-SmtpMigrationPlanInclusion {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]$Preflight,
-        [Parameter(Mandatory = $true)][AllowNull()][AllowEmptyCollection()][string[]]$ObjectGUID,
+        [Parameter(Mandatory = $true)][AllowNull()][AllowEmptyCollection()][AllowEmptyString()][string[]]$ObjectGUID,
         [Parameter(Mandatory = $true)][bool]$Include
     )
 
