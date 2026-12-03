@@ -415,6 +415,86 @@ function Use-FixCandidate {
     return $true
 }
 
+$script:FixFieldLabels = @{ Why = 'Why'; SamAccountName = 'Logon name'; Mail = 'Email'; UserPrincipalName = 'Sign-in name'; DistinguishedName = 'Where it is'; ObjectClass = 'Type'; Type = 'Type'; Directory = 'Directory'; DisplayName = 'Display name' }
+
+function Get-FixCandidateText {
+    # One found object as plain text (for Copy and Copy all).
+    param($Candidate)
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($p in $Candidate.PSObject.Properties) {
+        $v = [string]$p.Value
+        if (-not $v) { continue }
+        $label = $(if ($script:FixFieldLabels.ContainsKey($p.Name)) { $script:FixFieldLabels[$p.Name] } else { $p.Name })
+        $lines.Add("${label}: $v")
+    }
+    return ($lines -join "`r`n")
+}
+
+function New-FixCandidateCard {
+    # One found object as a card: its name, then each value with a plain-word label. Every value
+    # can be selected and has its own Copy; the card has a Copy for all of it. Handlers read
+    # only the sender's Tag, so each button copies its own value.
+    param($Candidate, [switch]$AllowUse)
+    $card = New-GuiCard
+    $card.Card.Margin = '0,8,0,0'; $card.Card.Padding = '14,10'
+    $head = New-Object System.Windows.Controls.DockPanel
+    $copyCard = New-Object System.Windows.Controls.Button
+    $copyCard.Content = 'Copy'; $copyCard.Style = $window.FindResource('Quiet'); $copyCard.Padding = '9,1'; $copyCard.MinHeight = 24; $copyCard.Margin = '8,0,0,0'
+    $copyCard.ToolTip = 'Copy everything on this card'
+    $copyCard.Tag = Get-FixCandidateText $Candidate
+    $copyCard.Add_Click({ param($src, $e); Copy-TextToClipboard ([string]$src.Tag) 'the details' })
+    [System.Windows.Controls.DockPanel]::SetDock($copyCard, 'Right')
+    [void]$head.Children.Add($copyCard)
+    $useButton = $null
+    if ($AllowUse) {
+        $useButton = New-Object System.Windows.Controls.Button
+        $useButton.Content = 'Use this account'; $useButton.Style = $window.FindResource('Primary'); $useButton.Padding = '12,2'; $useButton.MinHeight = 26; $useButton.Margin = '8,0,0,0'
+        $useButton.ToolTip = 'Puts this account in place of the name that was not found'
+        $useButton.Tag = $Candidate
+        [System.Windows.Controls.DockPanel]::SetDock($useButton, 'Right')
+        [void]$head.Children.Add($useButton)
+    }
+    $title = [string](Get-RowValue $Candidate 'Name')
+    if (-not $title) { $title = [string](Get-RowValue $Candidate 'SamAccountName') }
+    if (-not $title) { $title = [string](Get-RowValue $Candidate 'Mail') }
+    $name = New-GuiText -Value $title -Weight 'SemiBold' -Size 14
+    $name.VerticalAlignment = 'Center'
+    [void]$head.Children.Add($name)
+    [void]$card.Panel.Children.Add($head)
+
+    $grid = New-Object System.Windows.Controls.Grid
+    $grid.Margin = '0,6,0,0'
+    foreach ($w in @('Auto', '*', 'Auto')) { $c = New-Object System.Windows.Controls.ColumnDefinition; $c.Width = $w; [void]$grid.ColumnDefinitions.Add($c) }
+    $copies = New-Object System.Collections.Generic.List[object]
+    foreach ($p in $Candidate.PSObject.Properties) {
+        $v = [string]$p.Value
+        if (-not $v -or $p.Name -eq 'Name') { continue }
+        $r = $grid.RowDefinitions.Count
+        $def = New-Object System.Windows.Controls.RowDefinition; $def.Height = 'Auto'; [void]$grid.RowDefinitions.Add($def)
+        $labelText = $(if ($script:FixFieldLabels.ContainsKey($p.Name)) { $script:FixFieldLabels[$p.Name] } else { $p.Name })
+        $label = New-GuiText -Value $labelText -Brush 'B.Muted' -Space '0,3,14,3'
+        $label.VerticalAlignment = 'Top'; $label.ToolTip = $p.Name
+        [System.Windows.Controls.Grid]::SetRow($label, $r)
+        $value = New-Object System.Windows.Controls.TextBox
+        $value.Text = $v; $value.IsReadOnly = $true; $value.TextWrapping = 'Wrap'
+        $value.BorderThickness = '0'; $value.Background = [System.Windows.Media.Brushes]::Transparent; $value.Padding = '0'; $value.MinHeight = 0; $value.Margin = '0,3,0,3'
+        $value.VerticalAlignment = 'Top'; $value.ToolTip = 'You can select this text, or use Copy'
+        [System.Windows.Controls.Grid]::SetRow($value, $r); [System.Windows.Controls.Grid]::SetColumn($value, 1)
+        $copy = New-Object System.Windows.Controls.Button
+        $copy.Content = 'Copy'; $copy.Style = $window.FindResource('Quiet'); $copy.Padding = '8,0'; $copy.MinHeight = 22; $copy.Margin = '8,0,0,0'; $copy.FontSize = 12
+        $copy.VerticalAlignment = 'Top'
+        $copy.ToolTip = "Copy the $($labelText.ToLower())"
+        $copy.Tag = @{ Text = $v; What = "the $($labelText.ToLower())" }
+        $copy.Add_Click({ param($src, $e); Copy-TextToClipboard ([string]$src.Tag.Text) ([string]$src.Tag.What) })
+        [System.Windows.Controls.Grid]::SetRow($copy, $r); [System.Windows.Controls.Grid]::SetColumn($copy, 2)
+        foreach ($x in @($label, $value, $copy)) { [void]$grid.Children.Add($x) }
+        $copies.Add($copy)
+    }
+    [void]$card.Panel.Children.Add($grid)
+    $card.Card.Tag = @{ CopyCard = $copyCard; Use = $useButton; Copies = $copies; Grid = $grid }
+    return $card.Card
+}
+
 function Show-FixDialog {
     # -NoShow returns the window without opening it (for the window test).
     param($Row, [switch]$NoShow)
@@ -463,22 +543,22 @@ function Show-FixDialog {
         [void]$root.Children.Add((New-GuiText -Value "$n.  $s" -Space '0,0,0,5'))
     }
 
-    $results = New-Object System.Windows.Controls.DataGrid
-    $results.AutoGenerateColumns = $true
-    $results.IsReadOnly = $true
-    $results.SelectionMode = 'Single'
-    $results.MaxHeight = 190
-    $results.Margin = '0,10,0,0'
+    # What was found: one card per object, in the app's own look, with everything copyable.
+    $results = New-Object System.Windows.Controls.StackPanel
     $results.Visibility = 'Collapsed'
-    $found = New-GuiText -Value '' -Brush 'B.Muted' -Space '0,8,0,0'
-    $found.Visibility = 'Collapsed'
+    $foundRow = New-Object System.Windows.Controls.DockPanel
+    $foundRow.Margin = '0,14,0,0'; $foundRow.Visibility = 'Collapsed'
+    $copyAll = New-Object System.Windows.Controls.Button
+    $copyAll.Content = 'Copy all'; $copyAll.Style = $window.FindResource('Quiet'); $copyAll.Padding = '9,1'; $copyAll.MinHeight = 24; $copyAll.Margin = '8,0,0,0'
+    $copyAll.ToolTip = 'Copy every object found, as text'
+    $copyAll.Add_Click({ param($src, $e); if ($src.Tag) { Copy-TextToClipboard ([string]$src.Tag) 'everything found' } })
+    [System.Windows.Controls.DockPanel]::SetDock($copyAll, 'Right')
+    [void]$foundRow.Children.Add($copyAll)
+    $found = New-GuiText -Value '' -Brush 'B.Muted'
+    $found.VerticalAlignment = 'Center'
+    [void]$foundRow.Children.Add($found)
 
     $buttons = New-Object System.Windows.Controls.WrapPanel
-    $buttons.Margin = '0,14,0,0'
-    $use = New-Object System.Windows.Controls.Button
-    $use.Content = 'Use this account'
-    $use.IsEnabled = $false
-    $use.Visibility = 'Collapsed'
     if ($g.Action) {
         $find = New-Object System.Windows.Controls.Button
         $find.Style = $window.FindResource('Primary')
@@ -489,20 +569,23 @@ function Show-FixDialog {
                 try {
                     $window.Cursor = [System.Windows.Input.Cursors]::Wait
                     $list = @(Get-SmtpMigrationFixCandidates -Row $Row -Action $g.Action)
-                    $results.ItemsSource = $list
+                    $results.Children.Clear()
+                    foreach ($item in $list) {
+                        $one = New-FixCandidateCard -Candidate $item -AllowUse:($g.Action -ne 'ShowOwner')
+                        if ($one.Tag.Use) { $one.Tag.Use.Add_Click({ param($src, $e); if (Use-FixCandidate -Row $Row -Candidate $src.Tag) { $d.Close() } }) }
+                        [void]$results.Children.Add($one)
+                    }
+                    $copyAll.Tag = (@($list | ForEach-Object { Get-FixCandidateText $_ }) -join "`r`n`r`n")
+                    $copyAll.Visibility = $(if ($list.Count) { 'Visible' } else { 'Collapsed' })
                     $results.Visibility = 'Visible'
-                    $found.Visibility = 'Visible'
+                    $foundRow.Visibility = 'Visible'
                     $found.Text = $(if ($list.Count) { "$($list.Count) found. Nothing was changed." } else { 'Nothing found. Check the spelling, or look in the other directory (Step 2).' })
-                    if ($g.Action -ne 'ShowOwner' -and $list.Count) { $use.Visibility = 'Visible' }
                 }
-                catch { $found.Visibility = 'Visible'; $found.Text = "The lookup failed: $($_.Exception.Message)" }
+                catch { $foundRow.Visibility = 'Visible'; $copyAll.Visibility = 'Collapsed'; $found.Text = "The lookup failed: $($_.Exception.Message)" }
                 finally { $window.Cursor = $null }
             })
         [void]$buttons.Children.Add($find)
     }
-    $results.Add_SelectionChanged({ $use.IsEnabled = ($null -ne $results.SelectedItem) })
-    $use.Add_Click({ if ($results.SelectedItem -and (Use-FixCandidate -Row $Row -Candidate $results.SelectedItem)) { $d.Close() } })
-    [void]$buttons.Children.Add($use)
     $guide = New-Object System.Windows.Controls.Button
     $guide.Content = 'Open the guide'
     $guide.Style = $window.FindResource('Quiet')
@@ -512,10 +595,9 @@ function Show-FixDialog {
     $close.Add_Click({ $d.Close() })
     [void]$buttons.Children.Add($close)
 
-    [void]$root.Children.Add($buttons)
-    [void]$root.Children.Add($found)
+    [void]$root.Children.Add($foundRow)
     [void]$root.Children.Add($results)
-    $d.Content = $scroll
+    Set-DialogFooter -Dialog $d -Scroll $scroll -Footer @($buttons)
     if ($NoShow) { return $d }
     [void]$d.ShowDialog()
 }
@@ -592,92 +674,181 @@ function Save-ReportOrganization {
     }
 }
 
+function New-GuiChip {
+    # A pill that is on or off. -Tag carries the value behind the friendly text.
+    param([string]$Text, [string]$Tag, [bool]$On = $true, [string]$Tip)
+    $c = New-Object System.Windows.Controls.Primitives.ToggleButton
+    $c.Style = $window.FindResource('Chip')
+    $c.Content = $Text; $c.Tag = $Tag; $c.IsChecked = $On
+    if ($Tip) { $c.ToolTip = $Tip }
+    return $c
+}
+
+function Get-ReportStatusLabel {
+    # Plain words for the status values a report can be filtered by.
+    param([string]$Status)
+    $known = @{ READY = 'Will change'; SKIP = 'No change (skipped)'; ERROR = 'Errors'; SUCCESS = 'Changed'; FAILED = 'Failed'; RESTORED = 'Restored'; RESTORE = 'Will be restored'; WARN = 'Warnings'; OK = 'OK'; SENT = 'Sent'; DEMO = 'Demo (not sent)'; 'NOT SENT' = 'Not sent'; 'ALREADY SENT' = 'Already sent' }
+    if ($known.ContainsKey($Status)) { return [string]$known[$Status] }
+    return $Status
+}
+
 function Show-ReportBuilder {
     # Choose a list, its columns and filters, CSV or a printable page, and a heading.
-    param([string]$Preferred)
+    # The choices are chips with plain-word names, the preview shows the report as it will be,
+    # and the buttons stay at the bottom. -NoShow returns the window (window test).
+    param([string]$Preferred, [switch]$NoShow)
     $sets = @(Get-ReportDataSets)
     if ($sets.Count -eq 0) { Show-Message 'There is nothing to report yet. Run a check first.'; return }
 
-    $d = New-DialogWindow -Title 'Build a report' -Width 720 -Height 700
-    $scroll = New-Object System.Windows.Controls.ScrollViewer
-    $scroll.VerticalScrollBarVisibility = 'Auto'
-    $scroll.HorizontalScrollBarVisibility = 'Disabled'
-    $root = New-Object System.Windows.Controls.StackPanel
-    $root.Margin = '20'
-    $scroll.Content = $root
-    [void]$root.Children.Add((New-GuiText -Value 'Build a report' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
-    [void]$root.Children.Add((New-GuiText -Value 'Reports only save what is already on screen. Nothing in the directory is read or changed.' -Brush 'B.Muted' -Space '0,0,0,12'))
+    $d = New-DialogWindow -Title 'Build a report' -Width 1040 -Height ([Math]::Max(560, [Math]::Min(780, [System.Windows.SystemParameters]::WorkArea.Height - 40)))
+    $d.MinWidth = 720; $d.MinHeight = 520
+    $layout = New-Object System.Windows.Controls.DockPanel
+    $layout.Margin = '20'
 
-    [void]$root.Children.Add((New-GuiText -Value 'What to include' -Weight 'SemiBold' -Space '0,0,0,4'))
+    $top = New-Object System.Windows.Controls.StackPanel
+    [System.Windows.Controls.DockPanel]::SetDock($top, 'Top')
+    [void]$top.Children.Add((New-GuiText -Value 'Build a report' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
+    [void]$top.Children.Add((New-GuiText -Value 'Reports only save what is already on screen. Nothing in the directory is read or changed.' -Brush 'B.Muted' -Space '0,0,0,14'))
+    [void]$layout.Children.Add($top)
+
+    # Footer: always visible, whatever the size of the window.
+    $footer = New-Object System.Windows.Controls.DockPanel
+    $footer.Margin = '0,14,0,0'
+    [System.Windows.Controls.DockPanel]::SetDock($footer, 'Bottom')
+    $buttons = New-Object System.Windows.Controls.StackPanel
+    $buttons.Orientation = 'Horizontal'
+    [System.Windows.Controls.DockPanel]::SetDock($buttons, 'Right')
+    $cancel = New-DialogButton 'Close'
+    $save = New-DialogButton 'Save report...' -Primary
+    [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($save)
+    [void]$footer.Children.Add($buttons)
+    $count = New-GuiText -Value '' -Brush 'B.Muted'
+    $count.VerticalAlignment = 'Center'
+    [void]$footer.Children.Add($count)
+    [void]$layout.Children.Add($footer)
+
+    # Options: two cards side by side. Left: what and how. Right: which rows and columns.
+    $options = New-Object System.Windows.Controls.Grid
+    [System.Windows.Controls.DockPanel]::SetDock($options, 'Top')
+    foreach ($w in @('5*', '16', '7*')) { $cd = New-Object System.Windows.Controls.ColumnDefinition; $cd.Width = $w; [void]$options.ColumnDefinitions.Add($cd) }
+    $mkCard = {
+        param([int]$Column)
+        $card = New-Object System.Windows.Controls.Border
+        $card.Background = Get-Brush 'B.Surface'; $card.BorderBrush = Get-Brush 'B.Line'; $card.BorderThickness = '1'; $card.CornerRadius = '10'; $card.Padding = '16,14'
+        [System.Windows.Controls.Grid]::SetColumn($card, $Column)
+        $panel = New-Object System.Windows.Controls.StackPanel
+        $card.Child = $panel
+        [void]$options.Children.Add($card)
+        $panel
+    }
+    $left = & $mkCard 0
+    $right = & $mkCard 2
+    [void]$layout.Children.Add($options)
+
+    [void]$left.Children.Add((New-GuiText -Value 'What to include' -Weight 'SemiBold' -Space '0,0,0,4'))
     $pick = New-Object System.Windows.Controls.ComboBox
     foreach ($s in $sets) { [void]$pick.Items.Add("$($s.Name)  ($($s.Rows.Count))") }
     $start = 0
     for ($n = 0; $n -lt $sets.Count; $n++) { if ($Preferred -and $sets[$n].Name -eq $Preferred) { $start = $n } }
-    [void]$root.Children.Add($pick)
-
-    [void]$root.Children.Add((New-GuiText -Value 'Heading' -Weight 'SemiBold' -Space '0,14,0,4'))
+    [void]$left.Children.Add($pick)
+    [void]$left.Children.Add((New-GuiText -Value 'Heading' -Weight 'SemiBold' -Space '0,12,0,4'))
     $titleBox = New-Object System.Windows.Controls.TextBox
     $titleBox.ToolTip = 'The title at the top of the report'
-    [void]$root.Children.Add($titleBox)
-    [void]$root.Children.Add((New-GuiText -Value 'Organization name (optional, shown above the title and remembered)' -Brush 'B.Muted' -Space '0,8,0,4'))
+    [void]$left.Children.Add($titleBox)
+    [void]$left.Children.Add((New-GuiText -Value 'Organization name' -Weight 'SemiBold' -Space '0,12,0,4'))
     $orgBox = New-Object System.Windows.Controls.TextBox
     $orgBox.Text = [string]$script:AppSettings.ReportOrganization
-    [void]$root.Children.Add($orgBox)
+    $orgBox.ToolTip = 'Optional. Shown above the title, and remembered.'
+    [void]$left.Children.Add($orgBox)
+    [void]$left.Children.Add((New-GuiText -Value 'Format' -Weight 'SemiBold' -Space '0,12,0,6'))
+    $formats = New-Object System.Windows.Controls.WrapPanel
+    $asHtml = New-Object System.Windows.Controls.RadioButton
+    $asHtml.Style = $window.FindResource('Segment'); $asHtml.Content = 'Printable page'; $asHtml.GroupName = 'ReportFormat'; $asHtml.IsChecked = $true
+    $asHtml.ToolTip = 'An HTML page that opens in your browser, ready to print or save as PDF'
+    $asCsv = New-Object System.Windows.Controls.RadioButton
+    $asCsv.Style = $window.FindResource('Segment'); $asCsv.Content = 'Spreadsheet'; $asCsv.GroupName = 'ReportFormat'
+    $asCsv.ToolTip = 'A CSV file that opens in Excel'
+    [void]$formats.Children.Add($asHtml); [void]$formats.Children.Add($asCsv)
+    [void]$left.Children.Add($formats)
 
-    [void]$root.Children.Add((New-GuiText -Value 'Rows' -Weight 'SemiBold' -Space '0,14,0,4'))
+    [void]$right.Children.Add((New-GuiText -Value 'Rows' -Weight 'SemiBold' -Space '0,0,0,6'))
     $statusPanel = New-Object System.Windows.Controls.WrapPanel
-    [void]$root.Children.Add($statusPanel)
-    [void]$root.Children.Add((New-GuiText -Value 'Only rows containing (for example an OU, a batch name or a domain)' -Brush 'B.Muted' -Space '0,8,0,4'))
+    [void]$right.Children.Add($statusPanel)
     $containsBox = New-Object System.Windows.Controls.TextBox
-    [void]$root.Children.Add($containsBox)
-
+    $containsBox.Margin = '0,2,0,0'
+    $containsBox.ToolTip = 'Only rows that contain this text, for example an OU, a batch name or a domain. Leave empty for all rows.'
+    [void]$right.Children.Add((New-GuiText -Value 'Only rows containing (optional)' -Brush 'B.Muted' -Space '0,2,0,4'))
+    [void]$right.Children.Add($containsBox)
     $colHead = New-Object System.Windows.Controls.DockPanel
-    $colHead.Margin = '0,14,0,4'
-    $none = New-Object System.Windows.Controls.Button; $none.Content = 'None'; $none.Style = $window.FindResource('Quiet')
-    $all = New-Object System.Windows.Controls.Button; $all.Content = 'All'; $all.Style = $window.FindResource('Quiet')
+    $colHead.Margin = '0,12,0,6'
+    $none = New-Object System.Windows.Controls.Button; $none.Content = 'None'; $none.Style = $window.FindResource('Quiet'); $none.Padding = '8,2'; $none.MinHeight = 24; $none.Margin = '0'
+    $all = New-Object System.Windows.Controls.Button; $all.Content = 'All'; $all.Style = $window.FindResource('Quiet'); $all.Padding = '8,2'; $all.MinHeight = 24; $all.Margin = '0'
     [System.Windows.Controls.DockPanel]::SetDock($none, 'Right'); [System.Windows.Controls.DockPanel]::SetDock($all, 'Right')
     [void]$colHead.Children.Add($none); [void]$colHead.Children.Add($all)
     [void]$colHead.Children.Add((New-GuiText -Value 'Columns' -Weight 'SemiBold'))
-    [void]$root.Children.Add($colHead)
+    [void]$right.Children.Add($colHead)
     $colPanel = New-Object System.Windows.Controls.WrapPanel
-    [void]$root.Children.Add($colPanel)
+    [void]$right.Children.Add($colPanel)
 
-    [void]$root.Children.Add((New-GuiText -Value 'Format' -Weight 'SemiBold' -Space '0,14,0,4'))
-    $formats = New-Object System.Windows.Controls.WrapPanel
-    $asHtml = New-Object System.Windows.Controls.RadioButton
-    $asHtml.Content = 'Printable page (HTML, opens in your browser)'; $asHtml.GroupName = 'ReportFormat'; $asHtml.IsChecked = $true; $asHtml.Margin = '0,0,16,0'
-    $asCsv = New-Object System.Windows.Controls.RadioButton
-    $asCsv.Content = 'Spreadsheet (CSV, opens in Excel)'; $asCsv.GroupName = 'ReportFormat'
-    [void]$formats.Children.Add($asHtml); [void]$formats.Children.Add($asCsv)
-    [void]$root.Children.Add($formats)
+    # Preview: the report's own rows and headings, in whatever height is left.
+    $previewHead = New-GuiText -Value 'Preview' -Weight 'SemiBold' -Space '0,14,0,6'
+    [System.Windows.Controls.DockPanel]::SetDock($previewHead, 'Top')
+    [void]$layout.Children.Add($previewHead)
+    $preview = New-Object System.Windows.Controls.DataGrid
+    $preview.AutoGenerateColumns = $false; $preview.IsReadOnly = $true; $preview.MinHeight = 90
+    $preview.RowStyle = $window.FindResource('StatusRows')
+    [void]$layout.Children.Add($preview)
 
-    $count = New-GuiText -Value '' -Brush 'B.Muted' -Space '0,12,0,0'
-    [void]$root.Children.Add($count)
-
-    $chosen = { param($Panel) @($Panel.Children | Where-Object { $_.IsChecked } | ForEach-Object { [string]$_.Content }) }
+    $view = @{ Sets = $sets; Pick = $pick; StatusPanel = $statusPanel; ColumnPanel = $colPanel; Preview = $preview; Count = $count; Footer = $footer; Html = $asHtml; Csv = $asCsv; Labels = @{} }
+    $d.Tag = $view
+    $chosen = { param($Panel) @($Panel.Children | Where-Object { $_ -is [System.Windows.Controls.Primitives.ToggleButton] -and $_.IsChecked } | ForEach-Object { [string]$_.Tag }) }
     $recount = {
         $set = $sets[$pick.SelectedIndex]
-        $n2 = @(Select-SmtpMigrationReportRows -Rows $set.Rows -Status (& $chosen $statusPanel) -Contains $containsBox.Text.Trim()).Count
-        $count.Text = "$n2 of $($set.Rows.Count) row(s), $(@(& $chosen $colPanel).Count) column(s)."
+        $cols = @(& $chosen $colPanel)
+        $rows = @(Select-SmtpMigrationReportRows -Rows $set.Rows -Status (& $chosen $statusPanel) -Contains $containsBox.Text.Trim())
+        $count.Text = "$($rows.Count) of $($set.Rows.Count) row(s), $($cols.Count) column(s)."
+        $preview.Columns.Clear()
+        foreach ($c in $cols) {
+            $col = New-Object System.Windows.Controls.DataGridTextColumn
+            $col.Header = [string]$view.Labels[$c]
+            $col.Binding = New-Object System.Windows.Data.Binding $c
+            $col.MaxWidth = 320
+            [void]$preview.Columns.Add($col)
+        }
+        # The preview shows plain text, so a list of addresses reads as text too. Status and
+        # Result are always there, because the row colours follow them.
+        $shown = @($rows | Select-Object -First 50 | ForEach-Object {
+                $r = $_; $t = New-Object PSObject
+                foreach ($c in @($cols) + @('Status', 'Result')) {
+                    if ($t.PSObject.Properties[$c]) { continue }
+                    $v = Get-RowValue $r $c
+                    if ($null -ne $v -and $v -is [System.Collections.IEnumerable] -and -not ($v -is [string])) { $v = @($v) -join '; ' }
+                    $t | Add-Member -NotePropertyName $c -NotePropertyValue ([string]$v)
+                }
+                $t
+            })
+        $preview.ItemsSource = $shown
+        $previewHead.Text = $(if ($rows.Count -gt 50) { "Preview (first 50 of $($rows.Count) rows)" } else { 'Preview' })
+        $save.IsEnabled = ($cols.Count -gt 0)
     }
     $fill = {
         $set = $sets[$pick.SelectedIndex]
         $titleBox.Text = [string]$set.Name
         $statusPanel.Children.Clear()
         foreach ($v in @(Get-ReportStatusValues $set.Rows)) {
-            $cb = New-Object System.Windows.Controls.CheckBox
-            $cb.Content = $v; $cb.IsChecked = $true; $cb.Margin = '0,0,14,4'
-            $cb.Add_Click({ & $recount })
-            [void]$statusPanel.Children.Add($cb)
+            $chip = New-GuiChip -Text (Get-ReportStatusLabel $v) -Tag $v -Tip "Rows whose status is $v"
+            $chip.Add_Click({ & $recount })
+            [void]$statusPanel.Children.Add($chip)
         }
-        if ($statusPanel.Children.Count -eq 0) { [void]$statusPanel.Children.Add((New-GuiText -Value 'This list has no status to filter by.' -Brush 'B.Muted')) }
+        if ($statusPanel.Children.Count -eq 0) { [void]$statusPanel.Children.Add((New-GuiText -Value 'Every row is included: this list has no status to choose by.' -Brush 'B.Muted' -Space '0,0,0,6')) }
+        $names = @(Get-SmtpMigrationReportColumns -Rows $set.Rows)
+        $view.Labels = Get-SmtpMigrationReportColumnLabel -Columns $names -AsTable
         $colPanel.Children.Clear()
-        foreach ($c in @(Get-SmtpMigrationReportColumns -Rows $set.Rows)) {
-            $cb = New-Object System.Windows.Controls.CheckBox
+        foreach ($c in $names) {
             # Internal identifiers are off unless asked for.
-            $cb.Content = $c; $cb.IsChecked = (@('ObjectGUID', 'DistinguishedName', 'BackupProxyAddresses') -notcontains $c); $cb.Margin = '0,0,14,4'
-            $cb.Add_Click({ & $recount })
-            [void]$colPanel.Children.Add($cb)
+            $chip = New-GuiChip -Text ([string]$view.Labels[$c]) -Tag $c -On (@('ObjectGUID', 'DistinguishedName', 'BackupProxyAddresses') -notcontains $c) -Tip "Field: $c"
+            $chip.Add_Click({ & $recount })
+            [void]$colPanel.Children.Add($chip)
         }
         & $recount
     }
@@ -685,13 +856,6 @@ function Show-ReportBuilder {
     $containsBox.Add_TextChanged({ & $recount })
     $all.Add_Click({ foreach ($c in $colPanel.Children) { $c.IsChecked = $true }; & $recount })
     $none.Add_Click({ foreach ($c in $colPanel.Children) { $c.IsChecked = $false }; & $recount })
-
-    $buttons = New-Object System.Windows.Controls.StackPanel
-    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,16,0,0'
-    $cancel = New-DialogButton 'Close'
-    $save = New-DialogButton 'Save report...' -Primary
-    [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($save)
-    [void]$root.Children.Add($buttons)
     $cancel.Add_Click({ $d.Close() })
     $save.Add_Click({
             try {
@@ -707,7 +871,7 @@ function Show-ReportBuilder {
                 try { if ($folder -and (Test-Path -LiteralPath $folder)) { $dialog.InitialDirectory = $folder } } catch { }
                 if (-not $dialog.ShowDialog($d)) { return }
                 $org = $orgBox.Text.Trim()
-                $r = Export-SmtpMigrationCustomReport -Rows $set.Rows -Path $dialog.FileName -Format $(if ($html) { 'Html' } else { 'Csv' }) -Columns $cols `
+                $r = Export-SmtpMigrationCustomReport -Rows $set.Rows -Path $dialog.FileName -Format $(if ($html) { 'Html' } else { 'Csv' }) -Columns $cols -Labels $view.Labels `
                     -Status (& $chosen $statusPanel) -Contains $containsBox.Text.Trim() -Title $titleBox.Text.Trim() -Organization $org -Subtitle $(if ($state.Demo) { 'Demo data' } else { '' })
                 Save-ReportOrganization $org
                 Write-Log "Report saved: $($r.Path) ($($r.Rows) row(s), $(@($r.Columns).Count) column(s))"
@@ -718,8 +882,235 @@ function Show-ReportBuilder {
             catch { Show-Error "Could not save the report: $($_.Exception.Message)" }
         })
 
-    $d.Content = $scroll
+    $d.Content = $layout
     $pick.SelectedIndex = $start
+    if ($NoShow) { return $d }
+    [void]$d.ShowDialog()
+}
+
+# -----------------------------------------------------------------------------
+# Notice on outgoing mail: one Exchange Online mail flow rule, with the full safety path.
+# -----------------------------------------------------------------------------
+
+function New-GuiSegment {
+    # One of a few choices, as a joined button. -Tag carries the value.
+    param([string]$Text, [string]$Group, [string]$Tag, [bool]$On = $false, [string]$Tip)
+    $r = New-Object System.Windows.Controls.RadioButton
+    $r.Style = $window.FindResource('Segment')
+    $r.Content = $Text; $r.GroupName = $Group; $r.Tag = $Tag; $r.IsChecked = $On
+    if ($Tip) { $r.ToolTip = $Tip }
+    return $r
+}
+
+function Set-DialogFooter {
+    # The one layout for a dialog that scrolls: the main buttons sit in a footer docked to the
+    # bottom of the window, outside the part that scrolls, so they are never out of sight.
+    param($Dialog, $Scroll, [object[]]$Footer)
+    $dock = New-Object System.Windows.Controls.DockPanel
+    $dock.LastChildFill = $true
+    $bar = New-Object System.Windows.Controls.Border
+    $bar.BorderBrush = Get-Brush 'B.Line'; $bar.BorderThickness = '0,1,0,0'; $bar.Padding = '20,12,20,14'
+    $stack = New-Object System.Windows.Controls.StackPanel
+    foreach ($f in $Footer) { if ($null -ne $f) { $f.Margin = $(if ($stack.Children.Count) { '0,10,0,0' } else { '0,0,0,0' }); [void]$stack.Children.Add($f) } }
+    $bar.Child = $stack
+    [System.Windows.Controls.DockPanel]::SetDock($bar, 'Bottom')
+    [void]$dock.Children.Add($bar)
+    [void]$dock.Children.Add($Scroll)
+    $bar.Name = 'DialogFooter'
+    $Dialog.Content = $dock
+}
+
+function New-GuiCard {
+    # A rounded panel like the cards of the main window. Returns @{ Card; Panel }.
+    $card = New-Object System.Windows.Controls.Border
+    $card.Background = Get-Brush 'B.Surface'; $card.BorderBrush = Get-Brush 'B.Line'; $card.BorderThickness = '1'; $card.CornerRadius = '10'; $card.Padding = '16,14'
+    $panel = New-Object System.Windows.Controls.StackPanel
+    $card.Child = $panel
+    return @{ Card = $card; Panel = $panel }
+}
+
+function Show-BannerRule {
+    # Create, change, remove or undo the notice that Exchange Online adds to mail sent to
+    # outside recipients. Every change: look first, backup, typed word and a pop-up, re-check,
+    # check afterwards, undo from the backup. -NoShow returns the window (window test).
+    param([switch]$NoShow)
+    $about = Get-AnnouncementDomains
+    $d = New-DialogWindow -Title 'Notice on outgoing mail' -Width 980 -Height ([Math]::Max(560, [Math]::Min(720, [System.Windows.SystemParameters]::WorkArea.Height - 40)))
+    $d.MinWidth = 760; $d.MinHeight = 520
+    $layout = New-Object System.Windows.Controls.DockPanel
+    $layout.Margin = '20'
+    $top = New-Object System.Windows.Controls.StackPanel
+    [System.Windows.Controls.DockPanel]::SetDock($top, 'Top')
+    [void]$top.Children.Add((New-GuiText -Value 'Notice on outgoing mail' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
+    [void]$top.Children.Add((New-GuiText -Value 'Exchange Online can add a short notice to messages your people send to anyone outside the organization, saying that the address is new and should be updated in their contacts. It is one mail flow rule; nothing is changed until you confirm.' -Brush 'B.Muted' -Space '0,0,0,14'))
+    [void]$layout.Children.Add($top)
+
+    $footer = New-Object System.Windows.Controls.DockPanel
+    $footer.Margin = '0,14,0,0'
+    [System.Windows.Controls.DockPanel]::SetDock($footer, 'Bottom')
+    $buttons = New-Object System.Windows.Controls.StackPanel
+    $buttons.Orientation = 'Horizontal'
+    [System.Windows.Controls.DockPanel]::SetDock($buttons, 'Right')
+    $close = New-DialogButton 'Close'
+    $undo = New-DialogButton 'Undo the last change...'
+    $remove = New-DialogButton 'Remove the notice...'
+    $apply = New-DialogButton 'Add the notice...' -Primary
+    foreach ($b in @($close, $undo, $remove, $apply)) { [void]$buttons.Children.Add($b) }
+    [void]$footer.Children.Add($buttons)
+    $result = New-GuiText -Value '' -Brush 'B.Muted'
+    $result.VerticalAlignment = 'Center'
+    [void]$footer.Children.Add($result)
+    [void]$layout.Children.Add($footer)
+
+    $body = New-Object System.Windows.Controls.Grid
+    foreach ($w in @('6*', '16', '5*')) { $cd = New-Object System.Windows.Controls.ColumnDefinition; $cd.Width = $w; [void]$body.ColumnDefinitions.Add($cd) }
+    $l = New-GuiCard; $r = New-GuiCard
+    [System.Windows.Controls.Grid]::SetColumn($l.Card, 0); [System.Windows.Controls.Grid]::SetColumn($r.Card, 2)
+    [void]$body.Children.Add($l.Card); [void]$body.Children.Add($r.Card)
+    [void]$layout.Children.Add($body)
+    $left = $l.Panel; $right = $r.Panel
+
+    [void]$left.Children.Add((New-GuiText -Value 'Whose mail gets the notice' -Weight 'SemiBold' -Space '0,0,0,6'))
+    $whoRow = New-Object System.Windows.Controls.WrapPanel
+    $whoDomain = New-GuiSegment -Text $(if ($about.NewDomain) { "Everyone sending from @$($about.NewDomain)" } else { 'Everyone sending from the new domain' }) -Group 'BannerWho' -Tag 'Domain' -On $true -Tip 'Every message sent from an address on the new domain to someone outside the organization'
+    $whoGroup = New-GuiSegment -Text 'Members of one group' -Group 'BannerWho' -Tag 'Group' -Tip 'Only people in a group or distribution list, for example the people moved so far'
+    [void]$whoRow.Children.Add($whoDomain); [void]$whoRow.Children.Add($whoGroup)
+    [void]$left.Children.Add($whoRow)
+    $groupLabel = New-GuiText -Value 'Email address of the group' -Brush 'B.Muted' -Space '0,8,0,4'
+    $groupBox = New-Object System.Windows.Controls.TextBox
+    [void]$left.Children.Add($groupLabel); [void]$left.Children.Add($groupBox)
+    [void]$left.Children.Add((New-GuiText -Value 'Where in the message' -Weight 'SemiBold' -Space '0,12,0,6'))
+    $whereRow = New-Object System.Windows.Controls.WrapPanel
+    $atTop = New-GuiSegment -Text 'At the top' -Group 'BannerWhere' -Tag 'Top' -On $true
+    $atBottom = New-GuiSegment -Text 'At the bottom' -Group 'BannerWhere' -Tag 'Bottom'
+    [void]$whereRow.Children.Add($atTop); [void]$whereRow.Children.Add($atBottom)
+    [void]$left.Children.Add($whereRow)
+    [void]$left.Children.Add((New-GuiText -Value 'Wording' -Weight 'SemiBold' -Space '0,12,0,4'))
+    $textBox = New-Object System.Windows.Controls.TextBox
+    $textBox.TextWrapping = 'Wrap'; $textBox.AcceptsReturn = $false; $textBox.Height = 76; $textBox.VerticalContentAlignment = 'Top'; $textBox.VerticalScrollBarVisibility = 'Auto'
+    $textBox.ToolTip = 'Leave empty for the wording shown in the preview'
+    [void]$left.Children.Add($textBox)
+    [void]$left.Children.Add((New-GuiText -Value 'Leave empty to use the wording in the preview.' -Brush 'B.Muted' -Space '0,4,0,0'))
+    [void]$left.Children.Add((New-GuiText -Value 'From and until (optional)' -Weight 'SemiBold' -Space '0,12,0,4'))
+    $dates = New-Object System.Windows.Controls.WrapPanel
+    $startBox = New-Object System.Windows.Controls.TextBox; $startBox.Width = 130; $startBox.Margin = '0,0,8,0'; $startBox.ToolTip = 'First day the notice is added, for example 2027-01-15. Empty: straight away.'
+    $toLabel = New-GuiText -Value 'until' -Brush 'B.Muted' -Space '0,0,8,0'; $toLabel.VerticalAlignment = 'Center'
+    $endBox = New-Object System.Windows.Controls.TextBox; $endBox.Width = 130; $endBox.ToolTip = 'Day the notice stops, for example 2027-04-15. Empty: until you remove it.'
+    foreach ($c in @($startBox, $toLabel, $endBox)) { [void]$dates.Children.Add($c) }
+    [void]$left.Children.Add($dates)
+    $dateHint = New-GuiText -Value 'Dates as year-month-day, for example 2027-01-15. Empty means now, and until you remove it.' -Brush 'B.Muted' -Space '0,4,0,0'
+    [void]$left.Children.Add($dateHint)
+
+    [void]$right.Children.Add((New-GuiText -Value 'In Exchange Online now' -Weight 'SemiBold' -Space '0,0,0,4'))
+    $status = New-GuiText -Value '' -Space '0,0,0,12'
+    [void]$right.Children.Add($status)
+    [void]$right.Children.Add((New-GuiText -Value 'Preview' -Weight 'SemiBold' -Space '0,0,0,6'))
+    # The notice as readers see it: the same colours as in the message, light or dark.
+    $sample = New-Object System.Windows.Controls.Border
+    $sample.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString('#e6f6f3'))
+    $sample.BorderBrush = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString('#0f8a7a'))
+    $sample.BorderThickness = '4,0,0,0'; $sample.Padding = '14,10'
+    $sampleText = New-Object System.Windows.Controls.TextBlock
+    $sampleText.TextWrapping = 'Wrap'; $sampleText.Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString('#14213d'))
+    $sample.Child = $sampleText
+    [void]$right.Children.Add($sample)
+    $problem = New-GuiText -Value '' -Brush 'B.Red' -Space '0,8,0,0'
+    [void]$right.Children.Add($problem)
+    [void]$right.Children.Add((New-GuiText -Value 'Replies that already carry the notice are left alone, so it appears once in a conversation. Mail inside your organization never gets it. A new or changed rule can take a while to start working. A backup is saved before every change, and the last change can be undone here.' -Brush 'B.Muted' -Space '0,12,0,0'))
+
+    $view = @{ Rule = $null; Connected = $false; Settings = $null; Busy = $false; Status = $status; Sample = $sampleText; Footer = $footer; Apply = $apply; Remove = $remove; Undo = $undo; Result = $result; Problem = $problem; WhoDomain = $whoDomain; WhoGroup = $whoGroup; GroupBox = $groupBox; AtTop = $atTop; AtBottom = $atBottom; TextBox = $textBox; StartBox = $startBox; EndBox = $endBox }
+    $d.Tag = $view
+    $root = { $ui.OutputBox.Text.Trim() }
+    $lastBackup = { @(Get-SmtpMigrationBannerBackups -Root (& $root) | Where-Object { -not $_.Undone }) | Select-Object -First 1 }
+    $draw = {
+        # Works the rule out from the fields (nothing is sent anywhere) and shows it.
+        $groupOn = [bool]$whoGroup.IsChecked
+        $groupLabel.Visibility = $(if ($groupOn) { 'Visible' } else { 'Collapsed' }); $groupBox.Visibility = $groupLabel.Visibility
+        $view.Settings = $null; $problem.Text = ''
+        try {
+            $view.Settings = Get-SmtpMigrationBannerSettings -NewDomain $about.NewDomain -OldDomain $about.OldDomain -Scope $(if ($groupOn) { 'Group' } else { 'Domain' }) -Group $groupBox.Text `
+                -Location $(if ($atBottom.IsChecked) { 'Bottom' } else { 'Top' }) -Text $textBox.Text -Start $startBox.Text.Trim() -End $endBox.Text.Trim()
+            $b = Get-SmtpMigrationBannerHtml -NewDomain $about.NewDomain -OldDomain $about.OldDomain -Text $textBox.Text
+            $sampleText.Inlines.Clear()
+            $bold = New-Object System.Windows.Documents.Run ([string]$b.Marker); $bold.FontWeight = 'Bold'
+            [void]$sampleText.Inlines.Add($bold); [void]$sampleText.Inlines.Add((New-Object System.Windows.Documents.LineBreak)); [void]$sampleText.Inlines.Add((New-Object System.Windows.Documents.Run ([string]$b.Text)))
+        }
+        catch { $problem.Text = [string]$_.Exception.Message -replace 'Cannot convert value .* to type "System.DateTime".*', 'That is not a date. Use year-month-day, for example 2027-01-15.' }
+        $rule = $view.Rule
+        if (-not $view.Connected) { $status.Text = 'Not connected to Exchange Online. Connect in Step 1 (right-hand side), then open this window again.' }
+        elseif ($null -eq $rule) { $status.Text = 'There is no notice yet.' }
+        elseif (-not $rule.Ours) { $status.Text = 'A mail flow rule with this name exists that this app did not create. It is left alone: rename or remove it in the Exchange admin center first.' }
+        else {
+            $status.Text = "The notice is $(if ($rule.Enabled) { 'on' } else { 'switched off' }): $(if ($rule.Scope -eq 'Group') { "members of $($rule.Group)" } else { "everyone sending from @$($rule.Domain)" }), at the $($rule.Location.ToLowerInvariant()) of the message" +
+                $(if ($null -ne $rule.Start) { ", from $(([datetime]$rule.Start).ToString('d MMMM yyyy'))" } else { '' }) + $(if ($null -ne $rule.End) { ", until $(([datetime]$rule.End).ToString('d MMMM yyyy'))" } else { '' }) + '.'
+        }
+        $mine = ($view.Connected -and ($null -eq $rule -or $rule.Ours))
+        $apply.Content = $(if ($rule -and $rule.Ours) { 'Change the notice...' } else { 'Add the notice...' })
+        $apply.IsEnabled = ($mine -and $null -ne $view.Settings -and -not $view.Busy)
+        $remove.IsEnabled = ($view.Connected -and $null -ne $rule -and $rule.Ours -and -not $view.Busy)
+        $undo.IsEnabled = ($view.Connected -and -not $view.Busy -and $null -ne (& $lastBackup))
+    }
+    $load = {
+        # Reads the rule (no changes) and, the first time, fills the fields from it.
+        param([switch]$Fill)
+        $view.Connected = [bool](Get-SmtpMigrationConnection).CloudConnected
+        $view.Rule = $null
+        if ($view.Connected) { try { $view.Rule = Get-SmtpMigrationBannerRule } catch { $result.Text = "Could not read the rule: $($_.Exception.Message)" } }
+        $rule = $view.Rule
+        if ($Fill -and $rule -and $rule.Ours) {
+            if ($rule.Scope -eq 'Group') { $whoGroup.IsChecked = $true; $groupBox.Text = [string]$rule.Group }
+            if ($rule.Location -eq 'Bottom') { $atBottom.IsChecked = $true }
+            if ($null -ne $rule.Start) { $startBox.Text = ([datetime]$rule.Start).ToString('yyyy-MM-dd') }
+            if ($null -ne $rule.End) { $endBox.Text = ([datetime]$rule.End).ToString('yyyy-MM-dd') }
+        }
+        & $draw
+    }
+    # One change, start to finish: the typed word, the pop-up, then the write with its
+    # re-check, and the outcome in the footer and the activity log.
+    $change = {
+        param([string]$What, [string]$Word, [string]$Explain, [string]$Button, [scriptblock]$Do)
+        if (-not (Show-TypedConfirm -Title $What -Word $Word -ActionText $Button -Text $Explain)) { return }
+        if (-not (Confirm-Action -Text "$Explain`n`nThis changes mail flow in Exchange Online$(if ($state.Demo) { ' (demo: nothing real is changed)' })." -Title "${What}?" -OkText $Button -Badge $(if ($state.Demo) { 'DEMO' } else { '' }) -Path (& $root) -PathLabel 'Backups are saved in' -Owner $d)) { return }
+        $view.Busy = $true; & $draw
+        try {
+            $window.Cursor = [System.Windows.Input.Cursors]::Wait
+            $done = & $Do $Word
+            $result.Text = "$($done.Result.Substring(0, 1) + $done.Result.Substring(1).ToLowerInvariant())$(if (-not $done.Verified) { ', but Exchange Online does not show it yet: look again in a minute' })."
+            Write-Log "Notice on outgoing mail: $($done.Result)$(if (-not $done.Verified) { ' (not verified yet)' }). Backup: $($done.BackupPath)"
+        }
+        catch { Show-Error "$What did not work. $($_.Exception.Message)" }
+        finally { $window.Cursor = $null; $view.Busy = $false; & $load }
+    }
+    foreach ($c in @($whoDomain, $whoGroup, $atTop, $atBottom)) { $c.Add_Checked({ & $draw }) }
+    foreach ($c in @($groupBox, $textBox, $startBox, $endBox)) { $c.Add_TextChanged({ & $draw }) }
+    $close.Add_Click({ $d.Close() })
+    $apply.Add_Click({
+            if ($null -eq $view.Settings) { return }
+            $settings = $view.Settings; $stamp = $(if ($view.Rule) { [string]$view.Rule.Stamp } else { '' })
+            $isChange = [bool]$view.Rule
+            $who = $(if (@($settings.FromMemberOf).Count) { "members of $(@($settings.FromMemberOf)[0])" } else { "everyone sending from @$(@($settings.SenderDomainIs)[0])" })
+            & $change $(if ($isChange) { 'Change the notice' } else { 'Add the notice' }) 'APPLY' "Exchange Online will add the notice to mail that $who send(s) to people outside the organization. The rule as it is now is backed up first." $(if ($isChange) { 'Change the notice' } else { 'Add the notice' }) {
+                param($word) Set-SmtpMigrationBannerRule -Settings $settings -Confirmation $word -BackupFolder (& $root) -ExpectedStamp $stamp
+            }
+        })
+    $remove.Add_Click({
+            if (-not $view.Rule) { return }
+            $stamp = [string]$view.Rule.Stamp
+            & $change 'Remove the notice' 'APPLY' 'The mail flow rule is removed, so no more messages get the notice. The rule is backed up first and can be put back with Undo.' 'Remove the notice' {
+                param($word) Remove-SmtpMigrationBannerRule -Confirmation $word -BackupFolder (& $root) -ExpectedStamp $stamp
+            }
+        })
+    $undo.Add_Click({
+            $last = & $lastBackup
+            if (-not $last) { return }
+            $path = [string]$last.Path
+            & $change 'Undo the last change' 'ROLLBACK' "This undoes the last change made here ($($last.Action.ToLowerInvariant()), $($last.Time.Replace('T', ' '))) and puts the rule back as it was before it." 'Undo the last change' {
+                param($word) Restore-SmtpMigrationBannerRule -BackupPath $path -Confirmation $word
+            }
+        })
+    $d.Content = $layout
+    & $load -Fill
+    if ($NoShow) { return $d }
     [void]$d.ShowDialog()
 }
 
@@ -907,7 +1298,11 @@ function Update-NoticeOptionsView {
     if ($text) { $St.WhenText.Text = "The notice will say: on $text" }
     elseif ($null -ne $St.Time) { $St.WhenText.Text = 'Choose a date as well, or the time is left out. The notice will say: soon' }
     else { $St.WhenText.Text = 'No date chosen. The notice will say: soon' }
-    $n = Get-SmtpMigrationUserNoticeText -Person $St.Sample -ChangeDate $text -Organization $St.OrgBox.Text.Trim() -Contact $St.ContactBox.Text.Trim()
+    if ($St.Announcement) {
+        $n = Get-SmtpMigrationAnnouncementText -OldDomain $St.Announcement.OldDomain -NewDomain $St.Announcement.NewDomain -ChangeDate $text -Organization $St.OrgBox.Text.Trim() -Contact $St.ContactBox.Text.Trim() -SignIn $St.Announcement.SignIn -PersonalNoticeFollows:([bool]$St.PersonalBox.IsChecked)
+        $n | Add-Member -NotePropertyName To -NotePropertyValue 'everyone you choose in the next step'
+    }
+    else { $n = Get-SmtpMigrationUserNoticeText -Person $St.Sample -ChangeDate $text -Organization $St.OrgBox.Text.Trim() -Contact $St.ContactBox.Text.Trim() }
     $St.Html = [string]$n.Html
     # The preview has no message to take the logo from, so it gets the picture itself.
     if ($n.Logo) { $St.Html = $St.Html.Replace("cid:$($n.Logo.ContentId)", [string]$n.Logo.DataUri) }
@@ -942,6 +1337,59 @@ function Set-NoticeOptionsDate {
     $St.Popup.IsOpen = $false
     Update-NoticeCalendar $St
     Update-NoticeOptionsView $St
+}
+
+function Select-NoticeCalendarDay {
+    # A day was picked in a pop-up calendar: the date of the change, or (for the calendar whose
+    # state has a Parent) the date until which the old address keeps working.
+    param($St, $Date)
+    if ($St.ContainsKey('Parent')) {
+        $St.Date = $Date
+        $St.Popup.IsOpen = $false
+        Update-NoticeCalendar $St
+        Update-NoticeOldAddress $St.Parent
+        return
+    }
+    Set-NoticeOptionsDate -St $St -Date $Date -KeepTime
+}
+
+function Open-NoticeCalendar {
+    # Opens a pop-up calendar on the month of its date (a click right after it closed is the
+    # click that closed it, and is ignored).
+    param($St)
+    if (([DateTime]::UtcNow - [DateTime]$St.PopupClosed).TotalMilliseconds -lt 250) { return }
+    if ($null -ne $St.Date) { $St.Month = (Get-Date -Year ([datetime]$St.Date).Year -Month ([datetime]$St.Date).Month -Day 1).Date }
+    Update-NoticeCalendar $St
+    $St.Popup.IsOpen = $true
+    $St.PopupOpens = [int]$St.PopupOpens + 1
+}
+
+# What the notice says about the old address, kept while the app is open.
+$script:NoticeOldAddress = @{ Mode = 'None'; Count = '3'; Unit = 'Months'; Until = $null }
+
+function Update-NoticeOldAddress {
+    # Reads the "old address" choice of the notice window, shows only the fields it needs, and
+    # hands the sentence to the module so every notice and the announcement use it.
+    param($St)
+    $mode = [string]$St.OldPick.SelectedItem.Tag
+    $unit = [string]$St.OldUnit.SelectedItem.Tag
+    $forVisible = $(if ($mode -eq 'For') { 'Visible' } else { 'Collapsed' })
+    $St.OldCount.Visibility = $forVisible; $St.OldUnit.Visibility = $forVisible
+    $St.OldUntilButton.Visibility = $(if ($mode -eq 'Until') { 'Visible' } else { 'Collapsed' })
+    $count = 0
+    [void][int]::TryParse(([string]$St.OldCount.Text).Trim(), [ref]$count)
+    $until = $St.Until.Date
+    $St.OldUntilButton.Content = $(if ($null -ne $until) { ([datetime]$until).ToString('d MMMM yyyy') + '...' } else { 'Choose the date...' })
+    $text = Format-SmtpMigrationOldAddressNote -Mode $mode -Until $until -Count $count -Unit $unit
+    Set-SmtpMigrationNoticeOldAddressNote -Text $text
+    $hint = ''
+    if ($mode -eq 'Until' -and -not $text) { $hint = 'Choose the date; until then the general wording is used.' }
+    elseif ($mode -eq 'For' -and -not $text) { $hint = 'Type a number; until then the general wording is used.' }
+    elseif ($mode -ne 'None') { $hint = 'Wording only: the old address works for as long as the old domain and the alias stay in place.' }
+    $St.OldHint.Text = $hint
+    $St.OldHint.Visibility = $(if ($hint) { 'Visible' } else { 'Collapsed' })
+    $script:NoticeOldAddress = @{ Mode = $mode; Count = [string]$St.OldCount.Text; Unit = $unit; Until = $until }
+    if (-not $St.Busy) { Update-NoticeOptionsView $St }
 }
 
 function Update-NoticeCalendar {
@@ -1010,7 +1458,7 @@ function New-NoticeCalendarPopup {
     for ($i = 0; $i -lt 42; $i++) {
         $b = New-Object System.Windows.Controls.Button
         $b.Height = 44; $b.Margin = '2'; $b.Padding = '0'; $b.MinHeight = 0; $b.FontSize = 15
-        $b.Add_Click({ param($src, $e) Set-NoticeOptionsDate -St $src.Tag.St -Date $src.Tag.Date -KeepTime })
+        $b.Add_Click({ param($src, $e) Select-NoticeCalendarDay -St $src.Tag.St -Date $src.Tag.Date })
         [void]$St.DayButtons.Add($b)
         [void]$days.Children.Add($b)
     }
@@ -1019,7 +1467,7 @@ function New-NoticeCalendarPopup {
     $foot.Margin = '0,10,0,0'
     $today = New-Object System.Windows.Controls.Button
     $today.Content = 'Today'; $today.Tag = $St; $today.HorizontalAlignment = 'Left'
-    $today.Add_Click({ param($src, $e) Set-NoticeOptionsDate -St $src.Tag -Date ([datetime]::Today) -KeepTime })
+    $today.Add_Click({ param($src, $e) Select-NoticeCalendarDay -St $src.Tag -Date ([datetime]::Today) })
     [void]$foot.Children.Add($today)
     [void]$panel.Children.Add($foot)
     $frame.Child = $panel
@@ -1088,11 +1536,13 @@ function Show-NoticeOptions {
     # $Rows (the plan or the results) gives the first person for the live preview.
     # -NoShow returns the window without opening it (window test). Every control carries the
     # window's state in its Tag, so the handlers also work after this function has returned.
-    param($Rows, [switch]$NoShow)
-    $st = @{ Date = $null; Time = $null; CustomTime = $null; Busy = $false; Html = ''; Browser = $null; Timer = $null; BrowserFrame = $null }
+    # -Announcement @{ OldDomain; NewDomain; SignIn } turns it into the window for the general
+    # announcement: the same fields, one message for everyone instead of one per person.
+    param($Rows, [hashtable]$Announcement, [switch]$NoShow)
+    $st = @{ Date = $null; Time = $null; CustomTime = $null; Busy = $false; Html = ''; Browser = $null; Timer = $null; BrowserFrame = $null; Announcement = $Announcement }
     $st.Sample = @(Get-SmtpMigrationUserNoticeList -Rows @($Rows)) | Select-Object -First 1
     # The preview takes whatever height is left, so the window never needs to scroll.
-    $d = New-DialogWindow -Title 'User notice' -Width 700 -Height ([Math]::Max(520, [Math]::Min(880, [System.Windows.SystemParameters]::WorkArea.Height - 40)))
+    $d = New-DialogWindow -Title $(if ($Announcement) { 'Announcement' } else { 'User notice' }) -Width 700 -Height ([Math]::Max(520, [Math]::Min(880, [System.Windows.SystemParameters]::WorkArea.Height - 40)))
     $d.Tag = $st
     $layout = New-Object System.Windows.Controls.DockPanel
     $layout.Margin = '20'
@@ -1101,8 +1551,14 @@ function Show-NoticeOptions {
     # The fields keep a readable width when the window is made very wide.
     $root.MaxWidth = 760; $root.HorizontalAlignment = 'Left'
     [void]$layout.Children.Add($root)
-    [void]$root.Children.Add((New-GuiText -Value 'User notice' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
-    [void]$root.Children.Add((New-GuiText -Value "Each person's name, old and new address and sign-in change are filled in from the check. Add the details below; leave any blank to keep the wording general." -Brush 'B.Muted' -Space '0,0,0,12'))
+    if ($Announcement) {
+        [void]$root.Children.Add((New-GuiText -Value 'Announcement' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
+        [void]$root.Children.Add((New-GuiText -Value "One general message for anyone or everyone: addresses that end in @$($Announcement.OldDomain) will end in @$($Announcement.NewDomain). You choose who gets it in the next step." -Brush 'B.Muted' -Space '0,0,0,12'))
+    }
+    else {
+        [void]$root.Children.Add((New-GuiText -Value 'User notice' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
+        [void]$root.Children.Add((New-GuiText -Value "Each person's name, old and new address and sign-in change are filled in from the check. Add the details below; leave any blank to keep the wording general." -Brush 'B.Muted' -Space '0,0,0,12'))
+    }
 
     # When: quick buttons, a calendar, a time and optional extra words.
     [void]$root.Children.Add((New-GuiText -Value 'When the change happens' -Space '0,0,0,4'))
@@ -1152,6 +1608,46 @@ function Show-NoticeOptions {
     $orgBox.Tag = $st; $st.OrgBox = $orgBox
     [void]$root.Children.Add($orgBox)
 
+    # The old address: general wording, or how long it keeps working.
+    [void]$root.Children.Add((New-GuiText -Value 'What it says about the old address' -Space '0,10,0,4'))
+    $oldRow = New-Object System.Windows.Controls.WrapPanel
+    $oldPick = New-Object System.Windows.Controls.ComboBox
+    $oldPick.Width = 300; $oldPick.Margin = '0,0,8,0'; $oldPick.Tag = $st
+    $oldPick.ToolTip = 'The sentence about the old address in every notice and in the announcement'
+    foreach ($o in @(@('None', 'Mail to it still arrives (general wording)'), @('Always', 'It keeps working, with no end date'), @('Until', 'It keeps working until a date'), @('For', 'It keeps working for a time after the change'))) {
+        $item = New-Object System.Windows.Controls.ComboBoxItem; $item.Tag = $o[0]; $item.Content = $o[1]
+        [void]$oldPick.Items.Add($item)
+    }
+    $oldCount = New-Object System.Windows.Controls.TextBox
+    $oldCount.Width = 52; $oldCount.Margin = '0,0,6,0'; $oldCount.Tag = $st; $oldCount.ToolTip = 'How many days, weeks or months'
+    $oldUnit = New-Object System.Windows.Controls.ComboBox
+    $oldUnit.Width = 104; $oldUnit.Tag = $st
+    foreach ($u in @('Days', 'Weeks', 'Months')) { $item = New-Object System.Windows.Controls.ComboBoxItem; $item.Tag = $u; $item.Content = $u.ToLowerInvariant(); [void]$oldUnit.Items.Add($item) }
+    $oldUntilButton = New-Object System.Windows.Controls.Button
+    $oldUntilButton.Content = 'Choose the date...'; $oldUntilButton.ToolTip = 'The last day the old address works'
+    $until = @{ Parent = $st; Date = $script:NoticeOldAddress.Until; PickButton = $oldUntilButton }
+    $oldUntilButton.Tag = $until
+    $st.OldPick = $oldPick; $st.OldCount = $oldCount; $st.OldUnit = $oldUnit; $st.OldUntilButton = $oldUntilButton; $st.Until = $until
+    foreach ($c in @($oldPick, $oldCount, $oldUnit, $oldUntilButton)) { [void]$oldRow.Children.Add($c) }
+    [void]$root.Children.Add($oldRow)
+    [void]$root.Children.Add((New-NoticeCalendarPopup $until))
+    $st.OldHint = New-GuiText -Value '' -Brush 'B.Muted' -Space '0,4,0,0'
+    [void]$root.Children.Add($st.OldHint)
+    Set-ComboByTag $oldPick ([string]$script:NoticeOldAddress.Mode)
+    if ($oldPick.SelectedIndex -lt 0) { $oldPick.SelectedIndex = 0 }
+    Set-ComboByTag $oldUnit ([string]$script:NoticeOldAddress.Unit)
+    if ($oldUnit.SelectedIndex -lt 0) { $oldUnit.SelectedIndex = 2 }
+    $oldCount.Text = [string]$script:NoticeOldAddress.Count
+
+    if ($Announcement) {
+        $personal = New-Object System.Windows.Controls.CheckBox
+        $personal.Content = 'Say that everyone whose address changes also gets their own message'
+        $personal.IsChecked = $true; $personal.Margin = '0,10,0,0'; $personal.Tag = $st
+        $st.PersonalBox = $personal
+        [void]$root.Children.Add($personal)
+        $personal.Add_Click({ param($src, $e) Update-NoticeOptionsView $src.Tag })
+    }
+
     # Logo: optional, shown at the top of the email and carried inside it.
     [void]$root.Children.Add((New-GuiText -Value 'Logo' -Space '0,10,0,4'))
     $logoRow = New-Object System.Windows.Controls.WrapPanel
@@ -1181,7 +1677,7 @@ function Show-NoticeOptions {
     [System.Windows.Controls.DockPanel]::SetDock($plainToggle, 'Right')
     $st.PlainToggle = $plainToggle
     [void]$head.Children.Add($plainToggle)
-    [void]$head.Children.Add((New-GuiText -Value $(if ($st.Sample) { "Preview for $($st.Sample.Name)" } else { 'Preview (no account is marked to change yet)' }) -Weight 'SemiBold'))
+    [void]$head.Children.Add((New-GuiText -Value $(if ($Announcement) { 'Preview (everyone gets this same message)' } elseif ($st.Sample) { "Preview for $($st.Sample.Name)" } else { 'Preview (no account is marked to change yet)' }) -Weight 'SemiBold'))
     [void]$root.Children.Add($head)
     $st.SubjectText = New-GuiText -Value '' -Brush 'B.Muted' -Space '0,0,0,6'
     [void]$root.Children.Add($st.SubjectText)
@@ -1216,7 +1712,7 @@ function Show-NoticeOptions {
     $buttons = New-Object System.Windows.Controls.StackPanel
     $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,16,0,0'
     $cancel = New-DialogButton 'Cancel'
-    $save = New-DialogButton 'Save notices' -Primary
+    $save = New-DialogButton $(if ($Announcement) { 'Choose who gets it...' } else { 'Save notices' }) -Primary
     $cancel.Tag = $d; $save.Tag = $d
     [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($save)
     [System.Windows.Controls.DockPanel]::SetDock($buttons, 'Bottom')
@@ -1231,14 +1727,11 @@ function Show-NoticeOptions {
             Set-NoticeOptionsDate -St $src.Tag -Date $now.Date -Time (New-Object TimeSpan($now.Hour, $now.Minute, 0))
         })
     $st.ClearButton.Add_Click({ param($src, $e) Set-NoticeOptionsDate -St $src.Tag -Date $null -Time $null })
-    $st.PickButton.Add_Click({ param($src, $e)
-            $s = $src.Tag
-            if (([DateTime]::UtcNow - [DateTime]$s.PopupClosed).TotalMilliseconds -lt 250) { return }
-            if ($null -ne $s.Date) { $s.Month = (Get-Date -Year ([datetime]$s.Date).Year -Month ([datetime]$s.Date).Month -Day 1).Date }
-            Update-NoticeCalendar $s
-            $s.Popup.IsOpen = $true
-            $s.PopupOpens = [int]$s.PopupOpens + 1
-        })
+    $st.PickButton.Add_Click({ param($src, $e) Open-NoticeCalendar $src.Tag })
+    $oldUntilButton.Add_Click({ param($src, $e) Open-NoticeCalendar $src.Tag })
+    $oldPick.Add_SelectionChanged({ param($src, $e) Update-NoticeOldAddress $src.Tag })
+    $oldUnit.Add_SelectionChanged({ param($src, $e) Update-NoticeOldAddress $src.Tag })
+    $oldCount.Add_TextChanged({ param($src, $e) Update-NoticeOldAddress $src.Tag })
     $logoPick.Add_Click({ param($src, $e)
             $file = Select-File -Filter 'Pictures (*.png;*.jpg;*.jpeg;*.gif;*.bmp)|*.png;*.jpg;*.jpeg;*.gif;*.bmp|All files (*.*)|*.*' -Title 'Choose a logo for the notice'
             if ($file -and (Set-NoticeLogo -Path $file)) { Set-NoticeLogoView $src.Tag; Update-NoticeOptionsView $src.Tag }
@@ -1260,6 +1753,8 @@ function Show-NoticeOptions {
     $cancel.Add_Click({ param($src, $e) $src.Tag.DialogResult = $false })
     $save.Add_Click({ param($src, $e) $src.Tag.DialogResult = $true })
     $d.Add_Closed({ param($src, $e) if ($src.Tag.Timer) { $src.Tag.Timer.Stop() }; if ($src.Tag.Browser) { try { $src.Tag.Browser.Dispose() } catch { } } })
+    $st.Busy = $true
+    try { Update-NoticeOldAddress $st } finally { $st.Busy = $false }
     Update-NoticeOptionsView $st
     if ($NoShow) { return $d }
     if (-not $d.ShowDialog()) { return $null }
@@ -1269,7 +1764,7 @@ function Show-NoticeOptions {
         Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings
     }
     Save-ReportOrganization $orgBox.Text.Trim()
-    return @{ ChangeDate = (Get-NoticeOptionsDate $st); Contact = $contact; Organization = $orgBox.Text.Trim() }
+    return @{ ChangeDate = (Get-NoticeOptionsDate $st); Contact = $contact; Organization = $orgBox.Text.Trim(); PersonalNoticeFollows = [bool]($Announcement -and $st.PersonalBox.IsChecked) }
 }
 
 # -----------------------------------------------------------------------------
@@ -1313,25 +1808,44 @@ function Save-ActivityLog {
 # -----------------------------------------------------------------------------
 
 function Get-NoticeSendLogPath {
-    if ($state.Paths) { return (Join-Path ([string]$state.Paths.Folder) 'User-Notices-SendLog.csv') }
-    return $null
+    param([switch]$Announcement)
+    if (-not $state.Paths) { return $null }
+    if ($Announcement) { return (Join-Path (Join-Path ([string]$state.Paths.Folder) 'Announcement') 'Announcement-SendLog.csv') }
+    return (Join-Path ([string]$state.Paths.Folder) 'User-Notices-SendLog.csv')
+}
+
+function Find-AnnouncementRecipients {
+    # Everyone whose main address is on the old domain, from the directory that is connected
+    # (read-only). Returns their addresses.
+    param([string]$OldDomain)
+    $dir = Get-Directory
+    if (-not $state.Demo) { if ($dir -eq 'AD') { Connect-Ad -IfNeeded } else { Assert-CloudConnected } }
+    $found = @(Find-SmtpMigrationCandidates -OldDomain $OldDomain -Directory $dir -Change 'Smtp')
+    return @($found | ForEach-Object { if ($_.PSObject.Properties['EmailAddress']) { [string]$_.EmailAddress } } | Where-Object { $_ -match '@' })
 }
 
 function Show-SendNotices {
     # Sign in, choose the From mailbox and who gets it, send a test, then confirm and send.
     # -NoShow returns the window without opening it (window test).
-    param($Rows, [hashtable]$Options, [switch]$NoShow)
+    # -Announcement (from Get-SmtpMigrationAnnouncementText) makes it the window for the general
+    # announcement: you build the list of recipients here, and everyone gets the same message.
+    param($Rows, [hashtable]$Options, $Announcement, [string]$OldDomain, [switch]$NoShow)
     $people = @(Get-SmtpMigrationUserNoticeList -Rows @($Rows))
-    $logPath = Get-NoticeSendLogPath
-    $d = New-DialogWindow -Title 'Send the notices' -Width 720 -Height 760
+    $logPath = Get-NoticeSendLogPath -Announcement:([bool]$Announcement)
+    $what = $(if ($Announcement) { 'announcement' } else { 'notice' })
+    $d = New-DialogWindow -Title $(if ($Announcement) { 'Send the announcement' } else { 'Send the notices' }) -Width 720 -Height 760
     $scroll = New-Object System.Windows.Controls.ScrollViewer
     $scroll.VerticalScrollBarVisibility = 'Auto'; $scroll.HorizontalScrollBarVisibility = 'Disabled'
     $root = New-Object System.Windows.Controls.StackPanel
     $root.Margin = '20'
     $scroll.Content = $root
-    [void]$root.Children.Add((New-GuiText -Value 'Send the notices through Microsoft 365' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
+    [void]$root.Children.Add((New-GuiText -Value $(if ($Announcement) { 'Send the announcement' } else { 'Send the notices through Microsoft 365' }) -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
     $intro = "Each of the $($people.Count) people gets their own filled-in notice from the mailbox you choose. Nothing is sent until you confirm at the bottom."
     if ($state.Demo) { $intro = "Demo mode: this walks through sending $($people.Count) notices, but nothing is ever sent." }
+    if ($Announcement) {
+        $intro = "Choose who gets the announcement. Then either save it as drafts to send yourself from Outlook, or sign in and let the app send it: one message per person, so nobody sees who else got it. Nothing is sent until you confirm at the bottom."
+        if ($state.Demo) { $intro = 'Demo mode: this walks through sending the announcement, but nothing is ever sent.' }
+    }
     [void]$root.Children.Add((New-GuiText -Value $intro -Brush 'B.Muted' -Space '0,0,0,12'))
 
     # 1. Sign in
@@ -1350,12 +1864,41 @@ function Show-SendNotices {
     [void]$root.Children.Add((New-GuiText -Value 'Send from (leave blank for your own mailbox, or type a shared mailbox you are allowed to send as)' -Brush 'B.Muted' -Space '0,0,0,4'))
     $fromBox = New-Object System.Windows.Controls.TextBox
     [void]$root.Children.Add($fromBox)
-    [void]$root.Children.Add((New-GuiText -Value 'Send each notice to' -Brush 'B.Muted' -Space '0,8,0,4'))
+    $toLabel = New-GuiText -Value 'Send each notice to' -Brush 'B.Muted' -Space '0,8,0,4'
+    [void]$root.Children.Add($toLabel)
     $toPick = New-Object System.Windows.Controls.ComboBox
     $toPick.Width = 420; $toPick.HorizontalAlignment = 'Left'
     foreach ($t in @('The current (old) address - works before and after the change', 'The new address - only after the change has been applied and synced', 'Both addresses')) { [void]$toPick.Items.Add($t) }
     $toPick.SelectedIndex = 0
     [void]$root.Children.Add($toPick)
+
+    # The announcement: the list of recipients is built here.
+    $whoPanel = New-Object System.Windows.Controls.StackPanel
+    [void]$whoPanel.Children.Add((New-GuiText -Value 'Who gets it: one address per line (or separated by commas). The address of a distribution list or group reaches all its members.' -Brush 'B.Muted' -Space '0,8,0,4'))
+    $whoButtons = New-Object System.Windows.Controls.WrapPanel
+    $addChecked = New-Object System.Windows.Controls.Button; $addChecked.Content = "Add the $($people.Count) account(s) that change"; $addChecked.Margin = '0,0,8,6'
+    $addChecked.ToolTip = 'Adds the current address of every account the check marked to change'
+    $addDomain = New-Object System.Windows.Controls.Button; $addDomain.Content = "Add everyone on @$OldDomain"; $addDomain.Margin = '0,0,8,6'
+    $addDomain.ToolTip = 'Looks up every user and group whose main address is on the old domain (read-only) and adds them'
+    $clearWho = New-Object System.Windows.Controls.Button; $clearWho.Content = 'Clear'; $clearWho.Margin = '0,0,8,6'
+    foreach ($c in @($addChecked, $addDomain, $clearWho)) { [void]$whoButtons.Children.Add($c) }
+    [void]$whoPanel.Children.Add($whoButtons)
+    $whoBox = New-Object System.Windows.Controls.TextBox
+    $whoBox.Name = 'AnnouncementRecipients'
+    $whoBox.AcceptsReturn = $true; $whoBox.TextWrapping = 'NoWrap'; $whoBox.VerticalScrollBarVisibility = 'Auto'; $whoBox.Height = 110
+    $whoBox.FontFamily = New-Object System.Windows.Media.FontFamily 'Consolas, Segoe UI'
+    [void]$whoPanel.Children.Add($whoBox)
+    $whoText = New-GuiText -Value '' -Brush 'B.Muted' -Space '0,4,0,6'
+    [void]$whoPanel.Children.Add($whoText)
+    $draftRow = New-Object System.Windows.Controls.WrapPanel
+    $saveDrafts = New-Object System.Windows.Controls.Button; $saveDrafts.Content = 'Save as drafts and files...'; $saveDrafts.Margin = '0,0,8,0'
+    $saveDrafts.ToolTip = 'Saves the announcement as a web page and text, the recipients as a list, and email drafts that open in Outlook with the recipients in Bcc. Nothing is sent.'
+    $draftText = New-GuiText -Value 'To send it yourself from Outlook instead of the steps below.' -Brush 'B.Muted'
+    $draftText.VerticalAlignment = 'Center'
+    [void]$draftRow.Children.Add($saveDrafts); [void]$draftRow.Children.Add($draftText)
+    [void]$whoPanel.Children.Add($draftRow)
+    [void]$root.Children.Add($whoPanel)
+    if ($Announcement) { $toLabel.Visibility = 'Collapsed'; $toPick.Visibility = 'Collapsed' } else { $whoPanel.Visibility = 'Collapsed' }
 
     # 3. Test
     [void]$root.Children.Add((New-GuiText -Value '3.  Send yourself a test' -Weight 'SemiBold' -Space '0,14,0,4'))
@@ -1363,7 +1906,7 @@ function Show-SendNotices {
     $testButton = New-Object System.Windows.Controls.Button; $testButton.Content = 'Send test'; $testButton.Margin = '8,0,0,0'
     [System.Windows.Controls.DockPanel]::SetDock($testButton, 'Right')
     $testBox = New-Object System.Windows.Controls.TextBox
-    $testBox.ToolTip = 'Your own address. You get the notice of the first person, marked [TEST].'
+    $testBox.ToolTip = $(if ($Announcement) { 'Your own address. You get the announcement, marked [TEST].' } else { 'Your own address. You get the notice of the first person, marked [TEST].' })
     [void]$testRow.Children.Add($testButton); [void]$testRow.Children.Add($testBox)
     [void]$root.Children.Add($testRow)
 
@@ -1376,13 +1919,12 @@ function Show-SendNotices {
     $confirmLabel.VerticalAlignment = 'Center'
     $confirmBox = New-Object System.Windows.Controls.TextBox; $confirmBox.Width = 110; $confirmBox.Margin = '0,0,12,0'
     $confirmTick = New-Object System.Windows.Controls.CheckBox
-    $confirmTick.Content = 'I have checked the test message and want to send these notices'; $confirmTick.Margin = '0,0,12,0'; $confirmTick.VerticalAlignment = 'Center'
+    $confirmTick.Content = $(if ($Announcement) { 'I have checked the test message and want to send the announcement' } else { 'I have checked the test message and want to send these notices' }); $confirmTick.Margin = '0,0,12,0'; $confirmTick.VerticalAlignment = 'Center'
     if (Test-TickConfirm) { $confirmLabel.Visibility = 'Collapsed'; $confirmBox.Visibility = 'Collapsed' } else { $confirmTick.Visibility = 'Collapsed' }
     $send = New-Object System.Windows.Controls.Button
-    $send.Style = $window.FindResource('Primary'); $send.Content = 'Send notices'; $send.IsEnabled = $false; $send.Margin = '0,0,8,0'
+    $send.Style = $window.FindResource('Primary'); $send.Content = $(if ($Announcement) { 'Send announcement' } else { 'Send notices' }); $send.IsEnabled = $false; $send.Margin = '0,0,8,0'
     $stop = New-Object System.Windows.Controls.Button; $stop.Content = 'Stop'; $stop.IsEnabled = $false
     foreach ($c in @($confirmLabel, $confirmBox, $confirmTick, $send, $stop)) { [void]$confirmRow.Children.Add($c) }
-    [void]$root.Children.Add($confirmRow)
     $stayOpen = New-GuiText -Value 'Keep this window open and the computer on until sending has finished: the app sends each message itself, one at a time. It keeps the computer awake while it sends. If sending is interrupted, confirm and send again; the send log makes sure nobody is mailed twice.' -Brush 'B.Amber' -Space '0,10,0,0'
     $stayOpen.Name = 'SendStayOpen'
     [void]$root.Children.Add($stayOpen)
@@ -1404,22 +1946,45 @@ function Show-SendNotices {
     $openLog = New-DialogButton 'Open send log'
     $close = New-DialogButton 'Close'
     foreach ($c in @($copy, $openLog, $close)) { [void]$bottom.Children.Add($c) }
-    [void]$root.Children.Add($bottom)
 
-    $run = @{ Sending = $false; Stop = $false; Rows = @() }
+    $run = @{ Sending = $false; Stop = $false; Rows = @(); To = @(); WhoBox = $whoBox }
+    # How many messages this window is about: the people of the run, or the announcement's list.
+    $total = {
+        if (-not $Announcement) { return $people.Count }
+        $parsed = ConvertTo-SmtpMigrationAddressList -Text $whoBox.Text
+        $run.To = @($parsed.Valid)
+        $bad = @($parsed.Invalid)
+        $whoText.Text = "$($run.To.Count) address(es)." + $(if ($bad.Count) { " Not an address and left out: $((@($bad | Select-Object -First 5)) -join ', ')$(if ($bad.Count -gt 5) { ' ...' })" } else { '' })
+        $saveDrafts.IsEnabled = ($run.To.Count -gt 0 -and $null -ne $logPath -and -not $run.Sending)
+        return $run.To.Count
+    }
+    $addLines = {
+        param($More)
+        $now = @((ConvertTo-SmtpMigrationAddressList -Text $whoBox.Text).Valid)
+        $whoBox.Text = (@((ConvertTo-SmtpMigrationAddressList -Text (@($now) + @($More))).Valid) -join "`r`n")
+    }
     $refresh = {
+        $count = & $total
         $who = Get-SmtpMigrationMailSender
         $install.Visibility = $(if ($who.ModuleInstalled) { 'Collapsed' } else { 'Visible' })
         if ($who.Connected) { $signText.Text = "Signed in as $($who.Account)$(if ($who.Demo) { ' (demo: nothing is sent)' })."; if (-not $testBox.Text) { $testBox.Text = [string]$who.Account } }
         elseif (-not $who.ModuleInstalled) { $signText.Text = "Microsoft's Microsoft.Graph.Authentication module is not installed. Click 'Install module', or close this and use Outlook drafts or the .eml files." }
         else { $signText.Text = 'Not signed in yet. The sign-in is Microsoft''s own window; this app never sees or stores your password.' }
-        $already = @(Get-SmtpMigrationNoticeSendLog -LogPath $logPath | Where-Object { $_ -and @('SENT', 'DEMO') -contains [string]$_.Result }).Count
-        $left = [Math]::Max(0, $people.Count - $already)
+        $sentLog = @(Get-SmtpMigrationNoticeSendLog -LogPath $logPath | Where-Object { $_ -and @('SENT', 'DEMO') -contains [string]$_.Result })
+        $already = $sentLog.Count
+        if ($Announcement) {
+            # Only the people still in the list count as already sent.
+            $inLog = @{}
+            foreach ($r in $sentLog) { $inLog[([string]$r.To).ToLowerInvariant()] = $true }
+            $already = @($run.To | Where-Object { $inLog.ContainsKey(([string]$_).ToLowerInvariant()) }).Count
+        }
+        $left = [Math]::Max(0, $count - $already)
         $minutes = [Math]::Ceiling(($left * 2.1) / 60.0)
-        $summary.Text = "$($people.Count) notice(s) in this run; $already already sent according to the send log, about $left to send (roughly $minutes minute(s), paced to stay under 30 a minute)." + $(if ($left -gt 9000) { ' That is close to the 10,000 recipients a day one mailbox may send to: send in batches over several days.' } else { '' })
-        $ready = ($who.Connected -and -not $run.Sending -and $people.Count -gt 0 -and $null -ne $logPath)
+        $summary.Text = "$count $what message(s) in this run; $already already sent according to the send log, about $left to send (roughly $minutes minute(s), paced to stay under 30 a minute)." + $(if ($left -gt 9000) { ' That is close to the 10,000 recipients a day one mailbox may send to: send in batches over several days.' } else { '' })
+        $ready = ($who.Connected -and -not $run.Sending -and $count -gt 0 -and $null -ne $logPath)
         $signIn.IsEnabled = (-not $run.Sending)
-        $testButton.IsEnabled = ($who.Connected -and -not $run.Sending -and $people.Count -gt 0)
+        $whoBox.IsEnabled = (-not $run.Sending); $addChecked.IsEnabled = (-not $run.Sending -and $people.Count -gt 0); $addDomain.IsEnabled = (-not $run.Sending -and [bool]$OldDomain); $clearWho.IsEnabled = (-not $run.Sending)
+        $testButton.IsEnabled = ($who.Connected -and -not $run.Sending -and ($count -gt 0 -or $Announcement))
         $confirmBox.IsEnabled = $ready; $confirmTick.IsEnabled = $ready
         $send.IsEnabled = ($ready -and $confirmBox.Text -ceq 'SEND')
         $stop.IsEnabled = [bool]$run.Sending
@@ -1442,7 +2007,8 @@ function Show-SendNotices {
     $testButton.Add_Click({
             try {
                 $window.Cursor = [System.Windows.Input.Cursors]::Wait
-                $t = Send-SmtpMigrationNoticeTest -Rows @($Rows) -TestTo $testBox.Text.Trim() -From $fromBox.Text.Trim() -ChangeDate $Options.ChangeDate -Organization $Options.Organization -Contact $Options.Contact
+                if ($Announcement) { $t = Send-SmtpMigrationAnnouncementTest -Announcement $Announcement -TestTo $testBox.Text.Trim() -From $fromBox.Text.Trim() -RecipientCount (& $total) }
+                else { $t = Send-SmtpMigrationNoticeTest -Rows @($Rows) -TestTo $testBox.Text.Trim() -From $fromBox.Text.Trim() -ChangeDate $Options.ChangeDate -Organization $Options.Organization -Contact $Options.Contact }
                 $progressText.Text = $(if ($t.Result -eq 'DEMO') { "Demo mode: a test for $($t.For) would go to $($t.To). Nothing was sent." } else { "Test sent to $($t.To) (the notice of $($t.For)). Check it before you send the rest." })
                 Write-Log "Mail: test $($t.Result) to $($t.To)."
             }
@@ -1450,15 +2016,41 @@ function Show-SendNotices {
             finally { $window.Cursor = $null }
         })
     $confirmBox.Add_TextChanged({ & $refresh })
+    $whoBox.Add_TextChanged({ & $refresh })
+    $addChecked.Add_Click({ & $addLines @($people | ForEach-Object { [string]$_.CurrentAddress } | Where-Object { $_ }) })
+    $clearWho.Add_Click({ $whoBox.Text = '' })
+    $addDomain.Add_Click({
+            try {
+                $window.Cursor = [System.Windows.Input.Cursors]::Wait
+                $found = @(Find-AnnouncementRecipients -OldDomain $OldDomain)
+                & $addLines $found
+                $progressText.Text = "Added $($found.Count) address(es) on @$OldDomain."
+                Write-Log "Announcement: found $($found.Count) address(es) on @$OldDomain."
+            }
+            catch { Show-Error "Could not look up the addresses on @${OldDomain}: $($_.Exception.Message)" }
+            finally { $window.Cursor = $null }
+        })
+    $saveDrafts.Add_Click({
+            try {
+                [void](& $total)
+                $saved = Export-SmtpMigrationAnnouncement -Announcement $Announcement -Recipients $run.To -OutputFolder ([string]$state.Paths.Folder)
+                Write-Log "Announcement saved for $($saved.Count) recipient(s): $($saved.Folder)"
+                $text = "Saved the announcement for $($saved.Count) recipient(s). Nothing was sent.`n`n$(@($saved.Drafts).Count) draft(s) (Announcement-01.eml, ...): open one and it becomes an email in Outlook with the recipients in Bcc, ready for you to send.`n`nAlso saved: the announcement as a web page and as text, and the list of recipients."
+                if (Confirm-Action -Text $text -Title 'Announcement saved' -OkText 'Open the folder' -CancelText 'Close' -Kind 'Information' -Path $saved.Folder -PathLabel 'Saved in' -Owner $d) { Start-Process explorer.exe -ArgumentList "`"$($saved.Folder)`"" }
+            }
+            catch { Show-Error "Could not save the announcement: $($_.Exception.Message)" }
+        })
     $confirmTick.Add_Click({ $confirmBox.Text = $(if ($confirmTick.IsChecked) { 'SEND' } else { '' }) })
     $stop.Add_Click({ $run.Stop = $true; $progressText.Text = 'Stopping after the current message...' })
     $send.Add_Click({
             if ($run.Sending -or $confirmBox.Text -cne 'SEND') { return }
             $from = $fromBox.Text.Trim()
             $fromText = $(if ($from) { $from } else { (Get-SmtpMigrationMailSender).Account })
-            $ask = "Send the notices now from ${fromText}?`n`nPeople who already got theirs (per the send log) are skipped. This cannot be undone: a sent email cannot be recalled.`n`nKeep the app open and the computer on until it has finished. $($summary.Text)"
+            $count = & $total
+            $ask = "Send the ${what}s now from ${fromText}?`n`nPeople who already got theirs (per the send log) are skipped. This cannot be undone: a sent email cannot be recalled.`n`nKeep the app open and the computer on until it has finished. $($summary.Text)"
+            if ($Announcement) { $ask = "Send the announcement now from ${fromText} to $count address(es), one message each?`n`nPeople who already got it (per the send log) are skipped. This cannot be undone: a sent email cannot be recalled.`n`nKeep the app open and the computer on until it has finished. $($summary.Text)" }
             if ($state.Demo) { $ask = 'Demo mode: run through sending now? Nothing is sent.' }
-            if (-not (Confirm-Action -Text $ask -Title 'Send the notices?' -OkText $(if ($state.Demo) { 'Run through sending' } else { "Send $($people.Count) notice(s)" }) -Danger:(-not $state.Demo) -Badge $(if ($state.Demo) { 'DEMO' } else { '' }) -Owner $d)) { return }
+            if (-not (Confirm-Action -Text $ask -Title $(if ($Announcement) { 'Send the announcement?' } else { 'Send the notices?' }) -OkText $(if ($state.Demo) { 'Run through sending' } else { "Send $count message(s)" }) -Danger:(-not $state.Demo) -Badge $(if ($state.Demo) { 'DEMO' } else { '' }) -Owner $d)) { return }
             $run.Sending = $true; $run.Stop = $false
             & $refresh
             $run.Started = Get-Date
@@ -1466,15 +2058,22 @@ function Show-SendNotices {
             Set-KeepAwake $true
             try {
                 $word = $confirmBox.Text
-                $made = @(Send-SmtpMigrationUserNotices -Rows @($Rows) -Confirmation $word -LogPath $logPath -SendTo (& $sendToName) -From $from `
-                        -ChangeDate $Options.ChangeDate -Organization $Options.Organization -Contact $Options.Contact `
-                        -OnProgress {
-                            param($i, $total, $text)
-                            $leftText = Format-SmtpMigrationTimeLeft -Done ($i - 1) -Total $total -ElapsedSeconds ((Get-Date) - $run.Started).TotalSeconds
-                            if ($total -gt 0) { $sendBar.Value = [Math]::Round(100.0 * ($i - 1) / $total) }
-                            $progressText.Text = "$i of $total  $text$(if ($leftText) { "  ($leftText)" })"
-                            Update-Ui
-                        } -OnIdle { Update-Ui } -ShouldStop { [bool]$run.Stop })
+                $onProgress = {
+                    param($i, $all, $text)
+                    $leftText = Format-SmtpMigrationTimeLeft -Done ($i - 1) -Total $all -ElapsedSeconds ((Get-Date) - $run.Started).TotalSeconds
+                    if ($all -gt 0) { $sendBar.Value = [Math]::Round(100.0 * ($i - 1) / $all) }
+                    $progressText.Text = "$i of $all  $text$(if ($leftText) { "  ($leftText)" })"
+                    Update-Ui
+                }
+                if ($Announcement) {
+                    $made = @(Send-SmtpMigrationAnnouncement -Announcement $Announcement -Recipients $run.To -Confirmation $word -LogPath $logPath -From $from `
+                            -OnProgress $onProgress -OnIdle { Update-Ui } -ShouldStop { [bool]$run.Stop })
+                }
+                else {
+                    $made = @(Send-SmtpMigrationUserNotices -Rows @($Rows) -Confirmation $word -LogPath $logPath -SendTo (& $sendToName) -From $from `
+                            -ChangeDate $Options.ChangeDate -Organization $Options.Organization -Contact $Options.Contact `
+                            -OnProgress $onProgress -OnIdle { Update-Ui } -ShouldStop { [bool]$run.Stop })
+                }
                 $sendBar.Value = 100
                 $run.Rows = $made
                 $sent = @($made | Where-Object { @('SENT', 'DEMO') -contains $_.Result }).Count
@@ -1483,7 +2082,7 @@ function Show-SendNotices {
                 $waiting = @($made | Where-Object { $_.Result -eq 'NOT SENT' }).Count
                 $progressText.Text = "$(if ($state.Demo) { 'Demo, nothing sent: ' })$sent sent, $failed failed, $skipped already sent earlier, $waiting not sent yet.$(if ($failed -or $waiting) { ' Confirm and send again to retry: nobody is mailed twice.' })"
                 Write-Log "Mail: $sent sent, $failed failed, $skipped already sent, $waiting not sent. Send log: $logPath"
-                foreach ($m in @($made | Where-Object { $_.Result -eq 'FAILED' })) { Write-Log "  FAILED notice to $($m.To): $($m.Error)" }
+                foreach ($m in @($made | Where-Object { $_.Result -eq 'FAILED' })) { Write-Log "  FAILED $what to $($m.To): $($m.Error)" }
                 $results.ItemsSource = $made; $results.Visibility = 'Visible'; $copy.IsEnabled = $true
             }
             catch { Show-Error "Sending stopped: $($_.Exception.Message)" }
@@ -1505,7 +2104,7 @@ function Show-SendNotices {
             }
         })
 
-    $d.Content = $scroll
+    Set-DialogFooter -Dialog $d -Scroll $scroll -Footer @($confirmRow, $bottom)
     & $refresh
     if ($NoShow) { return $d }
     [void]$d.ShowDialog()

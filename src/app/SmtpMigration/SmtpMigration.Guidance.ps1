@@ -491,6 +491,45 @@ function Get-SmtpMigrationReportColumns {
     return [string[]]$names
 }
 
+function Get-SmtpMigrationReportColumnLabel {
+    <#
+    .SYNOPSIS
+        The plain-words heading for a column of a report ("CurrentPrimarySMTP" becomes
+        "Current address"). A column it does not know is split into words.
+    .PARAMETER Columns
+        With several columns, returns a table of column name to heading in which no two
+        headings are the same.
+    #>
+    param([Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Columns, [switch]$AsTable)
+    $known = @{
+        InputIdentifier = 'You entered'; ObjectType = 'Type'; SamAccountName = 'Logon name'
+        CurrentPrimarySMTP = 'Current address'; ProposedPrimarySMTP = 'New address'; NewAliases = 'Kept as aliases'
+        CurrentMail = 'Current mail field'; ProposedMail = 'New mail field'
+        CurrentUPN = 'Current sign-in name'; ProposedUPN = 'New sign-in name'
+        CurrentTargetAddress = 'Current routing address'; ProposedTargetAddress = 'New routing address'
+        RecipientTypeDetails = 'Mailbox type'; TargetDomain = 'New domain'; ObjectGUID = 'Object ID'
+        DistinguishedName = 'Directory path'; BackupProxyAddresses = 'Addresses before the change'
+        CurrentAddress = 'Current address'; NewAddress = 'New address'; NewSignIn = 'New sign-in name'
+        Line = 'Log line'; To = 'Sent to'; UserPrincipalName = 'Sign-in name'; PrimarySmtpAddress = 'Main address'
+    }
+    $table = @{}; $used = @{}
+    foreach ($c in @($Columns)) {
+        if (-not $c -or $table.ContainsKey($c)) { continue }
+        if ($known.ContainsKey($c)) { $label = [string]$known[$c] }
+        else {
+            # "ThisRunStatus" becomes "This run status"; runs of capitals (UPN, SMTP) stay together.
+            $words = [regex]::Replace([string]$c, '(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])', ' ')
+            $parts = @($words -split ' ' | Where-Object { $_ })
+            $label = (@(for ($i = 0; $i -lt $parts.Count; $i++) { if ($i -eq 0 -or $parts[$i] -cmatch '^[A-Z0-9]+$') { $parts[$i] } else { $parts[$i].ToLowerInvariant() } }) -join ' ')
+        }
+        if ($used.ContainsKey($label.ToLowerInvariant())) { $label = "$label ($c)" }
+        $used[$label.ToLowerInvariant()] = $true
+        $table[$c] = $label
+    }
+    if ($AsTable) { return $table }
+    return [string[]]@($Columns | Where-Object { $_ } | ForEach-Object { $table[$_] })
+}
+
 function Select-SmtpMigrationReportRows {
     <#
     .SYNOPSIS
@@ -538,7 +577,10 @@ function Export-SmtpMigrationCustomReport {
         [AllowEmptyString()][AllowNull()][string]$Contains,
         [AllowEmptyString()][AllowNull()][string]$Title,
         [AllowEmptyString()][AllowNull()][string]$Organization,
-        [AllowEmptyString()][AllowNull()][string]$Subtitle
+        [AllowEmptyString()][AllowNull()][string]$Subtitle,
+        # Column name to heading (see Get-SmtpMigrationReportColumnLabel). Without it the
+        # column names themselves are the headings.
+        [hashtable]$Labels
     )
 
     $all = @(Select-SmtpMigrationReportRows -Rows $Rows -Status $Status -Contains $Contains)
@@ -561,9 +603,20 @@ function Export-SmtpMigrationCustomReport {
             $o
         })
 
+    $heads = @{}
+    foreach ($c in $cols) { $heads[$c] = $(if ($Labels -and $Labels.ContainsKey($c) -and $Labels[$c]) { [string]$Labels[$c] } else { $c }) }
+
     if ($Format -eq 'Csv') {
-        if ($flat.Count -gt 0) { $flat | Export-Csv -LiteralPath $Path -NoTypeInformation -Encoding UTF8 }
-        else { [System.IO.File]::WriteAllText($Path, ((@($cols | ForEach-Object { '"' + $_.Replace('"', '""') + '"' }) -join ',') + "`r`n"), (New-Object System.Text.UTF8Encoding($true))) }
+        $named = $flat
+        if ($Labels) {
+            $named = @(foreach ($r in $flat) {
+                    $o = New-Object PSObject
+                    foreach ($c in $cols) { $o | Add-Member -NotePropertyName $heads[$c] -NotePropertyValue (Get-MigProp $r $c) -Force }
+                    $o
+                })
+        }
+        if ($named.Count -gt 0) { $named | Export-Csv -LiteralPath $Path -NoTypeInformation -Encoding UTF8 }
+        else { [System.IO.File]::WriteAllText($Path, ((@($cols | ForEach-Object { '"' + ([string]$heads[$_]).Replace('"', '""') + '"' }) -join ',') + "`r`n"), (New-Object System.Text.UTF8Encoding($true))) }
     }
     else {
         $counts = @{}
@@ -609,7 +662,7 @@ function Export-SmtpMigrationCustomReport {
             [void]$sb.AppendLine('</p>')
         }
         [void]$sb.Append('<table><thead><tr>')
-        foreach ($c in $cols) { [void]$sb.Append("<th>$(ConvertTo-MigHtmlText $c)</th>") }
+        foreach ($c in $cols) { [void]$sb.Append("<th>$(ConvertTo-MigHtmlText $heads[$c])</th>") }
         [void]$sb.AppendLine('</tr></thead><tbody>')
         for ($n = 0; $n -lt $flat.Count; $n++) {
             $s = Get-MigString $all[$n] 'Status'

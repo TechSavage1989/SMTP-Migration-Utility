@@ -214,6 +214,36 @@ catch { }
       <Setter Property="Foreground" Value="{DynamicResource B.AccentText}"/>
     </Style>
 
+    <!-- A small round button: the "?" that opens the guide, and icons on a field. -->
+    <Style x:Key="RoundIcon" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource B.AccentText}"/>
+      <Setter Property="Background" Value="{DynamicResource B.Surface2}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource B.Line}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Width" Value="24"/>
+      <Setter Property="Height" Value="24"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="12">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.Hover}"/><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderThickness" Value="2"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter Property="Foreground" Value="{DynamicResource B.OnAccent}"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.45"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style TargetType="TextBox">
       <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
       <Setter Property="Background" Value="{DynamicResource B.Input}"/>
@@ -291,8 +321,127 @@ catch { }
         </Setter.Value>
       </Setter>
     </Style>
-    <Style TargetType="CheckBox"><Setter Property="Foreground" Value="{DynamicResource B.Text}"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0,4,16,4"/></Style>
-    <Style TargetType="RadioButton"><Setter Property="Foreground" Value="{DynamicResource B.Text}"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0,4,16,4"/></Style>
+    <Style TargetType="CheckBox">
+      <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Margin" Value="0,4,10,4"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Grid Background="Transparent"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Border x:Name="Box" Width="16" Height="16" CornerRadius="4" VerticalAlignment="Center" Background="{DynamicResource B.Input}" BorderBrush="{DynamicResource B.Muted}" BorderThickness="1.5">
+                <Path x:Name="Mark" Data="M 2.5,6.5 L 5.5,9.5 L 10.5,3" Stroke="{DynamicResource B.OnAccent}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Visibility="Collapsed"/>
+              </Border>
+              <ContentPresenter x:Name="Text" Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="HasContent" Value="False"><Setter TargetName="Text" Property="Margin" Value="0"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource B.Accent}"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Box" Property="Background" Value="{DynamicResource B.Accent}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource B.Accent}"/>
+                <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="{x:Null}">
+                <Setter TargetName="Box" Property="Background" Value="{DynamicResource B.Accent}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource B.Accent}"/>
+                <Setter TargetName="Mark" Property="Data" Value="M 3,6.5 L 10,6.5"/>
+                <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Box" Property="BorderThickness" Value="2"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="RadioButton">
+      <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Margin" Value="0,4,10,4"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Grid Background="Transparent"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Grid Width="16" Height="16" VerticalAlignment="Center">
+                <Ellipse x:Name="Ring" Fill="{DynamicResource B.Input}" Stroke="{DynamicResource B.Muted}" StrokeThickness="1.5"/>
+                <Ellipse x:Name="Dot" Width="6" Height="6" Fill="{DynamicResource B.OnAccent}" Visibility="Collapsed"/>
+              </Grid>
+              <ContentPresenter Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource B.Accent}"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Ring" Property="Fill" Value="{DynamicResource B.Accent}"/>
+                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource B.Accent}"/>
+                <Setter TargetName="Dot" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource B.Accent}"/><Setter TargetName="Ring" Property="StrokeThickness" Value="2.5"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <!-- A choice that is on or off, as a pill (columns of a report, status filters). -->
+    <Style x:Key="Chip" TargetType="ToggleButton">
+      <Setter Property="Foreground" Value="{DynamicResource B.Muted}"/>
+      <Setter Property="Margin" Value="0,0,6,6"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ToggleButton">
+            <Border x:Name="Bd" Background="Transparent" BorderBrush="{DynamicResource B.Line}" BorderThickness="1" CornerRadius="14" Padding="10,4,12,4">
+              <StackPanel Orientation="Horizontal">
+                <Path x:Name="Mark" Data="M 1,5 L 4,8 L 9.5,1.5" Stroke="{DynamicResource B.AccentText}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Margin="0,0,6,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                <ContentPresenter VerticalAlignment="Center"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.AccentSoft}"/>
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/>
+                <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+                <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderThickness" Value="2"/><Setter TargetName="Bd" Property="Padding" Value="9,3,11,3"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <!-- One of a few choices, as joined buttons (the format of a report). -->
+    <Style x:Key="Segment" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="Margin" Value="0,0,6,0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="Bd" Background="{DynamicResource B.Surface2}" BorderBrush="{DynamicResource B.Line}" BorderThickness="1" CornerRadius="7" Padding="14,7">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.AccentSoft}"/>
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderThickness" Value="2"/><Setter TargetName="Bd" Property="Padding" Value="13,6"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style TargetType="ProgressBar">
       <Setter Property="Foreground" Value="{DynamicResource B.Accent}"/>
       <Setter Property="Background" Value="{DynamicResource B.Line}"/>
@@ -493,7 +642,7 @@ catch { }
               <Border x:Name="AdCard" Style="{StaticResource Card}" Grid.Column="0" Grid.Row="0">
                 <StackPanel>
                   <DockPanel>
-                    <Button x:Name="HelpTipConnect" Tag="connect" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Top" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                    <Button x:Name="HelpTipConnect" Tag="connect" DockPanel.Dock="Right" Content="?" Style="{StaticResource RoundIcon}" Margin="8,0,0,0" VerticalAlignment="Top" ToolTip="Show the guide for this part"/>
                     <TextBlock Style="{StaticResource CardTitle}" Text="Active Directory (on-premises, synced accounts)"/>
                   </DockPanel>
                   <WrapPanel>
@@ -593,7 +742,7 @@ catch { }
               <Border x:Name="Step2Card" Style="{StaticResource Card}" Grid.Column="0" Grid.Row="0">
                 <StackPanel>
                   <DockPanel Margin="0,0,0,6">
-                    <Button x:Name="HelpTipChange" Tag="change" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                    <Button x:Name="HelpTipChange" Tag="change" DockPanel.Dock="Right" Content="?" Style="{StaticResource RoundIcon}" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Show the guide for this part"/>
                     <TextBlock Style="{StaticResource Step}" Text="STEP 2" VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <TextBlock Style="{StaticResource CardTitle}" Text="What to change" VerticalAlignment="Center" Margin="0"/>
                   </DockPanel>
@@ -668,13 +817,12 @@ catch { }
               <Border x:Name="Step3Card" Style="{StaticResource Card}" Grid.Column="2" Grid.Row="0">
                 <StackPanel>
                   <DockPanel Margin="0,0,0,6">
-                    <Button x:Name="HelpTipAccounts" Tag="accounts" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
-                    <Button x:Name="BatchesButton" DockPanel.Dock="Right" Content="Batches..." Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Saved batches: choose one and check it, see which are done, run the next one or run failures again. Make batches with 'Save batch files...' under the list after a check."/>
+                    <Button x:Name="HelpTipAccounts" Tag="accounts" DockPanel.Dock="Right" Content="?" Style="{StaticResource RoundIcon}" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Show the guide for this part"/>
                     <TextBlock Style="{StaticResource Step}" Text="STEP 3" VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <TextBlock Style="{StaticResource CardTitle}" Text="Which accounts" VerticalAlignment="Center" Margin="0"/>
                   </DockPanel>
                   <DockPanel>
-                    <Button x:Name="NamesExpandButton" DockPanel.Dock="Right" Content="Expand..." Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Opens the list in a large window with line numbers and a count. You can also drag the handle under the box to make it taller."/>
+                    <Button x:Name="BatchesButton" DockPanel.Dock="Right" Content="Batches..." Padding="12,2" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Saved batches: choose one and check it, see which are done, run the next one or run failures again. Make batches with 'Save batch files...' under the list after a check."/>
                     <WrapPanel>
                       <RadioButton GroupName="Source" x:Name="UseCsvRadio" Content="From a CSV list" IsChecked="True"/>
                       <RadioButton GroupName="Source" x:Name="UseListRadio" Content="Type or paste names"/>
@@ -690,8 +838,13 @@ catch { }
                                Text="One column is enough: Username, LogonName, SamAccountName, GroupName or EmailAddress. Optional: Migrate, NewEmailAddress."
                                ToolTip="Optional columns: Migrate (Yes/No) leaves rows out; NewEmailAddress gives someone a specific new address. Not sure? Save the sample CSV and fill it in."/>
                   </StackPanel>
-                  <TextBox x:Name="IdentityListBox" Visibility="Collapsed" AcceptsReturn="True" Height="76" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0"
+                  <Grid>
+                    <TextBox x:Name="IdentityListBox" Visibility="Collapsed" AcceptsReturn="True" Height="76" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0"
                            ToolTip="One per line: logon name, display name, group name or email address. Lines starting with # are ignored."/>
+                    <Button x:Name="NamesExpandButton" Style="{StaticResource RoundIcon}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,9,24,0" Visibility="Collapsed" ToolTip="Opens the list in a large window with line numbers and a count. You can also drag the handle under the box to make it taller.">
+                      <Path Width="11" Height="11" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M9,2 H14 V7 M14,2 L9,7 M7,14 H2 V9 M2,14 L7,9"/>
+                    </Button>
+                  </Grid>
                   <Thumb x:Name="NamesSizer" Style="{StaticResource Grip}" Margin="0,0,0,-4" Visibility="Collapsed" ToolTip="Drag to make the box taller or shorter. Double-click to reset."/>
                   <TextBlock Text="Or find everyone on the old domain, optionally only in one OU or group:" Style="{StaticResource Hint}" Margin="0,6,0,4"/>
                   <DockPanel Margin="0,2,0,2">
@@ -713,13 +866,13 @@ catch { }
           </ScrollViewer>
 
           <!-- Drag to give steps 2 and 3 more or less room (shown while they are open above a list). -->
-          <Thumb x:Name="SetupSizer" Grid.Row="1" Style="{StaticResource Grip}" Margin="0,-6,0,2" Visibility="Collapsed" ToolTip="Drag to share the height between the settings and the list. Double-click to reset."/>
+          <Thumb x:Name="SetupSizer" Grid.Row="1" Style="{StaticResource Grip}" Margin="0,-6,0,2" ToolTip="Drag to share the height between the settings and the area below. Double-click to reset."/>
 
           <DockPanel x:Name="CheckBar" Grid.Row="2" Margin="0,0,0,8">
             <Button x:Name="PreflightButton" DockPanel.Dock="Left" Content="Step 4: Check (no changes)" Style="{StaticResource Primary}" VerticalAlignment="Top"/>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
-              <Button x:Name="SetupHideButton" Content="Hide settings" Style="{StaticResource Quiet}" Margin="4,0,0,0" Visibility="Collapsed" ToolTip="Fold steps 2 and 3 away to give the list more room"/>
-              <Button x:Name="HelpTipCheck" Tag="check" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="4,0,0,0" FontWeight="SemiBold" ToolTip="Show the guide for the check"/>
+              <Button x:Name="SetupHideButton" Content="Hide settings" Style="{StaticResource Quiet}" Margin="4,0,0,0" Visibility="Collapsed" ToolTip="Fold steps 2 and 3 to one line to give the list more room"/>
+              <Button x:Name="HelpTipCheck" Tag="check" Content="?" Style="{StaticResource RoundIcon}" Margin="4,0,0,0" ToolTip="Show the guide for the check"/>
             </StackPanel>
             <WrapPanel VerticalAlignment="Center" Margin="4,0,0,0">
               <ComboBox x:Name="FilterBox" Width="104" SelectedIndex="0" Margin="4,0,10,0" ToolTip="Show every account, or only one group. The coloured counts beside this do the same with one click.">
@@ -821,19 +974,22 @@ catch { }
             <Button x:Name="NoticeButton" Content="Save user notice..." Margin="0,0,8,6" ToolTip="Writes a filled-in notice for each person (name, old and new address, sign-in change, the date and who to contact), plus a list for a mail merge"/>
             <Button x:Name="OutlookDraftsButton" Content="Create Outlook drafts..." Margin="0,0,8,6" IsEnabled="False" ToolTip="After Save user notice: puts each person's filled-in notice in the Drafts folder of Outlook on this computer, so you can review and send them. Nothing is sent by the app."/>
             <Button x:Name="SendNoticesButton" Content="Send notices..." Margin="0,0,8,6" IsEnabled="False" ToolTip="After Save user notice: sign in to Microsoft 365 and send each person their notice from the app, with a test message first, a typed confirmation and a send log. Best for hundreds or thousands of people."/>
+            <Button x:Name="AnnounceButton" Content="Announcement..." Margin="0,0,8,6" ToolTip="One general message for anyone or everyone: the addresses are changing, when, and what to expect. Choose who gets it, then save it as Outlook drafts or send it through Microsoft 365"/>
+            <Button x:Name="BannerButton" Content="Notice on outgoing mail..." Margin="0,0,8,6" ToolTip="Exchange Online adds a short notice to mail your people send to outside recipients, saying the address is new. One mail flow rule, with a backup, a confirmation and an undo"/>
             <Button x:Name="OpenNoticeButton" Content="Open notice" Margin="0,0,8,6" IsEnabled="False" ToolTip="Open the saved, filled-in notices in their default app"/>
             <Button x:Name="CopyRowsButton" Content="Copy rows" Margin="0,0,8,6" ToolTip="Copies the selected rows, or every row when none is selected, so you can paste them into Excel or an email"/>
             <Button x:Name="ReportButton" Content="Build a report..." Margin="0,0,8,6" ToolTip="Save any list from this run (the plan, skipped rows, results, the Microsoft 365 comparison and more) as CSV or a printable page, with the columns and filters you choose"/>
             <Button x:Name="OpenFolderButton" Content="Open folder" Margin="0,0,8,6" ToolTip="Opens this run's folder with its backup and reports"/>
             <Button x:Name="BatchListButton" Content="Batches..." Margin="0,0,8,6" ToolTip="Saved batches: choose one and check it, see which are done, run the next one or run failures again"/>
             <Button x:Name="FixButton" Content="How to fix..." Margin="0,0,8,6" IsEnabled="False" ToolTip="Explains in plain words why the selected row is skipped or failed, and how to fix it. You can also double-click a row."/>
-            <Button x:Name="HelpTipPilot" Tag="pilot" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="0,0,8,6" FontWeight="SemiBold" ToolTip="Show the guide for pilots, batches and reports"/>
+            <Button x:Name="HelpTipPilot" Tag="pilot" Content="?" Style="{StaticResource RoundIcon}" Margin="0,0,8,6" ToolTip="Show the guide for pilots, batches and reports"/>
           </WrapPanel>
 
+          <Thumb x:Name="Step5Sizer" Grid.Row="5" Style="{StaticResource Grip}" VerticalAlignment="Top" Margin="0,-8,0,0" Panel.ZIndex="5" ToolTip="Drag down to fold Step 5 to one line, drag up to open it again. Double-click to switch."/>
           <Border x:Name="Step5Card" Grid.Row="5" Style="{StaticResource Card}" Padding="16,8" Margin="0,4,0,8">
             <StackPanel>
               <DockPanel>
-                <Button x:Name="HelpTipApply" Tag="apply" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                <Button x:Name="HelpTipApply" Tag="apply" DockPanel.Dock="Right" Content="?" Style="{StaticResource RoundIcon}" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Show the guide for this part"/>
                 <TextBlock DockPanel.Dock="Left" Style="{StaticResource Step}" Text="STEP 5" VerticalAlignment="Center" Margin="0,0,10,0"/>
                 <TextBlock DockPanel.Dock="Left" Style="{StaticResource CardTitle}" Text="Apply, then sync" VerticalAlignment="Center" Margin="0,0,18,0"/>
                 <StackPanel x:Name="ApplyTypedPanel" DockPanel.Dock="Left" Style="{StaticResource Field}">
@@ -844,7 +1000,7 @@ catch { }
                 <Button x:Name="ApplyButton" DockPanel.Dock="Left" Content="Apply changes" Style="{StaticResource Primary}" IsEnabled="False" Margin="0,4,12,4"/>
                 <TextBlock x:Name="ApplyHint" Style="{StaticResource Hint}" Text="Run the check first."/>
               </DockPanel>
-              <WrapPanel>
+              <WrapPanel x:Name="Step5Extra">
                 <StackPanel Style="{StaticResource Field}">
                   <TextBlock Style="{StaticResource Label}" Text="Entra Connect sync server"/>
                   <TextBox x:Name="SyncServerBox" MinWidth="200" ToolTip="The server running Microsoft Entra Connect (Azure AD Connect). Leave blank if it is this computer."/>
@@ -862,7 +1018,7 @@ catch { }
       <!-- ================================================================ REPORTS AND TOOLS -->
       <TabItem Header="Reports and tools">
         <Grid>
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="160"/></Grid.RowDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="160"/></Grid.RowDefinitions>
           <ScrollViewer x:Name="ToolsScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="440">
             <StackPanel>
               <Border Style="{StaticResource Card}">
@@ -881,7 +1037,7 @@ catch { }
               <Border Style="{StaticResource Card}">
                 <StackPanel>
                   <DockPanel>
-                    <Button x:Name="HelpTipReports" Tag="reports" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Top" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                    <Button x:Name="HelpTipReports" Tag="reports" DockPanel.Dock="Right" Content="?" Style="{StaticResource RoundIcon}" Margin="8,0,0,0" VerticalAlignment="Top" ToolTip="Show the guide for this part"/>
                     <TextBlock Style="{StaticResource CardTitle}" Text="Reports (read-only, saved as CSV)"/>
                   </DockPanel>
                   <WrapPanel>
@@ -949,8 +1105,9 @@ catch { }
               </Border>
             </StackPanel>
           </ScrollViewer>
-          <TextBlock x:Name="ToolsSummaryText" Grid.Row="1" Margin="0,0,0,6" FontWeight="SemiBold" TextWrapping="Wrap"/>
-          <DataGrid x:Name="ToolsGrid" Grid.Row="2" AutoGenerateColumns="True" RowStyle="{StaticResource StatusRows}" Margin="0,0,0,12"/>
+          <Thumb x:Name="ToolsSizer" Grid.Row="1" Style="{StaticResource Grip}" Margin="0,0,0,4" ToolTip="Drag to share the height between the tools and the results. Double-click to reset."/>
+          <TextBlock x:Name="ToolsSummaryText" Grid.Row="2" Margin="0,0,0,6" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <DataGrid x:Name="ToolsGrid" Grid.Row="3" AutoGenerateColumns="True" RowStyle="{StaticResource StatusRows}" Margin="0,0,0,12"/>
         </Grid>
       </TabItem>
 
@@ -979,6 +1136,7 @@ catch { }
                 <DataGridTextColumn Header="Folder" Binding="{Binding Folder}" Width="220"/>
               </DataGrid.Columns>
             </DataGrid>
+            <Thumb x:Name="RunsSizer" Style="{StaticResource Grip}" Margin="0,2,0,-6" ToolTip="Drag to make the list of past runs taller or shorter. Double-click to reset."/>
           </StackPanel>
           <DockPanel Grid.Row="1" Margin="0,0,0,10">
             <TextBlock Style="{StaticResource Label}" Text="Backup file" DockPanel.Dock="Left"/>
@@ -1007,7 +1165,7 @@ catch { }
             <Button x:Name="RollbackButton" Content="Undo changes" Style="{StaticResource Primary}" Margin="0,4,12,4" IsEnabled="False"/>
             <Button x:Name="UndoCopyButton" Content="Copy rows" Margin="0,4,12,4" ToolTip="Copies the selected rows, or every row when none is selected"/>
             <Button x:Name="UndoReportButton" Content="Build a report..." Margin="0,4,12,4" ToolTip="Save the undo preview or the undo results as CSV or a printable page"/>
-            <Button x:Name="HelpTipUndo" Tag="undo" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="0,4,12,4" FontWeight="SemiBold" ToolTip="Show the guide for undoing a run"/>
+            <Button x:Name="HelpTipUndo" Tag="undo" Content="?" Style="{StaticResource RoundIcon}" Margin="0,4,12,4" ToolTip="Show the guide for undoing a run"/>
             <TextBlock x:Name="RollbackHint" Style="{StaticResource Hint}" Text="Preview a backup first."/>
           </WrapPanel>
         </Grid>
@@ -1028,6 +1186,10 @@ catch { }
                     <ComboBoxItem Content="Light" Tag="Light"/>
                     <ComboBoxItem Content="Dark" Tag="Dark"/>
                   </ComboBox>
+                </WrapPanel>
+                <WrapPanel Margin="0,10,0,0">
+                  <Button x:Name="ResetLayoutButton" Content="Reset layout" ToolTip="Puts every dragged size and folded section back to how the app first opens: the menu, steps 2 and 3, the box for names, Step 5, the activity log and the lists on the Reports and Undo pages"/>
+                  <TextBlock Style="{StaticResource Hint}" Text="Drag the grips between sections to resize them. Sizes are remembered."/>
                 </WrapPanel>
               </StackPanel>
             </Border>
@@ -1162,6 +1324,7 @@ $state = @{
     SyncServers     = $null
     SignInWarnings  = @()
     SetupCollapsed  = $false
+    SetupFolded     = $false
     NoticeOptions   = $null
     ThemeName    = 'Light'
     Closing      = $false
@@ -1169,6 +1332,12 @@ $state = @{
 
 # Form fields kept between runs (and across an update restart). Never in demo mode.
 $script:RememberedFields = @('ServerBox', 'CloudAdminBox', 'OldDomainBox', 'NewDomainBox', 'RoutingDomainBox', 'OutputBox', 'CsvBox', 'LimitOuBox', 'LimitGroupBox', 'SyncServerBox', 'ExchServerBox')
+# Everything else on the Connect and Migrate pages that is kept between runs and updates:
+# the typed names, the small number boxes, the choices (radio buttons and tick boxes) and the lists.
+$script:RememberedText = @($script:RememberedFields) + @('IdentityListBox', 'BatchSizeBox', 'FirstNBox')
+$script:RememberedChecks = @('TargetAdRadio', 'TargetCloudRadio', 'ChangeSmtpRadio', 'ChangeUpnRadio', 'ChangeRoutingRadio', 'UseCsvRadio', 'UseListRadio', 'UpdateUpnBox')
+$script:RememberedPicks = @('CloudEnvBox', 'NewLocalPartBox', 'UpnModeBox', 'RoutingActionBox')
+$script:FormSaved = ''
 
 # -----------------------------------------------------------------------------
 # Theme (light / dark / match Windows)
@@ -1263,7 +1432,7 @@ function Set-ResponsiveLayout {
     }
     Set-StepsSplit
     Set-MigrateLayout
-    $ui.ToolsScroll.MaxHeight = [Math]::Max(200, $h * 0.5)
+    if (Get-Command Set-PageSplits -ErrorAction SilentlyContinue) { Set-PageSplits } else { $ui.ToolsScroll.MaxHeight = [Math]::Max(200, $h * 0.5) }
     $ui.UpdateNoticeHost.Width = [Math]::Min(380, [Math]::Max(260, $w - 40))
 }
 
@@ -1381,15 +1550,18 @@ function Set-MigrateLayout {
     $script:InMigrateLayout = $true
     try {
         $hasPlan = [bool]$state.Preflight
-        $collapsed = $hasPlan -and [bool]$state.SetupCollapsed
+        # Folded after a check, or folded by hand before one. Every handle is there in every state.
+        $collapsed = [bool]$state.SetupCollapsed -and ($hasPlan -or [bool]$state.SetupFolded)
         $both = $hasPlan -and -not $collapsed
         $show = { param($element, [bool]$on) $v = $(if ($on) { 'Visible' } else { 'Collapsed' }); if ([string]$element.Visibility -ne $v) { $element.Visibility = $v } }
         & $show $ui.StepsScroll (-not $collapsed)
         & $show $ui.SetupSummaryBar $collapsed
-        & $show $ui.SetupHideButton $both
-        & $show $ui.SetupSizer $both
+        & $show $ui.SetupHideButton (-not $collapsed)
+        & $show $ui.SetupSizer (-not $collapsed)
         & $show $ui.PlanGrid $hasPlan
         & $show $ui.PlanActions $hasPlan
+        # The coloured counts belong to a list: without one they would only take a line of height.
+        & $show $ui.SummaryChips $hasPlan
         if ($hasPlan) { & $show $ui.NoPlanHint $false }
         if ($collapsed) { $ui.SetupSummaryText.Text = Get-SetupSummary }
         $listMin = $(if ($hasPlan) { 150 } else { 0 })
@@ -1397,10 +1569,13 @@ function Set-MigrateLayout {
 
         $view = $ui.MigrateScroll.ActualHeight
         if ($view -le 0) { return }
+        $setupFixed = [bool]($script:AppSettings.Layout -and $script:AppSettings.Layout.ContainsKey('SetupHeight'))
+        $step5Folded = ((Get-LayoutNumber 'Step5Folded' 0) -gt 0)
+        & $show $ui.Step5Extra (-not $step5Folded)
         $namesFixed = ($script:AppSettings.Layout -and $script:AppSettings.Layout.ContainsKey('NamesHeight'))
         $ui.IdentityListBox.Height = Get-NamesHeight
         $ui.MigrateGrid.UpdateLayout()
-        $fixed = [Math]::Max($ui.CheckBar.ActualHeight, 36) + 8 + [Math]::Max($ui.Step5Card.ActualHeight, 100) + 12 + $listMin
+        $fixed = [Math]::Max($ui.CheckBar.ActualHeight, 36) + 8 + [Math]::Max($ui.Step5Card.ActualHeight, $(if ($step5Folded) { 44 } else { 100 })) + 12 + $listMin
         if ($hasPlan) { $fixed += [Math]::Max($ui.PlanActions.ActualHeight, 40) + 8 }
         $room = $view - $fixed
         if ($collapsed) {
@@ -1409,12 +1584,14 @@ function Set-MigrateLayout {
         else {
             $content = $ui.StepsGrid.ActualHeight
             if ($content -le 0) { $content = 340 }
-            if ($both) {
+            if (-not $hasPlan) { $room -= 8 }
+            if ($both -or $setupFixed) {
                 # Whole by default (the page scrolls if the window is short); smaller if dragged smaller.
                 $height = [Math]::Min($content, [Math]::Max(120, (Get-LayoutNumber 'SetupHeight' $content)))
                 $ui.StepsScroll.MaxHeight = [double]::PositiveInfinity
                 $ui.StepsScroll.Height = $height
                 $need = $fixed + $height + 12
+                if (-not $hasPlan) { & $show $ui.NoPlanHint (($view - $need) -ge 64) }
             }
             else {
                 # Nothing to list yet: the box for names takes spare height instead of an empty area.
@@ -1426,7 +1603,7 @@ function Set-MigrateLayout {
                 $max = [Math]::Max(180, $room)
                 $ui.StepsScroll.Height = [double]::NaN
                 $ui.StepsScroll.MaxHeight = $max
-                $need = $fixed + [Math]::Min($content, $max)
+                $need = $fixed + 8 + [Math]::Min($content, $max)
                 # The "run the check" hint only when there is spare room for it.
                 & $show $ui.NoPlanHint (($view - $need) -ge 64)
             }
@@ -2468,12 +2645,56 @@ function Save-WindowPlacement {
     catch { }
 }
 
-function Save-FormSettings {
-    if ($state.Demo) { return }
+function Get-FormSnapshot {
+    # What is filled in and chosen on the Connect and Migrate pages, as text, for settings.json.
     $form = @{}
-    foreach ($n in $script:RememberedFields) { $form[$n] = [string]$ui[$n].Text }
+    foreach ($n in $script:RememberedText) { $form[$n] = [string]$ui[$n].Text }
+    foreach ($n in $script:RememberedChecks) { $form[$n] = [string][bool]$ui[$n].IsChecked }
+    foreach ($n in $script:RememberedPicks) { $form[$n] = (Get-ComboTag $ui[$n] '') }
+    $o = $script:NoticeOldAddress
+    $form.NoticeOldMode = [string]$o.Mode; $form.NoticeOldCount = [string]$o.Count; $form.NoticeOldUnit = [string]$o.Unit
+    $form.NoticeOldUntil = $(if ($null -ne $o.Until) { ([datetime]$o.Until).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) } else { '' })
+    return $form
+}
+
+function Set-FormSnapshot {
+    # Puts a saved snapshot back. A key that is missing (saved by an older version) leaves
+    # that field as it is, so an update never blanks anything.
+    param([hashtable]$Form)
+    if (-not $Form) { return }
+    foreach ($n in $script:RememberedChecks) {
+        if (-not $Form.ContainsKey($n)) { continue }
+        $on = ([string]$Form[$n] -eq 'True')
+        # A radio button is only ever switched on: its group switches the others off.
+        if ($ui[$n] -is [System.Windows.Controls.RadioButton]) { if ($on) { $ui[$n].IsChecked = $true } }
+        else { $ui[$n].IsChecked = $on }
+    }
+    foreach ($n in $script:RememberedPicks) { if ($Form.ContainsKey($n) -and $Form[$n]) { Set-ComboByTag $ui[$n] ([string]$Form[$n]) } }
+    foreach ($n in $script:RememberedText) { if ($Form.ContainsKey($n) -and $Form[$n]) { $ui[$n].Text = [string]$Form[$n] } }
+    $ui.UpnModeBox.IsEnabled = [bool]$ui.UpdateUpnBox.IsChecked
+    if ($Form.ContainsKey('NoticeOldMode') -and @('None', 'Always', 'Until', 'For') -contains [string]$Form['NoticeOldMode']) {
+        $until = $null
+        try { if ($Form['NoticeOldUntil']) { $until = [datetime]::ParseExact([string]$Form['NoticeOldUntil'], 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) } } catch { }
+        $script:NoticeOldAddress = @{
+            Mode  = [string]$Form['NoticeOldMode']
+            Count = $(if ($Form['NoticeOldCount']) { [string]$Form['NoticeOldCount'] } else { '3' })
+            Unit  = $(if (@('Days', 'Weeks', 'Months') -contains [string]$Form['NoticeOldUnit']) { [string]$Form['NoticeOldUnit'] } else { 'Months' })
+            Until = $until
+        }
+    }
+}
+
+function Save-FormSettings {
+    # -IfChanged: only when something differs from what was last saved (used when the window
+    # loses focus, so the entries also survive a crash or a forced restart).
+    param([switch]$IfChanged)
+    if ($state.Demo -or $SmokeTest) { return }
+    $form = Get-FormSnapshot
+    $mark = (@($form.Keys | Sort-Object | ForEach-Object { "$_=$($form[$_])" }) -join "`n")
+    if ($IfChanged -and $mark -eq $script:FormSaved) { return }
     $script:AppSettings.Form = $form
     Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings
+    $script:FormSaved = $mark
 }
 
 function Show-AppUpdateInstallDialog {
@@ -2712,7 +2933,7 @@ function Invoke-SmokeAndScreenshots {
         }
         catch { $ok = $false; $log.Add("Selection check failed: $($_.Exception.Message)") }
         # 1.1.0: guide, How to fix, reports, sync server detection, comparison, tick-box confirmations.
-        $fixWindow = $null; $guideWindow = $null; $confirmWindow = $null
+        $fixWindow = $null; $guideWindow = $null; $confirmWindow = $null; $reportWindow = $null; $bannerWindow = $null
         try {
             $topics = @(Get-HelpGuideTopics)
             $drawn = 0
@@ -2726,6 +2947,30 @@ function Invoke-SmokeAndScreenshots {
             $skipRow = @($state.Preflight.Plan | Where-Object { $_.Status -eq 'SKIP' -and (Get-SmtpMigrationFixGuidance -Row $_).Action }) | Select-Object -First 1
             if ($null -eq $skipRow) { $skipRow = @($state.Preflight.Plan | Where-Object { $_.Status -ne 'READY' }) | Select-Object -First 1 }
             $fixWindow = Show-FixDialog -Row $skipRow -NoShow
+            # Build a report: plain-word chips instead of field names, a preview of the report,
+            # and buttons that stay at the bottom (no scrolling page around them).
+            $reportWindow = Show-ReportBuilder -Preferred 'Check: every account' -NoShow
+            $rv = $reportWindow.Tag
+            $chipTexts = @($rv.ColumnPanel.Children | ForEach-Object { [string]$_.Content })
+            $chipsOn = @($rv.ColumnPanel.Children | Where-Object { $_.IsChecked }).Count
+            $fieldNames = @($chipTexts | Where-Object { $_ -cmatch '^[A-Z][a-z]+[A-Z]' })
+            $statusTexts = @($rv.StatusPanel.Children | ForEach-Object { [string]$_.Content })
+            $reportOk = ($chipTexts -contains 'Current address' -and $chipTexts -contains 'New address' -and $chipTexts -contains 'New sign-in name' -and $fieldNames.Count -eq 0 -and
+                $statusTexts -contains 'Will change' -and $rv.Preview.Columns.Count -eq $chipsOn -and $chipsOn -ge 8 -and @($rv.Preview.ItemsSource).Count -ge 3 -and
+                [string]$rv.Preview.Columns[0].Header -eq $chipTexts[0] -and [System.Windows.Controls.DockPanel]::GetDock($rv.Footer) -eq 'Bottom' -and
+                -not ($reportWindow.Content -is [System.Windows.Controls.ScrollViewer]) -and $rv.Html.Style -eq $window.FindResource('Segment'))
+            $log.Add("Report window: $($chipTexts.Count) column chip(s), $chipsOn on, field-style names left: '$($fieldNames -join ', ')', status chips '$($statusTexts -join ', ')', preview $($rv.Preview.Columns.Count) column(s) x $(@($rv.Preview.ItemsSource).Count) row(s), fixed footer and no page scrolling $reportOk; $($rv.Count.Text)")
+            # Notice on outgoing mail: built from the same parts, works the rule out without
+            # connecting, and offers no change while Exchange Online is not connected.
+            $bannerWindow = Show-BannerRule -NoShow
+            $bv = $bannerWindow.Tag
+            $bannerOk = ($null -ne $bv.Settings -and [string]$bv.Settings.SentToScope -eq 'NotInOrganization' -and @($bv.Settings.SenderDomainIs).Count -eq 1 -and
+                [string]$bv.Settings.ApplyHtmlDisclaimerText -match 'Address change notice' -and [System.Windows.Controls.DockPanel]::GetDock($bv.Footer) -eq 'Bottom' -and
+                $bv.WhoDomain.Style -eq $window.FindResource('Segment') -and -not ($bannerWindow.Content -is [System.Windows.Controls.ScrollViewer]))
+            $bannerSafe = ($bv.Connected -or (-not $bv.Apply.IsEnabled -and -not $bv.Remove.IsEnabled -and -not $bv.Undo.IsEnabled -and [string]$bv.Status.Text -match '^Not connected'))
+            $log.Add("Notice on outgoing mail window: rule worked out $bannerOk, connected $($bv.Connected), no change offered while not connected $bannerSafe, status '$($bv.Status.Text)'")
+            if (-not ($bannerOk -and $bannerSafe)) { $ok = $false; $log.Add('The notice on outgoing mail window is not as expected.') }
+            if (-not $reportOk) { $ok = $false; $log.Add("The report window is not in the app's modern style. Chips: $($chipTexts -join ' | ')") }
             $fixTexts = @(Get-LogicalText $fixWindow.Content)
             $unknown = @($state.Preflight.Plan | Where-Object { $_.Status -ne 'READY' -and (Get-SmtpMigrationFixGuidance -Row $_).Key -eq 'Other' })
             $log.Add("How to fix: $($fixTexts.Count) text(s) for '$($skipRow.Reason)'; rows without specific guidance: $($unknown.Count)")
@@ -2832,8 +3077,81 @@ function Invoke-SmokeAndScreenshots {
             $log.Add("Confirmation window: $($confirmRows.Count) row(s), $($confirmTexts.Count) text(s), complete $confirmOk")
             if (-not $confirmOk) { $ok = $false; $log.Add("The confirmation window is missing something. Texts: $((@($confirmTexts) | Select-Object -First 14) -join ' | ')") }
 
+            # The announcement: the same windows in their second mode, the old-address wording,
+            # the list of recipients, and a demo send that mails nobody twice.
+            $about = Get-AnnouncementDomains
+            $annWindow = Show-NoticeOptions -Rows $state.Preflight.Plan -Announcement $about -NoShow
+            $ast = $annWindow.Tag
+            $annGeneral = [string]$ast.PlainBox.Text
+            Set-ComboByTag $ast.OldPick 'For'
+            $ast.OldCount.Text = '6'
+            $annFor = [string]$ast.PlainBox.Text
+            $annForShown = ($ast.OldCount.Visibility -eq 'Visible' -and $ast.OldUntilButton.Visibility -eq 'Collapsed')
+            Set-ComboByTag $ast.OldPick 'Until'
+            $annUntilEmpty = [string]$ast.PlainBox.Text
+            $ast.OldUntilButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+            $untilDay = [datetime]::Today.AddDays(2)
+            if ($untilDay.Month -ne [datetime]::Today.Month) { $ast.Until.Month = (Get-Date -Year $untilDay.Year -Month $untilDay.Month -Day 1).Date; Update-NoticeCalendar $ast.Until }
+            @($ast.Until.DayButtons | Where-Object { $_.Tag.Date -eq $untilDay })[0].RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+            $annUntil = [string]$ast.PlainBox.Text
+            $annHtml = [string]$ast.Html
+            $changeDateKept = ($null -eq $ast.Date)
+            $annWindow.Close()
+            # A user notice opened now carries the same wording; then back to the general one.
+            $noteWindow = Show-NoticeOptions -Rows $state.Preflight.Plan -NoShow
+            $noteCarries = ([string]$noteWindow.Tag.PlainBox.Text).Contains('keeps working until ' + $untilDay.ToString('dddd d MMMM yyyy'))
+            Set-ComboByTag $noteWindow.Tag.OldPick 'None'
+            $noteGeneral = ([string]$noteWindow.Tag.PlainBox.Text).Contains('will still reach you') -and (Get-SmtpMigrationNoticeOldAddressNote) -eq ''
+            $noteWindow.Close()
+            $annText = Get-SmtpMigrationAnnouncementText -OldDomain $about.OldDomain -NewDomain $about.NewDomain -ChangeDate 'Monday' -Organization 'Example Org' -SignIn $about.SignIn -PersonalNoticeFollows
+            $annSend = Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -Announcement $annText -OldDomain $about.OldDomain -NoShow
+            $annTexts = @(Get-LogicalText $annSend.Content)
+            $annParsed = ConvertTo-SmtpMigrationAddressList -Text "one@example.com; Two Person <two@example.org>`r`nnot-an-address@`r`nONE@example.com"
+            $annCount = @($annParsed.Valid).Count
+            $annButtons = @(Get-LogicalButtons $annSend.Content)
+            $annSend.Close()
+            $annLog = Join-Path ([IO.Path]::GetTempPath()) ("smoke-announce-{0}.csv" -f [Guid]::NewGuid().ToString('N'))
+            [void](Connect-SmtpMigrationMailSender)
+            $annSent = @(Send-SmtpMigrationAnnouncement -Announcement $annText -Recipients @('one@example.com', 'two@example.org') -Confirmation 'SEND' -LogPath $annLog)
+            $annAgain = @(Send-SmtpMigrationAnnouncement -Announcement $annText -Recipients @('one@example.com', 'two@example.org', 'three@example.org') -Confirmation 'SEND' -LogPath $annLog)
+            Remove-Item -LiteralPath $annLog -Force -ErrorAction SilentlyContinue
+            $annOk = ($annGeneral.Contains("@$($about.OldDomain)") -and $annGeneral.Contains('Our email addresses are changing') -and $annGeneral.Contains('will still reach its owner') -and
+                $annFor.Contains('keeps working for 6 months after the change') -and $annForShown -and $annUntilEmpty.Contains('will still reach its owner') -and
+                $annUntil.Contains('keeps working until ' + $untilDay.ToString('dddd d MMMM yyyy')) -and $annHtml.Contains('Our email addresses are changing') -and $annHtml -notmatch '\{\{' -and $changeDateKept)
+            $annSendOk = ($annCount -eq 2 -and @($annParsed.Invalid).Count -eq 1 -and $annSend.Tag.WhoBox.Name -eq 'AnnouncementRecipients' -and $annTexts -contains 'Send the announcement' -and $annButtons -contains 'Save as drafts and files...' -and $annButtons -contains 'Send announcement' -and
+                @($annSent | Where-Object { $_.Result -eq 'DEMO' }).Count -eq 2 -and @($annAgain | Where-Object { $_.Result -eq 'ALREADY SENT' }).Count -eq 2 -and @($annAgain | Where-Object { $_.Result -eq 'DEMO' }).Count -eq 1)
+            $log.Add("Announcement: wording follows the old-address choice $annOk, the user notice carries it $noteCarries and goes back to general $noteGeneral, recipients window $annSendOk ($annCount address(es) from pasted text), button enabled $($ui.AnnounceButton.IsEnabled)")
+            if (-not ($annOk -and $noteCarries -and $noteGeneral -and $annSendOk -and $ui.AnnounceButton.IsEnabled)) { $ok = $false; $log.Add("The announcement did not work as expected. General '$($annGeneral.Length)' for $($annFor.Contains('keeps working for 6 months')) until-empty $($annUntilEmpty.Contains('will still reach its owner')) until $($annUntil.Contains('keeps working until')) date kept $changeDateKept texts $($annTexts -contains 'Send the announcement') buttons $($annButtons -join ' | ') sent $($annSent.Count) again $($annAgain.Count)") }
+
             $sendWindow = Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -NoShow
             $sendTexts = @(Get-LogicalText $sendWindow.Content)
+            # What "How to fix" finds is a card per object, and every value on it can be copied.
+            $fixFound = New-Object PSObject -Property @{ Name = 'External Ben'; SamAccountName = 'contact-bw'; Mail = 'ben.walker@new.example.gov'; UserPrincipalName = '' }
+            $fixCard = New-FixCandidateCard -Candidate $fixFound -AllowUse
+            $fixCardTexts = @(Get-LogicalText $fixCard)
+            $clipWas = $script:ClipboardHook
+            $script:ClipboardHook = { param($t) $script:SmokeClip = $t }
+            $fixCopied = New-Object System.Collections.Generic.List[string]
+            for ($fi = 0; $fi -lt $fixCard.Tag.Copies.Count; $fi++) {
+                $script:SmokeClip = ''
+                $fixButton = [System.Windows.Controls.Button]$fixCard.Tag.Copies[$fi]
+                $fixClick = New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent)
+                $fixButton.RaiseEvent($fixClick)
+                $fixCopied.Add([string]$script:SmokeClip)
+            }
+            $script:SmokeClip = ''
+            $fixClick = New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent)
+            ([System.Windows.Controls.Button]$fixCard.Tag.CopyCard).RaiseEvent($fixClick)
+            $fixWhole = [string]$script:SmokeClip
+            $script:ClipboardHook = $clipWas
+            $fixCardOk = ($fixCardTexts -contains 'External Ben' -and $fixCardTexts -contains 'Logon name' -and $fixCardTexts -contains 'Email' -and $fixCardTexts -notcontains 'Sign-in name' -and $fixCopied.Count -eq 2 -and
+                $fixCopied -contains 'contact-bw' -and $fixCopied -contains 'ben.walker@new.example.gov' -and $fixWhole -match 'Logon name: contact-bw' -and $fixWhole -match 'Email: ben\.walker@new\.example\.gov' -and $null -ne $fixCard.Tag.Use)
+            $log.Add("How to fix, what was found: a card with plain-word labels, each value copies itself ($($fixCopied -join ' | ')), the card copies everything, Use this account on the card: $fixCardOk")
+            if (-not $fixCardOk) { $ok = $false; $log.Add("The card for a found object is not as expected: $($fixCardTexts -join ' | ') / $fixWhole") }
+            # The main buttons of a window that scrolls sit in a footer outside the scrolling part.
+            $footed = @($fixWindow, $sendWindow, $annSend | ForEach-Object { ($_.Content -is [System.Windows.Controls.DockPanel]) -and ([string]$_.Content.Children[0].Name -eq 'DialogFooter') -and (@(Get-LogicalButtons $_.Content.Children[0]) -contains 'Close') })
+            $log.Add("Dialog footers: How to fix, send notices and send announcement keep their buttons outside the scrolling part: $($footed -join ', ')")
+            if ($footed -contains $false) { $ok = $false; $log.Add('A window lost its fixed footer.') }
             # Direct send: the window says to stay open, refuses to close mid-send and says why,
             # and the computer is kept awake only while sending.
             $staysOpenSaid = (@($sendTexts | Where-Object { $_ -match 'Keep this window open and the computer on' }).Count -eq 1)
@@ -2985,6 +3303,8 @@ function Invoke-SmokeAndScreenshots {
             try {
                 if ($guideWindow) { $c = $guideWindow.Content; $guideWindow.Content = $null; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'help-guide.png') -Element $c -Width 940 -Height 700 }
                 if ($fixWindow) { $c = $fixWindow.Content; $fixWindow.Content = $null; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'how-to-fix.png') -Element $c -Width 760 -Height 640 }
+                if ($bannerWindow) { $c = $bannerWindow.Content; $bannerWindow.Content = $null; $shot = New-Object System.Windows.Controls.Border; $shot.Background = Get-Brush 'B.Bg'; $shot.Child = $c; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'outgoing-notice.png') -Element $shot -Width 980 -Height 680 }
+                if ($reportWindow) { $c = $reportWindow.Content; $reportWindow.Content = $null; $shot = New-Object System.Windows.Controls.Border; $shot.Background = Get-Brush 'B.Bg'; $shot.Child = $c; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'report-builder.png') -Element $shot -Width 1040 -Height 740 }
                 if ($confirmWindow) { $c = $confirmWindow.Content; $confirmWindow.Content = $null; $shot = New-Object System.Windows.Controls.Border; $shot.Child = $c; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'confirm-changes.png') -Element $shot -Width 760 -Height 570 }
             }
             catch { $ok = $false; $log.Add("Dialog screenshots failed: $($_.Exception.Message)") }
@@ -3050,8 +3370,8 @@ function Invoke-SmokeAndScreenshots {
                 # between the menu and the page, between steps 2 and 3, under the box for names,
                 # between the settings and the list, and above the activity log.
                 $sideSizer = Get-TabPart 'SideSizer'
-                $grips = @($ui.SetupSizer, $ui.StepsGap, $ui.NamesSizer, $ui.LogSizer, $sideSizer)
-                $gripsOk = (@($grips | Where-Object { $_ -and $_.ToolTip -and ([string]$_.Cursor -match '^Size') }).Count -eq 5)
+                $grips = @($ui.SetupSizer, $ui.StepsGap, $ui.NamesSizer, $ui.LogSizer, $sideSizer, $ui.Step5Sizer, $ui.ToolsSizer, $ui.RunsSizer)
+                $gripsOk = (@($grips | Where-Object { $_ -and $_.ToolTip -and ([string]$_.Cursor -match '^Size') }).Count -eq 8)
                 $gripsShown = [bool]($sideSizer -and $sideSizer.IsVisible -and $ui.SetupSizer.IsVisible -and $ui.StepsGap.IsVisible -and $ui.NamesSizer.IsVisible -and $ui.NamesExpandButton.IsVisible -and $ui.SetupSizer.ActualHeight -ge 10 -and $ui.StepsGap.ActualWidth -ge 10)
                 $namesBefore = $ui.IdentityListBox.ActualHeight
                 $ui.NamesSizer.RaiseEvent((New-Object System.Windows.Controls.Primitives.DragDeltaEventArgs 0, 40))
@@ -3072,11 +3392,26 @@ function Invoke-SmokeAndScreenshots {
                 Set-ReasonWidth; $ui.PlanGrid.UpdateLayout()
                 $listColumns = @($ui.PlanGrid.Columns | Where-Object { [string]$_.Visibility -eq 'Visible' })
                 $reasonFills = (@($listColumns | Where-Object { [string]$_.Header -eq 'Reason' })[0].ActualWidth -ge 279 -and @($listColumns | Where-Object { [string]$_.Header -eq 'Input' })[0].ActualWidth -ge 209 -and @($listColumns | Where-Object { [string]$_.Header -eq 'Name' })[0].ActualWidth -ge 149)
-                $log.Add("Drag handles: all five have a grip, cursor and tooltip $gripsOk, shown $gripsShown, names box $([int]$namesBefore) then $([int]$namesAfter) after a 40 px drag, step 2 dragged to $([int]$step2Dragged), menu dragged to $([int]$menuDragged) and back to $([int]$menuBack), large editor $editorOk, list columns keep their width and the reason column fills $reasonFills")
+                $log.Add("Drag handles: all eight have a grip, cursor and tooltip $gripsOk, shown $gripsShown, names box $([int]$namesBefore) then $([int]$namesAfter) after a 40 px drag, step 2 dragged to $([int]$step2Dragged), menu dragged to $([int]$menuDragged) and back to $([int]$menuBack), large editor $editorOk, list columns keep their width and the reason column fills $reasonFills")
                 if (-not ($gripsOk -and $gripsShown -and [Math]::Abs($namesAfter - $namesBefore - 40) -le 2 -and [Math]::Abs($step2Dragged - 420) -le 2 -and [Math]::Abs($menuDragged - 260) -le 2 -and [Math]::Abs($menuBack - 210) -le 2 -and $editorOk -and $reasonFills)) { $ok = $false; $log.Add('A drag handle, the large editor for names or the list columns are not as expected.') }
                 $keptPlan = $state.Preflight
                 $state.Preflight = $null
                 $beforeCheck = & $fits 'before a check' @($ui.Step2Card, $ui.Step3Card, $ui.PreflightButton, $ui.Step5Card, $ui.ApplyButton, $ui.SyncButton) $false
+                # Every section can be resized or folded before the first check too, and Reset layout undoes it all.
+                $startGrips = [bool]($ui.SetupSizer.IsVisible -and $ui.SetupHideButton.IsVisible -and $ui.Step5Sizer.IsVisible -and $ui.StepsGap.IsVisible)
+                $stepsWhole = $ui.StepsScroll.ActualHeight
+                $ui.SetupSizer.RaiseEvent((New-Object System.Windows.Controls.Primitives.DragDeltaEventArgs 0, -90)); $ui.MigrateGrid.UpdateLayout()
+                $stepsDragged = $ui.StepsScroll.ActualHeight
+                $ui.SetupHideButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent))); $ui.MigrateGrid.UpdateLayout()
+                $foldedStart = [bool]($ui.SetupSummaryBar.IsVisible -and -not $ui.StepsScroll.IsVisible)
+                $ui.Step5Sizer.RaiseEvent((New-Object System.Windows.Controls.Primitives.DragCompletedEventArgs 0, 20, $false)); $ui.MigrateGrid.UpdateLayout()
+                $step5Folded = [bool](-not $ui.Step5Extra.IsVisible -and $ui.ApplyButton.IsVisible)
+                Set-LayoutNumber 'ToolsHeight' 150; Set-LayoutNumber 'RunsHeight' 240; Set-PageSplits
+                $pagesSized = ([int]$ui.ToolsScroll.Height -eq 150 -and [int]$ui.RunsGrid.Height -eq 240)
+                $ui.ResetLayoutButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent))); $ui.MigrateGrid.UpdateLayout(); Update-Ui
+                $resetOk = [bool]($script:AppSettings.Layout.Count -eq 0 -and $ui.StepsScroll.IsVisible -and $ui.Step5Extra.IsVisible -and [Math]::Abs($ui.StepsScroll.ActualHeight - $stepsWhole) -le 2 -and [int]$ui.RunsGrid.Height -eq 158 -and [double]::IsNaN($ui.ToolsScroll.Height))
+                $log.Add("Adjustable from the start: handles and fold button shown before a check $startGrips, steps $([int]$stepsWhole) then $([int]$stepsDragged) after a 90 px drag, folded by hand $foldedStart, Step 5 folded $step5Folded, Reports and Undo sized $pagesSized, Reset layout puts it all back $resetOk")
+                if (-not ($startGrips -and $stepsDragged -lt $stepsWhole - 60 -and $foldedStart -and $step5Folded -and $pagesSized -and $resetOk)) { $ok = $false; $log.Add('A section cannot be adjusted before the first check, or Reset layout did not undo it.') }
                 $sideBySide = ([System.Windows.Controls.Grid]::GetRow($ui.Step3Card) -eq 0)
                 Save-WindowImage (Join-Path $ScreenshotDir 'fit-1280x768-settings.png')
                 $state.Preflight = $keptPlan
@@ -3193,6 +3528,46 @@ function Invoke-SmokeAndScreenshots {
         catch { $ok = $false; $log.Add("Batches failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
     }
     catch { $ok = $false; $log.Add("Tick box apply failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
+    # Entries and choices survive a restart and an update: change them, save them the way the app
+    # does, blank the form, read the file back as a new start would, and compare every field.
+    try {
+        $formBefore = Get-FormSnapshot
+        $want = @{}
+        foreach ($k in @($formBefore.Keys)) { $want[$k] = $formBefore[$k] }
+        $want.OldDomainBox = 'keep.example.com'; $want.NewDomainBox = 'kept.example.org'; $want.SyncServerBox = 'sync01.demo.local'
+        $want.IdentityListBox = "first@keep.example.com`r`nsecond@keep.example.com"
+        $want.BatchSizeBox = '25'; $want.FirstNBox = '3'
+        $want.UseListRadio = 'True'; $want.UseCsvRadio = 'False'; $want.UpdateUpnBox = 'True'
+        $want.NewLocalPartBox = [string]$ui.NewLocalPartBox.Items[1].Tag
+        $want.UpnModeBox = [string]$ui.UpnModeBox.Items[1].Tag
+        $want.NoticeOldMode = 'Until'; $want.NoticeOldCount = '6'; $want.NoticeOldUnit = 'Weeks'; $want.NoticeOldUntil = '2027-03-31'
+        Set-FormSnapshot $want
+        $keepRoot = Join-Path ([IO.Path]::GetTempPath()) ("smoke-settings-{0}" -f [Guid]::NewGuid().ToString('N'))
+        $keep = Get-AppSettings -DataRoot $keepRoot
+        $keep.Form = Get-FormSnapshot
+        $keep.Layout = @{ SideWidth = '250' }
+        Save-AppSettings -DataRoot $keepRoot -Settings $keep
+        # A newer version's file has a setting this one does not know; it must be kept too.
+        $keepFile = Join-Path $keepRoot 'settings.json'
+        [IO.File]::WriteAllText($keepFile, ([IO.File]::ReadAllText($keepFile) -replace '^\s*\{', '{ "FromANewerVersion": "kept",'))
+        $blank = @{}
+        foreach ($k in @($want.Keys)) { $blank[$k] = $formBefore[$k] }
+        $blank.UpdateUpnBox = 'False'; $blank.NoticeOldMode = 'None'
+        Set-FormSnapshot $blank
+        $ui.BatchSizeBox.Text = '100'; $ui.FirstNBox.Text = '5'; $ui.IdentityListBox.Text = ''
+        $loaded = Get-AppSettings -DataRoot $keepRoot
+        Save-AppSettings -DataRoot $keepRoot -Settings $loaded
+        $unknownKept = ([IO.File]::ReadAllText($keepFile) -match 'FromANewerVersion')
+        Set-FormSnapshot $loaded.Form
+        $after = Get-FormSnapshot
+        $lost = @($want.Keys | Where-Object { [string]$after[$_] -ne [string]$want[$_] } | Sort-Object)
+        $untilBack = ($null -ne $script:NoticeOldAddress.Until -and ([datetime]$script:NoticeOldAddress.Until).ToString('yyyy-MM-dd') -eq '2027-03-31')
+        Remove-Item -LiteralPath $keepRoot -Recurse -Force -ErrorAction SilentlyContinue
+        $script:NoticeOldAddress = @{ Mode = 'None'; Count = '3'; Unit = 'Months'; Until = $null }
+        $log.Add("Settings kept: $($want.Count) entries and choices saved and read back, lost: '$($lost -join ', ')', layout kept $([string]$loaded.Layout.SideWidth -eq '250'), a newer version's setting kept $unknownKept, old-address date back $untilBack")
+        if ($lost.Count -or [string]$loaded.Layout.SideWidth -ne '250' -or -not $unknownKept -or -not $untilBack -or $want.Count -lt 25) { $ok = $false; $log.Add('Not every entry and choice survived saving and reading the settings back.') }
+    }
+    catch { $ok = $false; $log.Add("Settings kept failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
     $log.Insert(0, $(if ($ok) { 'SMOKE PASS' } else { 'SMOKE FAIL' }))
     [IO.File]::WriteAllLines($SmokeTest, $log.ToArray())
     $state.Closing = $true
@@ -3360,6 +3735,7 @@ function Update-ApplyState {
         $ui[$n].IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight -and (-not $applied))
     }
     $ui.NoticeButton.IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight -and -not (Test-RoutingChange))
+    $ui.AnnounceButton.IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight -and (Get-Change) -eq 'Smtp')
     $ui.OpenFolderButton.IsEnabled = [bool]$state.Paths
 
     if (-not $state.Preflight) { $ui.ApplyHint.Text = 'Run the check first.' }
@@ -3765,8 +4141,42 @@ $ui.LogToggle.Add_Click({
     })
 $ui.ThemeLightButton.Add_Click({ Select-AppTheme 'Light' })
 # Sections: fold, unfold and drag to resize. Sizes are remembered (Settings file, "Layout").
-$ui.SetupShowButton.Add_Click({ $state.SetupCollapsed = $false; Set-MigrateLayout })
-$ui.SetupHideButton.Add_Click({ $state.SetupCollapsed = $true; Set-MigrateLayout })
+$ui.SetupShowButton.Add_Click({ $state.SetupCollapsed = $false; $state.SetupFolded = $false; Set-MigrateLayout })
+$ui.SetupHideButton.Add_Click({ $state.SetupCollapsed = $true; $state.SetupFolded = $true; Set-MigrateLayout })
+function Set-Step5Folded {
+    param([bool]$Folded)
+    if ($Folded) { Set-LayoutNumber 'Step5Folded' 1 -Save }
+    else { if ($script:AppSettings.Layout) { $script:AppSettings.Layout.Remove('Step5Folded') }; if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings } }
+    Set-MigrateLayout
+}
+$ui.Step5Sizer.Add_DragCompleted({
+        param($src, $e)
+        if ($e.VerticalChange -gt 6) { Set-Step5Folded $true } elseif ($e.VerticalChange -lt -6) { Set-Step5Folded $false }
+    })
+$ui.Step5Sizer.Add_MouseDoubleClick({ Set-Step5Folded (-not ((Get-LayoutNumber 'Step5Folded' 0) -gt 0)) })
+function Set-PageSplits {
+    # Reports and Undo pages: the remembered height of the top part of each.
+    $h = $window.ActualHeight
+    $tools = Get-LayoutNumber 'ToolsHeight' 0
+    if ($tools -gt 0) { $ui.ToolsScroll.MaxHeight = [double]::PositiveInfinity; $ui.ToolsScroll.Height = [Math]::Max(80, [Math]::Min($tools, [Math]::Max(120, $h - 320))) }
+    else { $ui.ToolsScroll.Height = [double]::NaN; $ui.ToolsScroll.MaxHeight = [Math]::Max(200, $h * 0.5) }
+    $ui.RunsGrid.Height = [Math]::Max(70, [Math]::Min((Get-LayoutNumber 'RunsHeight' 158), [Math]::Max(100, $h - 420)))
+}
+$ui.ToolsSizer.Add_DragDelta({ param($src, $e) Set-LayoutNumber 'ToolsHeight' ([Math]::Max(80, $ui.ToolsScroll.ActualHeight + $e.VerticalChange)); Set-PageSplits })
+$ui.ToolsSizer.Add_DragCompleted({ Set-LayoutNumber 'ToolsHeight' ([Math]::Max(80, $ui.ToolsScroll.ActualHeight)) -Save })
+$ui.ToolsSizer.Add_MouseDoubleClick({ $script:AppSettings.Layout.Remove('ToolsHeight'); if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }; Set-PageSplits })
+$ui.RunsSizer.Add_DragDelta({ param($src, $e) Set-LayoutNumber 'RunsHeight' ([Math]::Max(70, $ui.RunsGrid.ActualHeight + $e.VerticalChange)); Set-PageSplits })
+$ui.RunsSizer.Add_DragCompleted({ Set-LayoutNumber 'RunsHeight' ([Math]::Max(70, $ui.RunsGrid.ActualHeight)) -Save })
+$ui.RunsSizer.Add_MouseDoubleClick({ $script:AppSettings.Layout.Remove('RunsHeight'); if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }; Set-PageSplits })
+$ui.ResetLayoutButton.Add_Click({
+        # Every dragged size and fold goes back to how the app first opens.
+        $script:AppSettings.Layout = @{}
+        $state.SetupFolded = $false
+        if (-not $state.Preflight) { $state.SetupCollapsed = $false }
+        if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }
+        Set-ResponsiveLayout; Set-LogHeight
+        Set-Status 'The layout is back to how it first opens.' 0
+    })
 $ui.MigrateScroll.Add_SizeChanged({ Set-MigrateLayout })
 $ui.SetupSizer.Add_DragDelta({
         param($src, $e)
@@ -4111,6 +4521,29 @@ $ui.NoticeButton.Add_Click({
         Update-ApplyState
         $text = "Saved a filled-in notice for each of $($notice.Count) account(s). To send them, choose 'Send notices...' (through Microsoft 365, best for many people) or 'Create Outlook drafts...' (review and send yourself).`n`nAll in one file:`n$($notice.Filled)`n`nOne .txt and one .eml (opens as an email draft) per person:`n$($notice.Folder)`n`nList for a mail merge and the template:`n$($notice.ListCsv)`n$($notice.Template)`n`nOpen the filled-in notices now?"
         if (Confirm-Action -Text $text -Title 'Notices saved' -OkText 'Open the notices' -CancelText 'Close' -Kind 'Information') { Open-NoticeFile }
+    })
+
+function Get-AnnouncementDomains {
+    # The domains and the sign-in wording of the announcement, from the form.
+    $old = ''; $new = ''
+    try { $old = ConvertTo-SmtpMigrationDomain $ui.OldDomainBox.Text; $new = ConvertTo-SmtpMigrationDomain $ui.NewDomainBox.Text } catch { }
+    return @{ OldDomain = $old; NewDomain = $new; SignIn = $(if ([bool]$ui.UpdateUpnBox.IsChecked) { 'Changes' } else { 'Same' }) }
+}
+
+$ui.AnnounceButton.Add_Click({
+        if (-not $state.Preflight) { return }
+        $about = Get-AnnouncementDomains
+        if (-not $about.OldDomain -or -not $about.NewDomain) { Show-Message 'The announcement names the old and the new domain. Fill in both in step 2 first.' -Icon 'Warning'; return }
+        $rows = if ($state.Results) { $state.Results } else { $state.Preflight.Plan }
+        $opts = Show-NoticeOptions -Rows $rows -Announcement $about
+        if ($null -eq $opts) { return }
+        $text = Get-SmtpMigrationAnnouncementText -OldDomain $about.OldDomain -NewDomain $about.NewDomain -ChangeDate $opts.ChangeDate -Organization $opts.Organization -Contact $opts.Contact -SignIn $about.SignIn -PersonalNoticeFollows:([bool]$opts.PersonalNoticeFollows)
+        Show-SendNotices -Rows $rows -Options $opts -Announcement $text -OldDomain $about.OldDomain
+    })
+
+$ui.BannerButton.Add_Click({
+        if (-not (Get-AnnouncementDomains).NewDomain) { Show-Message 'The notice names the new domain. Fill it in in step 2 first.' -Icon 'Warning'; return }
+        Show-BannerRule
     })
 
 $ui.OutlookDraftsButton.Add_Click({
@@ -4478,9 +4911,7 @@ foreach ($item in $ui.ThemeBox.Items) { if ([string]$item.Tag -eq $script:AppSet
 Set-AppTheme $script:AppSettings.Theme
 Restore-WindowPlacement
 if (-not $DemoMode -and -not $SmokeTest) {
-    foreach ($n in $script:RememberedFields) {
-        if ($script:AppSettings.Form.ContainsKey($n) -and $script:AppSettings.Form[$n]) { $ui[$n].Text = $script:AppSettings.Form[$n] }
-    }
+    try { Set-FormSnapshot $script:AppSettings.Form } catch { Write-Log "Saved entries: $($_.Exception.Message)" }
 }
 
 Initialize-GuiExtras
@@ -4494,6 +4925,7 @@ $ui.Tabs.Add_SelectionChanged({
         }
     })
 $window.Add_Closing({ Save-WindowPlacement; Save-FormSettings })
+$window.Add_Deactivated({ try { Save-FormSettings -IfChanged } catch { } })
 $window.Add_Activated({ if ($script:AppStarted) { Start-AppUpdateCheck -Reason Focus } })
 
 # One timer collects background update work; another runs the 5-minute check.

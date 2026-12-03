@@ -33,6 +33,16 @@ Update the README in the same pull request whenever features, workflows, require
 - Keep capture scripts and scratch files out of the repository unless the project already keeps them under `scripts/` or `tests/`.
 - If a source-audit or binary allowlist check exists, it must allow `docs/images/*.png`.
 
+### One look for every window
+
+Every window and dialog of an app uses the same modern look as its main window. This is a standing rule from the owner (2026-12-03), not a preference:
+
+- Build dialogs from the app's shared theme and components, never from bare default controls.
+- Show plain words, never internal field names. The field name may go in a tooltip.
+- On/off choices are chips or styled tick boxes; one-of-a-few choices are segmented buttons.
+- The main buttons sit in a footer that is always visible. Nothing is cut off, and a window does not scroll as a whole page.
+- A change to a window updates its screenshot and its window test in the same pull request.
+
 ## 3. Layout and root
 
 - Keep the root compact: `README.md`, `AGENTS.md`, `DEVELOPMENT_HANDOFF.md`, `CLAUDE.md`, required manifests and build configuration, the license, and small build-entry wrappers only where the workflow needs them. Hidden configuration such as `.github/` stays where it conventionally lives.

@@ -210,6 +210,19 @@ Describe 'Settings' {
         Set-Content -LiteralPath (Join-Path $dir 'settings.json') -Value '{ not json'
         (Get-AppSettings -DataRoot $dir).Theme | Should -Be 'System'
     }
+
+    It 'keeps every remembered entry and choice, a list of names with line breaks included' {
+        $dir = Join-Path $TestDrive 'data-form'
+        $s = Get-AppDefaultSettings
+        $s.Form = @{ IdentityListBox = "one@example.com`r`ntwo@example.com"; UseListRadio = 'True'; UpdateUpnBox = 'False'; UpnModeBox = 'SmtpPrefix'; BatchSizeBox = '25'; NoticeOldMode = 'For'; NoticeOldUntil = '' }
+        $s.NoticeContact = 'the help desk'; $s.Layout = @{ SideWidth = '250' }; $s.RunDeleteConfirm = 'Multiple'
+        Save-AppSettings -DataRoot $dir -Settings $s
+        $back = Get-AppSettings -DataRoot $dir
+        foreach ($k in @($s.Form.Keys)) { $back.Form[$k] | Should -Be $s.Form[$k] }
+        $back.NoticeContact | Should -Be 'the help desk'
+        $back.Layout.SideWidth | Should -Be '250'
+        $back.RunDeleteConfirm | Should -Be 'Multiple'
+    }
 }
 
 Describe 'Download verification' {
