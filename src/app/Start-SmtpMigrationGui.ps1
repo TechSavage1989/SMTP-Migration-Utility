@@ -1798,7 +1798,7 @@ function Set-AppUpdatePreview {
 # -----------------------------------------------------------------------------
 
 function Save-WindowImage {
-    param([string]$Path, $Visual = $window)
+    param([string]$Path, $Visual = $window.Content)
     $Visual.UpdateLayout()
     Update-Ui
     $w = [int]$Visual.ActualWidth; $h = [int]$Visual.ActualHeight
@@ -1829,7 +1829,10 @@ function Invoke-SmokeAndScreenshots {
         $planRows = $(if ($state.Preflight) { @($state.Preflight.Plan).Count } else { 0 })
         $gridRows = $ui.PlanGrid.Items.Count
         $log.Add("Demo check rows: plan $planRows, shown $gridRows")
-        if ($planRows -lt 3 -or $gridRows -ne $planRows) { $ok = $false; $log.Add('The demo check did not show every row.') }
+        if ($planRows -lt 3 -or $gridRows -ne $planRows) {
+            $ok = $false; $log.Add('The demo check did not show every row.')
+            foreach ($l in @($ui.LogBox.Text -split "`r?`n" | Where-Object { $_ -match 'ERROR|message\]' })) { $log.Add("  log: $l") }
+        }
         $ous = @(Get-SmtpMigrationOrganizationalUnits)
         $log.Add("Demo OUs: $($ous.Count)")
         if ($ous.Count -lt 2) { $ok = $false }
@@ -1868,6 +1871,7 @@ function Invoke-SmokeAndScreenshots {
         Set-AppUpdatePreview 'Available'
         $upd.Release.Notes = "- <img src=x onerror=alert(1)> stays plain text`n- Second line"
         Update-AppUpdateViews
+        $window.UpdateLayout(); Update-Ui
         $texts = @(Get-AllText $ui.UpdateNoticeHost)
         if (-not ($texts -match 'onerror')) { $ok = $false; $log.Add('The <img> line was not shown as text.') } else { $log.Add('Release notes rendered as plain text.') }
     }
