@@ -807,6 +807,214 @@ function Show-ReportBuilder {
 }
 
 # -----------------------------------------------------------------------------
+# Notice on outgoing mail: one Exchange Online mail flow rule, with the full safety path.
+# -----------------------------------------------------------------------------
+
+function New-GuiSegment {
+    # One of a few choices, as a joined button. -Tag carries the value.
+    param([string]$Text, [string]$Group, [string]$Tag, [bool]$On = $false, [string]$Tip)
+    $r = New-Object System.Windows.Controls.RadioButton
+    $r.Style = $window.FindResource('Segment')
+    $r.Content = $Text; $r.GroupName = $Group; $r.Tag = $Tag; $r.IsChecked = $On
+    if ($Tip) { $r.ToolTip = $Tip }
+    return $r
+}
+
+function New-GuiCard {
+    # A rounded panel like the cards of the main window. Returns @{ Card; Panel }.
+    $card = New-Object System.Windows.Controls.Border
+    $card.Background = Get-Brush 'B.Surface'; $card.BorderBrush = Get-Brush 'B.Line'; $card.BorderThickness = '1'; $card.CornerRadius = '10'; $card.Padding = '16,14'
+    $panel = New-Object System.Windows.Controls.StackPanel
+    $card.Child = $panel
+    return @{ Card = $card; Panel = $panel }
+}
+
+function Show-BannerRule {
+    # Create, change, remove or undo the notice that Exchange Online adds to mail sent to
+    # outside recipients. Every change: look first, backup, typed word and a pop-up, re-check,
+    # check afterwards, undo from the backup. -NoShow returns the window (window test).
+    param([switch]$NoShow)
+    $about = Get-AnnouncementDomains
+    $d = New-DialogWindow -Title 'Notice on outgoing mail' -Width 980 -Height ([Math]::Max(560, [Math]::Min(720, [System.Windows.SystemParameters]::WorkArea.Height - 40)))
+    $d.MinWidth = 760; $d.MinHeight = 520
+    $layout = New-Object System.Windows.Controls.DockPanel
+    $layout.Margin = '20'
+    $top = New-Object System.Windows.Controls.StackPanel
+    [System.Windows.Controls.DockPanel]::SetDock($top, 'Top')
+    [void]$top.Children.Add((New-GuiText -Value 'Notice on outgoing mail' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
+    [void]$top.Children.Add((New-GuiText -Value 'Exchange Online can add a short notice to messages your people send to anyone outside the organization, saying that the address is new and should be updated in their contacts. It is one mail flow rule; nothing is changed until you confirm.' -Brush 'B.Muted' -Space '0,0,0,14'))
+    [void]$layout.Children.Add($top)
+
+    $footer = New-Object System.Windows.Controls.DockPanel
+    $footer.Margin = '0,14,0,0'
+    [System.Windows.Controls.DockPanel]::SetDock($footer, 'Bottom')
+    $buttons = New-Object System.Windows.Controls.StackPanel
+    $buttons.Orientation = 'Horizontal'
+    [System.Windows.Controls.DockPanel]::SetDock($buttons, 'Right')
+    $close = New-DialogButton 'Close'
+    $undo = New-DialogButton 'Undo the last change...'
+    $remove = New-DialogButton 'Remove the notice...'
+    $apply = New-DialogButton 'Add the notice...' -Primary
+    foreach ($b in @($close, $undo, $remove, $apply)) { [void]$buttons.Children.Add($b) }
+    [void]$footer.Children.Add($buttons)
+    $result = New-GuiText -Value '' -Brush 'B.Muted'
+    $result.VerticalAlignment = 'Center'
+    [void]$footer.Children.Add($result)
+    [void]$layout.Children.Add($footer)
+
+    $body = New-Object System.Windows.Controls.Grid
+    foreach ($w in @('6*', '16', '5*')) { $cd = New-Object System.Windows.Controls.ColumnDefinition; $cd.Width = $w; [void]$body.ColumnDefinitions.Add($cd) }
+    $l = New-GuiCard; $r = New-GuiCard
+    [System.Windows.Controls.Grid]::SetColumn($l.Card, 0); [System.Windows.Controls.Grid]::SetColumn($r.Card, 2)
+    [void]$body.Children.Add($l.Card); [void]$body.Children.Add($r.Card)
+    [void]$layout.Children.Add($body)
+    $left = $l.Panel; $right = $r.Panel
+
+    [void]$left.Children.Add((New-GuiText -Value 'Whose mail gets the notice' -Weight 'SemiBold' -Space '0,0,0,6'))
+    $whoRow = New-Object System.Windows.Controls.WrapPanel
+    $whoDomain = New-GuiSegment -Text $(if ($about.NewDomain) { "Everyone sending from @$($about.NewDomain)" } else { 'Everyone sending from the new domain' }) -Group 'BannerWho' -Tag 'Domain' -On $true -Tip 'Every message sent from an address on the new domain to someone outside the organization'
+    $whoGroup = New-GuiSegment -Text 'Members of one group' -Group 'BannerWho' -Tag 'Group' -Tip 'Only people in a group or distribution list, for example the people moved so far'
+    [void]$whoRow.Children.Add($whoDomain); [void]$whoRow.Children.Add($whoGroup)
+    [void]$left.Children.Add($whoRow)
+    $groupLabel = New-GuiText -Value 'Email address of the group' -Brush 'B.Muted' -Space '0,8,0,4'
+    $groupBox = New-Object System.Windows.Controls.TextBox
+    [void]$left.Children.Add($groupLabel); [void]$left.Children.Add($groupBox)
+    [void]$left.Children.Add((New-GuiText -Value 'Where in the message' -Weight 'SemiBold' -Space '0,12,0,6'))
+    $whereRow = New-Object System.Windows.Controls.WrapPanel
+    $atTop = New-GuiSegment -Text 'At the top' -Group 'BannerWhere' -Tag 'Top' -On $true
+    $atBottom = New-GuiSegment -Text 'At the bottom' -Group 'BannerWhere' -Tag 'Bottom'
+    [void]$whereRow.Children.Add($atTop); [void]$whereRow.Children.Add($atBottom)
+    [void]$left.Children.Add($whereRow)
+    [void]$left.Children.Add((New-GuiText -Value 'Wording' -Weight 'SemiBold' -Space '0,12,0,4'))
+    $textBox = New-Object System.Windows.Controls.TextBox
+    $textBox.TextWrapping = 'Wrap'; $textBox.AcceptsReturn = $false; $textBox.Height = 76; $textBox.VerticalContentAlignment = 'Top'; $textBox.VerticalScrollBarVisibility = 'Auto'
+    $textBox.ToolTip = 'Leave empty for the wording shown in the preview'
+    [void]$left.Children.Add($textBox)
+    [void]$left.Children.Add((New-GuiText -Value 'Leave empty to use the wording in the preview.' -Brush 'B.Muted' -Space '0,4,0,0'))
+    [void]$left.Children.Add((New-GuiText -Value 'From and until (optional)' -Weight 'SemiBold' -Space '0,12,0,4'))
+    $dates = New-Object System.Windows.Controls.WrapPanel
+    $startBox = New-Object System.Windows.Controls.TextBox; $startBox.Width = 130; $startBox.Margin = '0,0,8,0'; $startBox.ToolTip = 'First day the notice is added, for example 2027-01-15. Empty: straight away.'
+    $toLabel = New-GuiText -Value 'until' -Brush 'B.Muted' -Space '0,0,8,0'; $toLabel.VerticalAlignment = 'Center'
+    $endBox = New-Object System.Windows.Controls.TextBox; $endBox.Width = 130; $endBox.ToolTip = 'Day the notice stops, for example 2027-04-15. Empty: until you remove it.'
+    foreach ($c in @($startBox, $toLabel, $endBox)) { [void]$dates.Children.Add($c) }
+    [void]$left.Children.Add($dates)
+    $dateHint = New-GuiText -Value 'Dates as year-month-day, for example 2027-01-15. Empty means now, and until you remove it.' -Brush 'B.Muted' -Space '0,4,0,0'
+    [void]$left.Children.Add($dateHint)
+
+    [void]$right.Children.Add((New-GuiText -Value 'In Exchange Online now' -Weight 'SemiBold' -Space '0,0,0,4'))
+    $status = New-GuiText -Value '' -Space '0,0,0,12'
+    [void]$right.Children.Add($status)
+    [void]$right.Children.Add((New-GuiText -Value 'Preview' -Weight 'SemiBold' -Space '0,0,0,6'))
+    # The notice as readers see it: the same colours as in the message, light or dark.
+    $sample = New-Object System.Windows.Controls.Border
+    $sample.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString('#e6f6f3'))
+    $sample.BorderBrush = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString('#0f8a7a'))
+    $sample.BorderThickness = '4,0,0,0'; $sample.Padding = '14,10'
+    $sampleText = New-Object System.Windows.Controls.TextBlock
+    $sampleText.TextWrapping = 'Wrap'; $sampleText.Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString('#14213d'))
+    $sample.Child = $sampleText
+    [void]$right.Children.Add($sample)
+    $problem = New-GuiText -Value '' -Brush 'B.Red' -Space '0,8,0,0'
+    [void]$right.Children.Add($problem)
+    [void]$right.Children.Add((New-GuiText -Value 'Replies that already carry the notice are left alone, so it appears once in a conversation. Mail inside your organization never gets it. A new or changed rule can take a while to start working. A backup is saved before every change, and the last change can be undone here.' -Brush 'B.Muted' -Space '0,12,0,0'))
+
+    $view = @{ Rule = $null; Connected = $false; Settings = $null; Busy = $false; Status = $status; Sample = $sampleText; Footer = $footer; Apply = $apply; Remove = $remove; Undo = $undo; Result = $result; Problem = $problem; WhoDomain = $whoDomain; WhoGroup = $whoGroup; GroupBox = $groupBox; AtTop = $atTop; AtBottom = $atBottom; TextBox = $textBox; StartBox = $startBox; EndBox = $endBox }
+    $d.Tag = $view
+    $root = { $ui.OutputBox.Text.Trim() }
+    $lastBackup = { @(Get-SmtpMigrationBannerBackups -Root (& $root) | Where-Object { -not $_.Undone }) | Select-Object -First 1 }
+    $draw = {
+        # Works the rule out from the fields (nothing is sent anywhere) and shows it.
+        $groupOn = [bool]$whoGroup.IsChecked
+        $groupLabel.Visibility = $(if ($groupOn) { 'Visible' } else { 'Collapsed' }); $groupBox.Visibility = $groupLabel.Visibility
+        $view.Settings = $null; $problem.Text = ''
+        try {
+            $view.Settings = Get-SmtpMigrationBannerSettings -NewDomain $about.NewDomain -OldDomain $about.OldDomain -Scope $(if ($groupOn) { 'Group' } else { 'Domain' }) -Group $groupBox.Text `
+                -Location $(if ($atBottom.IsChecked) { 'Bottom' } else { 'Top' }) -Text $textBox.Text -Start $startBox.Text.Trim() -End $endBox.Text.Trim()
+            $b = Get-SmtpMigrationBannerHtml -NewDomain $about.NewDomain -OldDomain $about.OldDomain -Text $textBox.Text
+            $sampleText.Inlines.Clear()
+            $bold = New-Object System.Windows.Documents.Run ([string]$b.Marker); $bold.FontWeight = 'Bold'
+            [void]$sampleText.Inlines.Add($bold); [void]$sampleText.Inlines.Add((New-Object System.Windows.Documents.LineBreak)); [void]$sampleText.Inlines.Add((New-Object System.Windows.Documents.Run ([string]$b.Text)))
+        }
+        catch { $problem.Text = [string]$_.Exception.Message -replace 'Cannot convert value .* to type "System.DateTime".*', 'That is not a date. Use year-month-day, for example 2027-01-15.' }
+        $rule = $view.Rule
+        if (-not $view.Connected) { $status.Text = 'Not connected to Exchange Online. Connect in Step 1 (right-hand side), then open this window again.' }
+        elseif ($null -eq $rule) { $status.Text = 'There is no notice yet.' }
+        elseif (-not $rule.Ours) { $status.Text = 'A mail flow rule with this name exists that this app did not create. It is left alone: rename or remove it in the Exchange admin center first.' }
+        else {
+            $status.Text = "The notice is $(if ($rule.Enabled) { 'on' } else { 'switched off' }): $(if ($rule.Scope -eq 'Group') { "members of $($rule.Group)" } else { "everyone sending from @$($rule.Domain)" }), at the $($rule.Location.ToLowerInvariant()) of the message" +
+                $(if ($null -ne $rule.Start) { ", from $(([datetime]$rule.Start).ToString('d MMMM yyyy'))" } else { '' }) + $(if ($null -ne $rule.End) { ", until $(([datetime]$rule.End).ToString('d MMMM yyyy'))" } else { '' }) + '.'
+        }
+        $mine = ($view.Connected -and ($null -eq $rule -or $rule.Ours))
+        $apply.Content = $(if ($rule -and $rule.Ours) { 'Change the notice...' } else { 'Add the notice...' })
+        $apply.IsEnabled = ($mine -and $null -ne $view.Settings -and -not $view.Busy)
+        $remove.IsEnabled = ($view.Connected -and $null -ne $rule -and $rule.Ours -and -not $view.Busy)
+        $undo.IsEnabled = ($view.Connected -and -not $view.Busy -and $null -ne (& $lastBackup))
+    }
+    $load = {
+        # Reads the rule (no changes) and, the first time, fills the fields from it.
+        param([switch]$Fill)
+        $view.Connected = [bool](Get-SmtpMigrationConnection).CloudConnected
+        $view.Rule = $null
+        if ($view.Connected) { try { $view.Rule = Get-SmtpMigrationBannerRule } catch { $result.Text = "Could not read the rule: $($_.Exception.Message)" } }
+        $rule = $view.Rule
+        if ($Fill -and $rule -and $rule.Ours) {
+            if ($rule.Scope -eq 'Group') { $whoGroup.IsChecked = $true; $groupBox.Text = [string]$rule.Group }
+            if ($rule.Location -eq 'Bottom') { $atBottom.IsChecked = $true }
+            if ($null -ne $rule.Start) { $startBox.Text = ([datetime]$rule.Start).ToString('yyyy-MM-dd') }
+            if ($null -ne $rule.End) { $endBox.Text = ([datetime]$rule.End).ToString('yyyy-MM-dd') }
+        }
+        & $draw
+    }
+    # One change, start to finish: the typed word, the pop-up, then the write with its
+    # re-check, and the outcome in the footer and the activity log.
+    $change = {
+        param([string]$What, [string]$Word, [string]$Explain, [string]$Button, [scriptblock]$Do)
+        if (-not (Show-TypedConfirm -Title $What -Word $Word -ActionText $Button -Text $Explain)) { return }
+        if (-not (Confirm-Action -Text "$Explain`n`nThis changes mail flow in Exchange Online$(if ($state.Demo) { ' (demo: nothing real is changed)' })." -Title "${What}?" -OkText $Button -Badge $(if ($state.Demo) { 'DEMO' } else { '' }) -Path (& $root) -PathLabel 'Backups are saved in' -Owner $d)) { return }
+        $view.Busy = $true; & $draw
+        try {
+            $window.Cursor = [System.Windows.Input.Cursors]::Wait
+            $done = & $Do $Word
+            $result.Text = "$($done.Result.Substring(0, 1) + $done.Result.Substring(1).ToLowerInvariant())$(if (-not $done.Verified) { ', but Exchange Online does not show it yet: look again in a minute' })."
+            Write-Log "Notice on outgoing mail: $($done.Result)$(if (-not $done.Verified) { ' (not verified yet)' }). Backup: $($done.BackupPath)"
+        }
+        catch { Show-Error "$What did not work. $($_.Exception.Message)" }
+        finally { $window.Cursor = $null; $view.Busy = $false; & $load }
+    }
+    foreach ($c in @($whoDomain, $whoGroup, $atTop, $atBottom)) { $c.Add_Checked({ & $draw }) }
+    foreach ($c in @($groupBox, $textBox, $startBox, $endBox)) { $c.Add_TextChanged({ & $draw }) }
+    $close.Add_Click({ $d.Close() })
+    $apply.Add_Click({
+            if ($null -eq $view.Settings) { return }
+            $settings = $view.Settings; $stamp = $(if ($view.Rule) { [string]$view.Rule.Stamp } else { '' })
+            $isChange = [bool]$view.Rule
+            $who = $(if (@($settings.FromMemberOf).Count) { "members of $(@($settings.FromMemberOf)[0])" } else { "everyone sending from @$(@($settings.SenderDomainIs)[0])" })
+            & $change $(if ($isChange) { 'Change the notice' } else { 'Add the notice' }) 'APPLY' "Exchange Online will add the notice to mail that $who send(s) to people outside the organization. The rule as it is now is backed up first." $(if ($isChange) { 'Change the notice' } else { 'Add the notice' }) {
+                param($word) Set-SmtpMigrationBannerRule -Settings $settings -Confirmation $word -BackupFolder (& $root) -ExpectedStamp $stamp
+            }
+        })
+    $remove.Add_Click({
+            if (-not $view.Rule) { return }
+            $stamp = [string]$view.Rule.Stamp
+            & $change 'Remove the notice' 'APPLY' 'The mail flow rule is removed, so no more messages get the notice. The rule is backed up first and can be put back with Undo.' 'Remove the notice' {
+                param($word) Remove-SmtpMigrationBannerRule -Confirmation $word -BackupFolder (& $root) -ExpectedStamp $stamp
+            }
+        })
+    $undo.Add_Click({
+            $last = & $lastBackup
+            if (-not $last) { return }
+            $path = [string]$last.Path
+            & $change 'Undo the last change' 'ROLLBACK' "This undoes the last change made here ($($last.Action.ToLowerInvariant()), $($last.Time.Replace('T', ' '))) and puts the rule back as it was before it." 'Undo the last change' {
+                param($word) Restore-SmtpMigrationBannerRule -BackupPath $path -Confirmation $word
+            }
+        })
+    $d.Content = $layout
+    & $load -Fill
+    if ($NoShow) { return $d }
+    [void]$d.ShowDialog()
+}
+
+# -----------------------------------------------------------------------------
 # A list of rows in its own window (Microsoft 365 comparison, servers found)
 # -----------------------------------------------------------------------------
 

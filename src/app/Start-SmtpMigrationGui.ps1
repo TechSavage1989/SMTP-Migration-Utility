@@ -294,7 +294,7 @@ catch { }
     <Style TargetType="CheckBox">
       <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
-      <Setter Property="Margin" Value="0,4,16,4"/>
+      <Setter Property="Margin" Value="0,4,10,4"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
       <Setter Property="Template">
@@ -304,7 +304,7 @@ catch { }
               <Border x:Name="Box" Width="16" Height="16" CornerRadius="4" VerticalAlignment="Center" Background="{DynamicResource B.Input}" BorderBrush="{DynamicResource B.Muted}" BorderThickness="1.5">
                 <Path x:Name="Mark" Data="M 2.5,6.5 L 5.5,9.5 L 10.5,3" Stroke="{DynamicResource B.OnAccent}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Visibility="Collapsed"/>
               </Border>
-              <ContentPresenter x:Name="Text" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+              <ContentPresenter x:Name="Text" Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
             </Grid>
             <ControlTemplate.Triggers>
               <Trigger Property="HasContent" Value="False"><Setter TargetName="Text" Property="Margin" Value="0"/></Trigger>
@@ -330,7 +330,7 @@ catch { }
     <Style TargetType="RadioButton">
       <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
-      <Setter Property="Margin" Value="0,4,16,4"/>
+      <Setter Property="Margin" Value="0,4,10,4"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
       <Setter Property="Template">
@@ -341,7 +341,7 @@ catch { }
                 <Ellipse x:Name="Ring" Fill="{DynamicResource B.Input}" Stroke="{DynamicResource B.Muted}" StrokeThickness="1.5"/>
                 <Ellipse x:Name="Dot" Width="6" Height="6" Fill="{DynamicResource B.OnAccent}" Visibility="Collapsed"/>
               </Grid>
-              <ContentPresenter Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+              <ContentPresenter Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
             </Grid>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource B.Accent}"/></Trigger>
@@ -941,6 +941,7 @@ catch { }
             <Button x:Name="OutlookDraftsButton" Content="Create Outlook drafts..." Margin="0,0,8,6" IsEnabled="False" ToolTip="After Save user notice: puts each person's filled-in notice in the Drafts folder of Outlook on this computer, so you can review and send them. Nothing is sent by the app."/>
             <Button x:Name="SendNoticesButton" Content="Send notices..." Margin="0,0,8,6" IsEnabled="False" ToolTip="After Save user notice: sign in to Microsoft 365 and send each person their notice from the app, with a test message first, a typed confirmation and a send log. Best for hundreds or thousands of people."/>
             <Button x:Name="AnnounceButton" Content="Announcement..." Margin="0,0,8,6" ToolTip="One general message for anyone or everyone: the addresses are changing, when, and what to expect. Choose who gets it, then save it as Outlook drafts or send it through Microsoft 365"/>
+            <Button x:Name="BannerButton" Content="Notice on outgoing mail..." Margin="0,0,8,6" ToolTip="Exchange Online adds a short notice to mail your people send to outside recipients, saying the address is new. One mail flow rule, with a backup, a confirmation and an undo"/>
             <Button x:Name="OpenNoticeButton" Content="Open notice" Margin="0,0,8,6" IsEnabled="False" ToolTip="Open the saved, filled-in notices in their default app"/>
             <Button x:Name="CopyRowsButton" Content="Copy rows" Margin="0,0,8,6" ToolTip="Copies the selected rows, or every row when none is selected, so you can paste them into Excel or an email"/>
             <Button x:Name="ReportButton" Content="Build a report..." Margin="0,0,8,6" ToolTip="Save any list from this run (the plan, skipped rows, results, the Microsoft 365 comparison and more) as CSV or a printable page, with the columns and filters you choose"/>
@@ -2882,7 +2883,7 @@ function Invoke-SmokeAndScreenshots {
         }
         catch { $ok = $false; $log.Add("Selection check failed: $($_.Exception.Message)") }
         # 1.1.0: guide, How to fix, reports, sync server detection, comparison, tick-box confirmations.
-        $fixWindow = $null; $guideWindow = $null; $confirmWindow = $null; $reportWindow = $null
+        $fixWindow = $null; $guideWindow = $null; $confirmWindow = $null; $reportWindow = $null; $bannerWindow = $null
         try {
             $topics = @(Get-HelpGuideTopics)
             $drawn = 0
@@ -2909,6 +2910,16 @@ function Invoke-SmokeAndScreenshots {
                 [string]$rv.Preview.Columns[0].Header -eq $chipTexts[0] -and [System.Windows.Controls.DockPanel]::GetDock($rv.Footer) -eq 'Bottom' -and
                 -not ($reportWindow.Content -is [System.Windows.Controls.ScrollViewer]) -and $rv.Html.Style -eq $window.FindResource('Segment'))
             $log.Add("Report window: $($chipTexts.Count) column chip(s), $chipsOn on, field-style names left: '$($fieldNames -join ', ')', status chips '$($statusTexts -join ', ')', preview $($rv.Preview.Columns.Count) column(s) x $(@($rv.Preview.ItemsSource).Count) row(s), fixed footer and no page scrolling $reportOk; $($rv.Count.Text)")
+            # Notice on outgoing mail: built from the same parts, works the rule out without
+            # connecting, and offers no change while Exchange Online is not connected.
+            $bannerWindow = Show-BannerRule -NoShow
+            $bv = $bannerWindow.Tag
+            $bannerOk = ($null -ne $bv.Settings -and [string]$bv.Settings.SentToScope -eq 'NotInOrganization' -and @($bv.Settings.SenderDomainIs).Count -eq 1 -and
+                [string]$bv.Settings.ApplyHtmlDisclaimerText -match 'Address change notice' -and [System.Windows.Controls.DockPanel]::GetDock($bv.Footer) -eq 'Bottom' -and
+                $bv.WhoDomain.Style -eq $window.FindResource('Segment') -and -not ($bannerWindow.Content -is [System.Windows.Controls.ScrollViewer]))
+            $bannerSafe = ($bv.Connected -or (-not $bv.Apply.IsEnabled -and -not $bv.Remove.IsEnabled -and -not $bv.Undo.IsEnabled -and [string]$bv.Status.Text -match '^Not connected'))
+            $log.Add("Notice on outgoing mail window: rule worked out $bannerOk, connected $($bv.Connected), no change offered while not connected $bannerSafe, status '$($bv.Status.Text)'")
+            if (-not ($bannerOk -and $bannerSafe)) { $ok = $false; $log.Add('The notice on outgoing mail window is not as expected.') }
             if (-not $reportOk) { $ok = $false; $log.Add("The report window is not in the app's modern style. Chips: $($chipTexts -join ' | ')") }
             $fixTexts = @(Get-LogicalText $fixWindow.Content)
             $unknown = @($state.Preflight.Plan | Where-Object { $_.Status -ne 'READY' -and (Get-SmtpMigrationFixGuidance -Row $_).Key -eq 'Other' })
@@ -3215,6 +3226,7 @@ function Invoke-SmokeAndScreenshots {
             try {
                 if ($guideWindow) { $c = $guideWindow.Content; $guideWindow.Content = $null; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'help-guide.png') -Element $c -Width 940 -Height 700 }
                 if ($fixWindow) { $c = $fixWindow.Content; $fixWindow.Content = $null; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'how-to-fix.png') -Element $c -Width 760 -Height 640 }
+                if ($bannerWindow) { $c = $bannerWindow.Content; $bannerWindow.Content = $null; $shot = New-Object System.Windows.Controls.Border; $shot.Background = Get-Brush 'B.Bg'; $shot.Child = $c; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'outgoing-notice.png') -Element $shot -Width 980 -Height 680 }
                 if ($reportWindow) { $c = $reportWindow.Content; $reportWindow.Content = $null; $shot = New-Object System.Windows.Controls.Border; $shot.Background = Get-Brush 'B.Bg'; $shot.Child = $c; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'report-builder.png') -Element $shot -Width 1040 -Height 740 }
                 if ($confirmWindow) { $c = $confirmWindow.Content; $confirmWindow.Content = $null; $shot = New-Object System.Windows.Controls.Border; $shot.Child = $c; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'confirm-changes.png') -Element $shot -Width 760 -Height 570 }
             }
@@ -4401,6 +4413,11 @@ $ui.AnnounceButton.Add_Click({
         if ($null -eq $opts) { return }
         $text = Get-SmtpMigrationAnnouncementText -OldDomain $about.OldDomain -NewDomain $about.NewDomain -ChangeDate $opts.ChangeDate -Organization $opts.Organization -Contact $opts.Contact -SignIn $about.SignIn -PersonalNoticeFollows:([bool]$opts.PersonalNoticeFollows)
         Show-SendNotices -Rows $rows -Options $opts -Announcement $text -OldDomain $about.OldDomain
+    })
+
+$ui.BannerButton.Add_Click({
+        if (-not (Get-AnnouncementDomains).NewDomain) { Show-Message 'The notice names the new domain. Fill it in in step 2 first.' -Icon 'Warning'; return }
+        Show-BannerRule
     })
 
 $ui.OutlookDraftsButton.Add_Click({
