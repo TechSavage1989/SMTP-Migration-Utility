@@ -1,0 +1,1671 @@
+#Requires -Version 3.0
+<#
+    SmtpMigration engine module.
+
+    Moves user and group primary SMTP addresses from one domain to another, for
+    any Exchange / Microsoft 365 domain change:
+      * on-premises Active Directory objects (including objects synced to
+        Microsoft 365 by Entra Connect), over plain LDAP - no RSAT needed
+      * cloud-only Exchange Online mailboxes and groups
+
+    Shared by the GUI (Start-SmtpMigrationGui.ps1) and the command line
+    (Start-SmtpMigration.ps1). Directory access lives in SmtpMigration.Directories.ps1.
+
+    Compatible with Windows PowerShell 3.0 and later (Windows Server 2012+).
+
+    Conventions:
+      * Functions emit results element by element and callers wrap calls in @(...).
+        No function uses "return ,$x", because @(FunctionThatReturnsCommaArray)
+        produces a NESTED array.
+      * Every AD read and write in one run goes to the same domain controller.
+      * Objects are re-read by ObjectGUID, never by DN.
+#>
+
+Set-StrictMode -Version 2.0
+
+$script:SupportedColumns = @('Username', 'LogonName', 'SamAccountName', 'GroupName', 'EmailAddress')
+$script:NewAddressColumns = @('NewEmailAddress', 'NewEmail', 'NewPrimarySMTP')
+
+# =============================================================================
+# Small generic helpers
+# =============================================================================
+
+function Get-MigProp {
+    # StrictMode-safe property read. Returns $null when the property is absent
+    # (for example UserPrincipalName on a group).
+    param($InputObject, [string]$Name)
+
+    if ($null -eq $InputObject) { return $null }
+    $property = $InputObject.PSObject.Properties[$Name]
+    if ($null -eq $property) { return $null }
+    return $property.Value
+}
+
+function Get-MigString {
+    param($InputObject, [string]$Name)
+
+    $value = Get-MigProp -InputObject $InputObject -Name $Name
+    if ($null -eq $value) { return '' }
+    return [string]$value
+}
+
+function Get-MigProxyList {
+    # Emits each non-empty proxy address as a string.
+    param($AdObject)
+
+    $value = Get-MigProp -InputObject $AdObject -Name 'proxyAddresses'
+    if ($null -eq $value) { return }
+
+    foreach ($address in @($value)) {
+        $text = [string]$address
+        if (-not [string]::IsNullOrWhiteSpace($text)) { $text }
+    }
+}
+
+function Invoke-MigProgress {
+    param([scriptblock]$Callback, [int]$Index, [int]$Total, [string]$Text)
+
+    # Whatever the callback writes must never become part of a function's result.
+    if ($Callback) { $null = & $Callback $Index $Total $Text }
+}
+
+function ConvertTo-SmtpMigrationDomain {
+    <#
+    .SYNOPSIS
+        Normalizes and validates a domain typed by a person ("@Contoso.com " -> "contoso.com").
+    #>
+    [CmdletBinding()]
+    param([AllowEmptyString()][AllowNull()][string]$Domain)
+
+    if ([string]::IsNullOrWhiteSpace($Domain)) {
+        throw 'A domain name is required.'
+    }
+
+    $normalized = $Domain.Trim().TrimStart('@').TrimEnd('.')
+    $pattern = '^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])$'
+
+    if ($normalized -notmatch $pattern) {
+        throw "'$Domain' is not a valid domain name (example: contoso.com)."
+    }
+
+    return $normalized.ToLowerInvariant()
+}
+
+function Split-MigAddress {
+    # Returns @{Local; Domain} or $null for anything that is not local@domain.
+    param([AllowEmptyString()][AllowNull()][string]$Address)
+
+    if ([string]::IsNullOrWhiteSpace($Address)) { return $null }
+
+    $at = $Address.LastIndexOf('@')
+    if ($at -lt 1 -or $at -eq ($Address.Length - 1)) { return $null }
+
+    return [pscustomobject]@{
+        Local  = $Address.Substring(0, $at)
+        Domain = $Address.Substring($at + 1)
+    }
+}
+
+# =============================================================================
+# Pure address logic (no AD access; fully unit-tested)
+# =============================================================================
+
+function Get-MigPrimarySmtp {
+    # Emits every proxy that is an uppercase SMTP: primary (should be exactly one).
+    param([AllowEmptyCollection()][string[]]$ProxyAddresses)
+
+    foreach ($address in @($ProxyAddresses)) {
+        if ($address -cmatch '^SMTP:') { $address }
+    }
+}
+
+function Get-MigDomainAddresses {
+    # Emits each SMTP address (without prefix) on the given domain, de-duplicated case-insensitively.
+    param(
+        [AllowEmptyCollection()][string[]]$ProxyAddresses,
+        [Parameter(Mandatory = $true)][string]$Domain
+    )
+
+    $seen = @{}
+    foreach ($address in @($ProxyAddresses)) {
+        if ([string]::IsNullOrWhiteSpace($address) -or $address -inotmatch '^smtp:') { continue }
+
+        $email = $address.Substring(5)
+        $parts = Split-MigAddress -Address $email
+        if ($null -eq $parts -or $parts.Domain -ine $Domain) { continue }
+
+        $key = $email.ToLowerInvariant()
+        if (-not $seen.ContainsKey($key)) {
+            $seen[$key] = $true
+            $email
+        }
+    }
+}
+
+function Get-MigNewDomainAddresses {
+    # Emits every new-domain address this object should end up with: one per
+    # old-domain alias (same local part) plus the new primary.
+    param(
+        [AllowEmptyCollection()][string[]]$ProxyAddresses,
+        [Parameter(Mandatory = $true)][string]$OldDomain,
+        [Parameter(Mandatory = $true)][string]$NewDomain,
+        [Parameter(Mandatory = $true)][string]$NewPrimary
+    )
+
+    $seen = @{}
+    foreach ($oldAddress in @(Get-MigDomainAddresses -ProxyAddresses $ProxyAddresses -Domain $OldDomain)) {
+        $parts = Split-MigAddress -Address $oldAddress
+        $target = "$($parts.Local)@$NewDomain"
+        $key = $target.ToLowerInvariant()
+        if (-not $seen.ContainsKey($key)) {
+            $seen[$key] = $true
+            $target
+        }
+    }
+
+    if (-not $seen.ContainsKey($NewPrimary.ToLowerInvariant())) {
+        $NewPrimary
+    }
+}
+
+function New-MigProxyAddressSet {
+    <#
+    .SYNOPSIS
+        Builds the complete new proxyAddresses value.
+    .DESCRIPTION
+        * Non-SMTP proxies (X500, SIP, EUM, ...) are kept exactly as they are.
+        * Every existing SMTP address is kept, as a lowercase smtp: alias.
+        * Every old-domain address gains a matching new-domain alias.
+        * The new primary is added exactly once as uppercase SMTP:.
+    #>
+    param(
+        [AllowEmptyCollection()][string[]]$ProxyAddresses,
+        [Parameter(Mandatory = $true)][string]$OldPrimary,
+        [Parameter(Mandatory = $true)][string]$NewPrimary,
+        [Parameter(Mandatory = $true)][string]$OldDomain,
+        [Parameter(Mandatory = $true)][string]$NewDomain
+    )
+
+    $result = New-Object System.Collections.Generic.List[string]
+    $seen = @{}
+
+    $addAlias = {
+        param([string]$Email)
+        if ($Email -ieq $NewPrimary) { return }
+        $key = $Email.ToLowerInvariant()
+        if (-not $seen.ContainsKey($key)) {
+            $seen[$key] = $true
+            $result.Add("smtp:$Email")
+        }
+    }
+
+    foreach ($address in @($ProxyAddresses)) {
+        if ([string]::IsNullOrWhiteSpace($address)) { continue }
+
+        if ($address -inotmatch '^smtp:') {
+            $result.Add($address)
+            continue
+        }
+
+        $email = $address.Substring(5)
+        & $addAlias $email
+
+        $parts = Split-MigAddress -Address $email
+        if ($null -ne $parts -and $parts.Domain -ieq $OldDomain) {
+            & $addAlias "$($parts.Local)@$NewDomain"
+        }
+    }
+
+    & $addAlias $OldPrimary
+    $result.Add("SMTP:$NewPrimary")
+
+    foreach ($entry in $result) { $entry }
+}
+
+function Get-MigProposedUpn {
+    param(
+        [AllowEmptyString()][string]$CurrentUpn,
+        [Parameter(Mandatory = $true)][string]$NewPrimary,
+        [Parameter(Mandatory = $true)][string]$NewDomain,
+        [ValidateSet('SmtpPrefix', 'KeepUpnPrefix')][string]$Mode = 'SmtpPrefix'
+    )
+
+    if ($Mode -eq 'KeepUpnPrefix') {
+        $parts = Split-MigAddress -Address $CurrentUpn
+        if ($null -eq $parts) { return $null }
+        return "$($parts.Local)@$NewDomain"
+    }
+
+    $parts = Split-MigAddress -Address $NewPrimary
+    return "$($parts.Local)@$NewDomain"
+}
+
+. (Join-Path $PSScriptRoot 'SmtpMigration.Directories.ps1')
+. (Join-Path $PSScriptRoot 'SmtpMigration.Reports.ps1')
+. (Join-Path $PSScriptRoot 'SmtpMigration.Domains.ps1')
+
+# =============================================================================
+# Input
+# =============================================================================
+
+function Import-SmtpMigrationTargets {
+    <#
+    .SYNOPSIS
+        Reads targets from a CSV (Username, LogonName, GroupName, EmailAddress columns) or from a list of identifiers.
+    .DESCRIPTION
+        In a list, any entry containing "@" is treated as an email address and anything
+        else as a user or group name. Blank lines and lines starting with # are ignored.
+    #>
+    [CmdletBinding(DefaultParameterSetName = 'Csv')]
+    param(
+        [Parameter(Mandatory = $true, ParameterSetName = 'Csv')][string]$CsvPath,
+        [Parameter(Mandatory = $true, ParameterSetName = 'List')][AllowEmptyCollection()][AllowEmptyString()][string[]]$Identity
+    )
+
+    if ($PSCmdlet.ParameterSetName -eq 'Csv') {
+        if ([string]::IsNullOrWhiteSpace($CsvPath) -or -not (Test-Path -LiteralPath $CsvPath -PathType Leaf)) {
+            throw "The CSV file '$CsvPath' does not exist."
+        }
+
+        $rows = @(Import-Csv -LiteralPath $CsvPath)
+        if ($rows.Count -eq 0) { return }
+
+        $headers = @($rows[0].PSObject.Properties | ForEach-Object { $_.Name })
+        $supported = @($script:SupportedColumns | Where-Object { $headers -contains $_ })
+        if ($supported.Count -eq 0) {
+            throw "The CSV must contain at least one of these columns: $($script:SupportedColumns -join ', '). Found: $($headers -join ', ')."
+        }
+
+        foreach ($row in $rows) {
+            $hasValue = $false
+            foreach ($column in $supported) {
+                if (-not [string]::IsNullOrWhiteSpace((Get-MigString $row $column))) { $hasValue = $true }
+            }
+            if ($hasValue) { $row }
+        }
+        return
+    }
+
+    foreach ($chunk in @($Identity)) {
+        if ($null -eq $chunk) { continue }
+        foreach ($line in ($chunk -split '[\r\n]+')) {
+            $item = $line.Trim()
+            if (-not $item -or $item.StartsWith('#')) { continue }
+
+            if ($item.Contains('@')) {
+                [pscustomobject]@{ EmailAddress = $item }
+            }
+            else {
+                [pscustomobject]@{ Username = $item; GroupName = $item }
+            }
+        }
+    }
+}
+
+function Get-MigRowIdentifier {
+    param($Row)
+
+    foreach ($column in @('Username', 'LogonName', 'SamAccountName', 'EmailAddress', 'GroupName')) {
+        $v = (Get-MigString $Row $column).Trim()
+        if ($v) { return $v }
+    }
+    return '(blank row)'
+}
+
+function Get-MigRowNewAddress {
+    # Explicit per-person new address, if the input row has one:
+    #   NewEmailAddress / NewEmail / NewPrimarySMTP column, or the classic
+    #   "SamAccountName,Email" mapping format (Email = the NEW address).
+    param($Row)
+
+    foreach ($column in $script:NewAddressColumns) {
+        $v = (Get-MigString $Row $column).Trim()
+        if ($v) { return $v }
+    }
+    if ($Row.PSObject.Properties['SamAccountName'] -and $Row.PSObject.Properties['Email'] -and -not $Row.PSObject.Properties['EmailAddress']) {
+        $v = (Get-MigString $Row 'Email').Trim()
+        if ($v) { return $v }
+    }
+    return ''
+}
+
+# =============================================================================
+# Resolution
+# =============================================================================
+
+function Resolve-SmtpMigrationTarget {
+    <#
+    .SYNOPSIS
+        Finds the single user or group an input row refers to.
+    .DESCRIPTION
+        AD lookup order (first unique hit wins, first ambiguous hit stops):
+          Username     -> user sAMAccountName, user Name, user UPN prefix
+          LogonName    -> user sAMAccountName
+          EmailAddress -> user mail, group mail, then any user/group holding it as a proxy address
+          GroupName    -> group sAMAccountName, group Name
+        Exchange Online: EmailAddress -> any recipient holding the address;
+          names -> Alias, Name or DisplayName.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Row,
+        [ValidateSet('AD', 'EXO')][string]$Directory = 'AD',
+        [string]$UpnLookupSuffix
+    )
+
+    $steps = New-Object System.Collections.Generic.List[object]
+    $addStep = {
+        param($Kind, $By, $Value, $Label)
+        $steps.Add([pscustomobject]@{ Kind = $Kind; By = $By; Value = $Value; Label = $Label })
+    }
+
+    $username = (Get-MigString $Row 'Username').Trim()
+    $logon = (Get-MigString $Row 'LogonName').Trim()
+    if (-not $logon) { $logon = (Get-MigString $Row 'SamAccountName').Trim() }
+    $email = (Get-MigString $Row 'EmailAddress').Trim()
+    $group = (Get-MigString $Row 'GroupName').Trim()
+
+    if ($Directory -eq 'EXO') {
+        if ($email) { & $addStep 'Cloud' 'Address' $email "Exchange Online address '$email'" }
+        $names = New-Object System.Collections.Generic.List[string]
+        foreach ($n in @($username, $logon, $group)) { if ($n -and -not ($names -contains $n)) { $names.Add($n) } }
+        foreach ($n in $names) { & $addStep 'Cloud' 'Name' $n "Exchange Online alias/name '$n'" }
+    }
+    else {
+        if ($username) {
+            & $addStep 'User' 'SamAccountName' $username "user sAMAccountName '$username'"
+            & $addStep 'User' 'Name' $username "user Name '$username'"
+            if ($UpnLookupSuffix -and -not $username.Contains('@')) {
+                & $addStep 'User' 'UserPrincipalName' "$username@$UpnLookupSuffix" "user UPN '$username@$UpnLookupSuffix'"
+            }
+            if (-not $username.Contains('*')) {
+                & $addStep 'User' 'UserPrincipalNamePrefix' $username "user UPN prefix '$username'"
+            }
+        }
+        if ($logon -and $logon -ine $username) {
+            & $addStep 'User' 'SamAccountName' $logon "user sAMAccountName (LogonName) '$logon'"
+        }
+        if ($email) {
+            & $addStep 'User' 'mail' $email "user mail '$email'"
+            & $addStep 'Group' 'mail' $email "group mail '$email'"
+            & $addStep 'Proxy' '' $email "user/group proxy address '$email'"
+        }
+        if ($group) {
+            & $addStep 'Group' 'SamAccountName' $group "group sAMAccountName '$group'"
+            & $addStep 'Group' 'Name' $group "group Name '$group'"
+        }
+    }
+
+    $attempts = New-Object System.Collections.Generic.List[string]
+
+    foreach ($step in $steps) {
+        $attempts.Add($step.Label)
+        $found = @()
+
+        switch ($step.Kind) {
+            'User' { $found = @(Find-MigUser -By $step.By -Value $step.Value) }
+            'Group' { $found = @(Find-MigGroup -By $step.By -Value $step.Value) }
+            'Cloud' { $found = @(Find-MigCloudRecipient -By $step.By -Value $step.Value) }
+            'Proxy' {
+                $found = @(Find-MigAddressOwner -Address $step.Value -Directory AD | Where-Object {
+                        $class = Get-MigString $_ 'ObjectClass'
+                        $class -eq 'user' -or $class -eq 'group'
+                    })
+            }
+        }
+
+        if ($found.Count -gt 1) {
+            return [pscustomobject]@{ Status = 'Ambiguous'; Object = $null; IsGroup = $false; Reason = "More than one object matched $($step.Label)." }
+        }
+
+        if ($found.Count -eq 1) {
+            $hit = $found[0]
+            $isGroup = (Get-MigString $hit 'ObjectClass') -eq 'group'
+            if ($step.Kind -eq 'Proxy') {
+                $hit = Get-MigObject -ObjectGUID (Get-MigString $hit 'ObjectGUID') -Directory AD
+            }
+            return [pscustomobject]@{ Status = 'Found'; Object = $hit; IsGroup = $isGroup; Reason = '' }
+        }
+    }
+
+    $where = $(if ($Directory -eq 'EXO') { 'Exchange Online' } else { 'Active Directory' })
+    return [pscustomobject]@{
+        Status  = 'NotFound'
+        Object  = $null
+        IsGroup = $false
+        Reason  = "No matching user or group in $where. Tried: $($attempts -join '; ')."
+    }
+}
+
+# =============================================================================
+# Preflight
+# =============================================================================
+
+function New-MigPlanItem {
+    param([hashtable]$Values)
+
+    $o = [ordered]@{
+        Directory            = ''
+        InputIdentifier      = ''
+        ObjectType           = ''
+        Name                 = ''
+        SamAccountName       = ''
+        CurrentPrimarySMTP   = ''
+        ProposedPrimarySMTP  = ''
+        NewAliases           = ''
+        CurrentMail          = ''
+        ProposedMail         = ''
+        CurrentUPN           = ''
+        ProposedUPN          = ''
+        CurrentTargetAddress  = ''
+        ProposedTargetAddress = ''
+        Status               = ''
+        Reason               = ''
+        RecipientTypeDetails = ''
+        TargetDomain         = ''
+        ObjectGUID           = ''
+        DistinguishedName    = ''
+    }
+    foreach ($key in $Values.Keys) { $o[$key] = $Values[$key] }
+    return [pscustomobject]$o
+}
+
+function Get-MigConflicts {
+    <#
+        Emits a readable line for every other object already using one of the addresses.
+        AD targets are also checked against cloud-only Exchange Online objects when
+        Exchange Online is connected; EXO targets are also checked against AD when AD is connected.
+    #>
+    param(
+        [AllowEmptyCollection()][string[]]$Addresses,
+        [Parameter(Mandatory = $true)][string]$ExcludeObjectGUID,
+        [ValidateSet('AD', 'EXO')][string]$Directory = 'AD'
+    )
+
+    foreach ($address in @($Addresses)) {
+        foreach ($owner in @(Find-MigAddressOwner -Address $address -Directory $Directory)) {
+            if ((Get-MigString $owner 'ObjectGUID') -eq $ExcludeObjectGUID) { continue }
+            "$address is already used by $(Get-MigString $owner 'ObjectClass') '$(Get-MigString $owner 'Name')' ($(Get-MigString $owner 'DistinguishedName'))"
+        }
+
+        if ($Directory -eq 'AD' -and $script:Cloud.Connected) {
+            foreach ($owner in @(Find-MigAddressOwner -Address $address -Directory EXO)) {
+                if ([bool](Get-MigProp $owner 'IsDirSynced')) { continue }
+                "$address is already used by cloud-only Exchange Online $(Get-MigString $owner 'RecipientTypeDetails') '$(Get-MigString $owner 'Name')'"
+            }
+        }
+
+        if ($Directory -eq 'EXO' -and $script:Ad.Connected) {
+            foreach ($owner in @(Find-MigAddressOwner -Address $address -Directory AD)) {
+                "$address is already used in on-premises AD by $(Get-MigString $owner 'ObjectClass') '$(Get-MigString $owner 'Name')' ($(Get-MigString $owner 'DistinguishedName'))"
+            }
+        }
+    }
+}
+
+function Get-MigRoutingAlias {
+    # The alias Exchange uses for routing addresses: mailNickname, else the logon name.
+    param($Object)
+    $alias = (Get-MigString $Object 'mailNickname').Trim()
+    if (-not $alias) { $alias = (Get-MigString $Object 'sAMAccountName').Trim() }
+    return $alias
+}
+
+function Get-MigRoutingProposal {
+    <#
+        Pure decision logic for the hybrid routing changes (unit-tested).
+        Returns @{ Status = 'READY' or 'SKIP'; Reason; Extra = plan fields }.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]$Object,
+        [AllowEmptyCollection()][string[]]$Proxies,
+        [bool]$IsGroup,
+        [Parameter(Mandatory = $true)][string]$Change,
+        [string]$RoutingDomain
+    )
+
+    $currentTarget = Get-MigString $Object 'targetAddress'
+    $primaries = @(Get-MigPrimarySmtp -ProxyAddresses $Proxies)
+    $currentPrimary = $(if ($primaries.Count -eq 1) { $primaries[0].Substring(5) } else { '' })
+    $extra = @{ CurrentPrimarySMTP = $currentPrimary; ProposedPrimarySMTP = $currentPrimary; ProposedMail = (Get-MigString $Object 'mail'); CurrentTargetAddress = $currentTarget; ProposedTargetAddress = $currentTarget }
+    $result = @{ Status = 'SKIP'; Reason = ''; Extra = $extra }
+    $homeMdb = Get-MigString $Object 'HomeMDB'
+    $moveStatus = Get-MigString $Object 'MoveStatus'
+
+    if ($Change -eq 'ClearTargetAddress') {
+        if ($IsGroup) { $result.Reason = 'Groups are not changed by this option.'; return $result }
+        if (-not $currentTarget) { $result.Reason = 'There is no targetAddress to remove.'; return $result }
+        if ($currentTarget -notmatch 'onmicrosoft\.com') { $result.Reason = "The targetAddress '$currentTarget' does not point to Microsoft 365, so it is left alone."; return $result }
+        if (-not $homeMdb) { $result.Reason = 'This account has no on-premises mailbox (it lives in Microsoft 365). Removing its targetAddress would stop its mail being delivered.'; return $result }
+        if ($moveStatus) { $result.Reason = "A mailbox move exists for this account (move status $moveStatus). Finish or remove the move request first."; return $result }
+        $extra['ProposedTargetAddress'] = ''
+        $result.Status = 'READY'
+        return $result
+    }
+
+    if ($primaries.Count -ne 1) { $result.Reason = "Expected exactly one primary (uppercase SMTP:) address but found $($primaries.Count)."; return $result }
+
+    $alias = Get-MigRoutingAlias -Object $Object
+    if (-not $alias -or $alias -notmatch '^[A-Za-z0-9!#$%&''*+/=?^_`{|}~.-]+$') { $result.Reason = "The alias '$alias' cannot be used to build a routing address."; return $result }
+    $routing = ("$alias@$RoutingDomain").ToLowerInvariant()
+    $hasRouting = @($Proxies | Where-Object { $_ -imatch '^smtp:' -and $_.Substring(5) -ieq $routing }).Count -gt 0
+    if (-not $hasRouting) { $extra['NewAliases'] = $routing }
+
+    if ($Change -eq 'RoutingAddress') {
+        if ($hasRouting) { $result.Reason = "Already has the routing address $routing."; return $result }
+        $result.Status = 'READY'
+        return $result
+    }
+
+    # TargetAddress
+    if ($IsGroup) { $result.Reason = 'Groups do not use targetAddress. Use "Add the Microsoft 365 routing address" for groups.'; return $result }
+    if ($homeMdb) { $result.Reason = 'This account still has an on-premises mailbox. Move the mailbox with a migration batch instead; Exchange then sets the routing for you.'; return $result }
+    if ($moveStatus) { $result.Reason = "A mailbox move exists for this account (move status $moveStatus)."; return $result }
+    $desired = "SMTP:$routing"
+    if (($currentTarget -ieq $desired) -and $hasRouting) { $result.Reason = "Already routed to $routing."; return $result }
+    $extra['ProposedTargetAddress'] = $desired
+    if ($currentTarget -and $currentTarget -ine $desired) { $result.Reason = "Note: replaces the current targetAddress '$currentTarget'." }
+    $result.Status = 'READY'
+    return $result
+}
+
+function Invoke-SmtpMigrationPreflight {
+    <#
+    .SYNOPSIS
+        Works out exactly what would change for each target, without changing anything.
+    .PARAMETER Directory
+        AD (on-premises, synced objects) or EXO (cloud-only Exchange Online objects).
+    .PARAMETER Change
+        Smtp               - move primary addresses from -OldDomain to -NewDomain (old ones stay as aliases)
+        UpnOnly            - change only the UPN suffix from -OldDomain to -NewDomain
+        RoutingAddress     - AD hybrid: add the alias@<-RoutingDomain> address (e.g. contoso.mail.onmicrosoft.com)
+        TargetAddress      - AD hybrid: point mail for accounts with no on-premises mailbox to Microsoft 365
+                             (targetAddress = SMTP:alias@<-RoutingDomain>, and the routing address is added)
+        ClearTargetAddress - AD hybrid repair: remove a *.onmicrosoft.com targetAddress from accounts that
+                             still have an on-premises mailbox, so their mail is delivered on-premises again
+    .PARAMETER NewLocalPart
+        Current (default): the new address keeps the part before @ (jane.doe@old -> jane.doe@new).
+        Username: the new address uses the logon name (AD sAMAccountName, Exchange Online alias).
+    .OUTPUTS
+        An object with Settings, Plan (one row per input) and Backup (current state of every resolved object).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][object[]]$Targets,
+        [AllowEmptyString()][string]$OldDomain,
+        [AllowEmptyString()][string]$NewDomain,
+        [ValidateSet('AD', 'EXO')][string]$Directory = 'AD',
+        [ValidateSet('Smtp', 'UpnOnly', 'RoutingAddress', 'TargetAddress', 'ClearTargetAddress')][string]$Change = 'Smtp',
+        [switch]$UpdateUpn,
+        [ValidateSet('SmtpPrefix', 'KeepUpnPrefix')][string]$UpnMode = 'SmtpPrefix',
+        [string]$UpnLookupSuffix,
+        [string]$RoutingDomain,
+        [ValidateSet('Current', 'Username')][string]$NewLocalPart = 'Current',
+        [scriptblock]$OnProgress
+    )
+
+    Assert-MigConnected -Directory $Directory
+    if ($UpnLookupSuffix) { $UpnLookupSuffix = ConvertTo-SmtpMigrationDomain -Domain $UpnLookupSuffix }
+
+    $routingChange = @('RoutingAddress', 'TargetAddress', 'ClearTargetAddress') -contains $Change
+    if ($routingChange) {
+        if ($Directory -ne 'AD') { throw 'Hybrid mail routing changes apply to on-premises Active Directory only.' }
+        if ($script:Ad.Mode -ne 'Demo' -and -not ($script:Ad.ExtraProperties -contains 'targetAddress')) {
+            throw 'This forest has no Exchange attributes (targetAddress), so hybrid mail routing cannot be changed here.'
+        }
+        if ($Change -ne 'ClearTargetAddress') {
+            $RoutingDomain = ConvertTo-SmtpMigrationDomain -Domain $RoutingDomain
+            if ($RoutingDomain -notlike '*.onmicrosoft.com') {
+                throw "'$RoutingDomain' is not a Microsoft 365 routing domain. It normally looks like yourtenant.mail.onmicrosoft.com (see Accepted domains in the Exchange admin center)."
+            }
+            if ($script:Cloud.Connected -and -not (@($script:Cloud.AcceptedDomains) -icontains $RoutingDomain)) {
+                throw "'$RoutingDomain' is not an accepted domain in your Microsoft 365 tenant. Check the spelling in the Exchange admin center (Accepted domains)."
+            }
+        }
+        else { $RoutingDomain = '' }
+        $OldDomain = ''
+        $NewDomain = ''
+        $UpdateUpn = $false
+    }
+    else {
+        $OldDomain = ConvertTo-SmtpMigrationDomain -Domain $OldDomain
+        $NewDomain = ConvertTo-SmtpMigrationDomain -Domain $NewDomain
+        $RoutingDomain = ''
+
+        if ($OldDomain -eq $NewDomain) {
+            throw 'The old and new domains are the same. Nothing can be changed.'
+        }
+
+        if ($script:Cloud.Connected -and -not (@($script:Cloud.AcceptedDomains) -icontains $NewDomain)) {
+            throw "'$NewDomain' is not an accepted domain in your Microsoft 365 tenant. Add and verify it in the Microsoft 365 admin center first, otherwise Exchange Online will drop the new addresses."
+        }
+    }
+
+    if ($UpdateUpn -or $Change -eq 'UpnOnly') {
+        $suffixes = @(Get-MigUpnSuffixes -Directory $Directory)
+        if (-not ($suffixes -icontains $NewDomain)) {
+            if ($Directory -eq 'EXO') {
+                throw "UPN updates were requested, but '$NewDomain' is not a domain in your Microsoft 365 tenant."
+            }
+            throw "Sign-in name (UPN) changes were requested, but '$NewDomain' is not a UPN suffix in this forest. Add it in Active Directory Domains and Trusts first, or turn UPN changes off."
+        }
+    }
+
+    $plan = New-Object System.Collections.Generic.List[object]
+    $backup = New-Object System.Collections.Generic.List[object]
+    $seenGuids = @{}
+
+    $rows = @($Targets)
+    $total = $rows.Count
+    $index = 0
+
+    foreach ($row in $rows) {
+        $index++
+        $identifier = Get-MigRowIdentifier -Row $row
+        Invoke-MigProgress -Callback $OnProgress -Index $index -Total $total -Text "Checking $identifier"
+
+        try {
+            $migrate = (Get-MigString $row 'Migrate').Trim()
+            if ($migrate -and @('n', 'no', 'false', '0', 'skip', 'exclude') -contains $migrate.ToLowerInvariant()) {
+                $plan.Add((New-MigPlanItem @{ Directory = $Directory; InputIdentifier = $identifier; Status = 'EXCLUDED'; Reason = "Marked Migrate=$migrate in the input list." }))
+                continue
+            }
+
+            $resolved = Resolve-SmtpMigrationTarget -Row $row -Directory $Directory -UpnLookupSuffix $UpnLookupSuffix
+
+            if ($resolved.Status -ne 'Found') {
+                $plan.Add((New-MigPlanItem @{ Directory = $Directory; InputIdentifier = $identifier; Status = 'SKIP'; Reason = $resolved.Reason }))
+                continue
+            }
+
+            $obj = $resolved.Object
+            $isGroup = [bool]$resolved.IsGroup
+            $guid = Get-MigString $obj 'ObjectGUID'
+            $proxies = @(Get-MigProxyList -AdObject $obj)
+            $recipientType = Get-MigString $obj 'RecipientTypeDetails'
+
+            $base = @{
+                Directory            = $Directory
+                InputIdentifier      = $identifier
+                ObjectType           = $(if ($isGroup) { 'Group' } else { 'User' })
+                Name                 = Get-MigString $obj 'Name'
+                SamAccountName       = Get-MigString $obj 'sAMAccountName'
+                ObjectGUID           = $guid
+                DistinguishedName    = Get-MigString $obj 'DistinguishedName'
+                CurrentMail          = Get-MigString $obj 'mail'
+                CurrentUPN           = $(if ($isGroup) { '' } else { Get-MigString $obj 'UserPrincipalName' })
+                RecipientTypeDetails = $recipientType
+            }
+
+            $skip = {
+                param([string]$Reason, [hashtable]$Extra)
+                $values = $base.Clone()
+                if ($Extra) { foreach ($k in $Extra.Keys) { $values[$k] = $Extra[$k] } }
+                $values['Status'] = 'SKIP'
+                $values['Reason'] = $Reason
+                $plan.Add((New-MigPlanItem $values))
+            }
+
+            if ($seenGuids.ContainsKey($guid)) {
+                & $skip "Duplicate: this is the same object as input '$($seenGuids[$guid])'."
+                continue
+            }
+            $seenGuids[$guid] = $identifier
+
+            if ($Directory -eq 'EXO') {
+                if ([bool](Get-MigProp $obj 'IsDirSynced')) {
+                    & $skip 'Synced from on-premises AD. Change it with the Active Directory migration instead (Exchange Online cannot edit synced objects).'
+                    continue
+                }
+                if (-not ($script:CloudSupportedTypes -contains $recipientType)) {
+                    & $skip "Recipient type '$recipientType' is not supported."
+                    continue
+                }
+            }
+
+            $backup.Add([pscustomobject]@{
+                    Directory            = $Directory
+                    ObjectType           = $base.ObjectType
+                    Name                 = $base.Name
+                    SamAccountName       = $base.SamAccountName
+                    DistinguishedName    = $base.DistinguishedName
+                    ObjectGUID           = $guid
+                    RecipientTypeDetails = $recipientType
+                    UserPrincipalName    = $base.CurrentUPN
+                    Mail                 = $base.CurrentMail
+                    TargetAddress        = $(if ($Directory -eq 'AD') { Get-MigString $obj 'targetAddress' } else { '' })
+                    ProxyAddresses       = [string[]]$proxies
+                })
+
+            $upnCapable = (-not $isGroup) -and ($Directory -eq 'AD' -or ($script:CloudMailboxTypes -contains $recipientType) -or $recipientType -eq 'MailUser')
+
+            if ($routingChange) {
+                $values = Get-MigRoutingProposal -Object $obj -Proxies $proxies -IsGroup $isGroup -Change $Change -RoutingDomain $RoutingDomain
+                if ($values.Status -eq 'SKIP') { & $skip $values.Reason $values.Extra; continue }
+                $routingConflicts = @()
+                if ($values.Extra['NewAliases']) {
+                    $routingConflicts = @(Get-MigConflicts -Addresses @($values.Extra['NewAliases']) -ExcludeObjectGUID $guid -Directory AD)
+                }
+                if ($routingConflicts.Count -gt 0) { & $skip "Routing address already in use: $($routingConflicts -join ' | ')" $values.Extra; continue }
+                $ready = $base.Clone()
+                foreach ($k in $values.Extra.Keys) { $ready[$k] = $values.Extra[$k] }
+                $ready['Status'] = 'READY'
+                $ready['Reason'] = $values.Reason
+                $plan.Add((New-MigPlanItem $ready))
+                continue
+            }
+
+            if ($Change -eq 'UpnOnly') {
+                if (-not $upnCapable) { & $skip 'Groups and this kind of recipient have no sign-in name.'; continue }
+                $upnParts = Split-MigAddress -Address $base.CurrentUPN
+                if ($null -eq $upnParts) { & $skip 'This account has no sign-in name (UPN).'; continue }
+                if ($upnParts.Domain -ieq $NewDomain) { & $skip "Already migrated: the sign-in name already uses @$NewDomain."; continue }
+                if ($upnParts.Domain -ine $OldDomain) { & $skip "The sign-in name does not use @$OldDomain."; continue }
+                $proposedUpnOnly = "$($upnParts.Local)@$NewDomain"
+                $upnOnlyConflicts = @(Get-MigConflicts -Addresses @($proposedUpnOnly) -ExcludeObjectGUID $guid -Directory $Directory)
+                if ($upnOnlyConflicts.Count -gt 0) { & $skip "Proposed sign-in name already in use: $($upnOnlyConflicts -join ' | ')" @{ ProposedUPN = $proposedUpnOnly }; continue }
+                $values = $base.Clone()
+                $values['ProposedUPN'] = $proposedUpnOnly
+                $values['CurrentPrimarySMTP'] = (@(Get-MigPrimarySmtp -ProxyAddresses $proxies) -join ', ') -replace '^SMTP:', ''
+                $values['TargetDomain'] = $NewDomain
+                $values['Status'] = 'READY'
+                $plan.Add((New-MigPlanItem $values))
+                continue
+            }
+
+            $primaries = @(Get-MigPrimarySmtp -ProxyAddresses $proxies)
+            if ($primaries.Count -ne 1) {
+                & $skip "Expected exactly one primary (uppercase SMTP:) address but found $($primaries.Count)."
+                continue
+            }
+
+            $currentPrimary = $primaries[0].Substring(5)
+            $parts = Split-MigAddress -Address $currentPrimary
+            if ($null -eq $parts) {
+                & $skip "The primary address '$currentPrimary' is not a valid email address." @{ CurrentPrimarySMTP = $currentPrimary }
+                continue
+            }
+
+            $mapped = Get-MigRowNewAddress -Row $row
+            if ($mapped) {
+                # Explicit new address for this person (not just a domain swap).
+                $mappedParts = Split-MigAddress -Address $mapped
+                if ($null -eq $mappedParts -or $mapped -match '\s' -or $mapped.Contains(':')) {
+                    & $skip "The new address '$mapped' given in the list is not a valid email address." @{ CurrentPrimarySMTP = $currentPrimary }
+                    continue
+                }
+                $targetDomain = $mappedParts.Domain.ToLowerInvariant()
+                if ($script:Cloud.Connected -and -not (@($script:Cloud.AcceptedDomains) -icontains $targetDomain)) {
+                    & $skip "The new address '$mapped' is not on an accepted domain of your Microsoft 365 tenant." @{ CurrentPrimarySMTP = $currentPrimary }
+                    continue
+                }
+                if ($currentPrimary -ieq $mapped) {
+                    & $skip "Already migrated: the primary address is already $mapped." @{ CurrentPrimarySMTP = $currentPrimary }
+                    continue
+                }
+                $newPrimary = "$($mappedParts.Local)@$targetDomain"
+            }
+            else {
+                if ($parts.Domain -ieq $NewDomain) {
+                    & $skip "Already migrated: the primary address already uses @$NewDomain." @{ CurrentPrimarySMTP = $currentPrimary }
+                    continue
+                }
+
+                if ($parts.Domain -ine $OldDomain) {
+                    & $skip "The primary address does not use @$OldDomain." @{ CurrentPrimarySMTP = $currentPrimary }
+                    continue
+                }
+
+                $targetDomain = $NewDomain
+                $localPart = $parts.Local
+                if ($NewLocalPart -eq 'Username') {
+                    $localPart = (Get-MigString $obj 'sAMAccountName').Trim()
+                    if (-not $localPart -or $localPart -notmatch '^[A-Za-z0-9!#$%&''*+/=?^_`{|}~.-]+$' -or $localPart.StartsWith('.') -or $localPart.EndsWith('.')) {
+                        & $skip "The logon name '$localPart' cannot be used as the first part of an email address." @{ CurrentPrimarySMTP = $currentPrimary }
+                        continue
+                    }
+                    $localPart = $localPart.ToLowerInvariant()
+                }
+                $newPrimary = "$localPart@$NewDomain"
+            }
+
+            $newAddresses = @(Get-MigNewDomainAddresses -ProxyAddresses $proxies -OldDomain $OldDomain -NewDomain $targetDomain -NewPrimary $newPrimary)
+            $aliases = @($newAddresses | Where-Object { $_ -ine $newPrimary }) -join '; '
+
+            $proposal = @{ CurrentPrimarySMTP = $currentPrimary; ProposedPrimarySMTP = $newPrimary; ProposedMail = $newPrimary; NewAliases = $aliases; TargetDomain = $targetDomain }
+
+            $conflicts = @(Get-MigConflicts -Addresses $newAddresses -ExcludeObjectGUID $guid -Directory $Directory)
+            if ($conflicts.Count -gt 0) {
+                & $skip "Address already in use: $($conflicts -join ' | ')" $proposal
+                continue
+            }
+
+            if ($UpdateUpn -and $upnCapable) {
+                $proposedUpn = Get-MigProposedUpn -CurrentUpn $base.CurrentUPN -NewPrimary $newPrimary -NewDomain $targetDomain -Mode $UpnMode
+                if (-not $proposedUpn) {
+                    & $skip "Could not work out a new UPN from the current UPN '$($base.CurrentUPN)'." $proposal
+                    continue
+                }
+                $proposal['ProposedUPN'] = $proposedUpn
+
+                if ($proposedUpn -ine $newPrimary) {
+                    $upnConflicts = @(Get-MigConflicts -Addresses @($proposedUpn) -ExcludeObjectGUID $guid -Directory $Directory)
+                    if ($upnConflicts.Count -gt 0) {
+                        & $skip "Proposed UPN already in use: $($upnConflicts -join ' | ')" $proposal
+                        continue
+                    }
+                }
+            }
+
+            $values = $base.Clone()
+            foreach ($k in $proposal.Keys) { $values[$k] = $proposal[$k] }
+            $values['Status'] = 'READY'
+            if ($Directory -eq 'AD' -and [bool](Get-MigProp $obj 'AddressPolicyEnabled')) {
+                $values['Reason'] = 'Note: an Exchange email address policy applies to this account. If an on-premises Exchange server still applies policies, update the policy to the new domain (or untick "Automatically update email addresses") or it may switch the address back.'
+            }
+            $plan.Add((New-MigPlanItem $values))
+        }
+        catch {
+            $plan.Add((New-MigPlanItem @{ Directory = $Directory; InputIdentifier = $identifier; Status = 'ERROR'; Reason = "Lookup failed: $($_.Exception.Message)" }))
+        }
+    }
+
+    return [pscustomobject]@{
+        Settings = [pscustomobject]@{
+            Directory  = $Directory
+            Change     = $Change
+            OldDomain  = $OldDomain
+            NewDomain  = $NewDomain
+            UpdateUpn  = [bool]$UpdateUpn
+            UpnMode    = $UpnMode
+            RoutingDomain = $RoutingDomain
+            NewLocalPart  = $NewLocalPart
+            Server     = Get-MigDirectoryServer -Directory $Directory
+            Mode       = Get-MigDirectoryMode -Directory $Directory
+            CreatedUtc = (Get-Date).ToUniversalTime().ToString('o')
+        }
+        Plan     = $plan.ToArray()
+        Backup   = $backup.ToArray()
+    }
+}
+
+function Get-SmtpMigrationSummary {
+    param([Parameter(Mandatory = $true)]$Preflight)
+
+    $plan = @($Preflight.Plan)
+    return [pscustomobject]@{
+        Total  = $plan.Count
+        Ready    = @($plan | Where-Object { $_.Status -eq 'READY' }).Count
+        Skip     = @($plan | Where-Object { $_.Status -eq 'SKIP' }).Count
+        Errors   = @($plan | Where-Object { $_.Status -eq 'ERROR' }).Count
+        Excluded = @($plan | Where-Object { $_.Status -eq 'EXCLUDED' }).Count
+    }
+}
+
+function New-SmtpMigrationOutputFolder {
+    param([string]$Root, [string]$Label = 'Run')
+
+    if ([string]::IsNullOrWhiteSpace($Root)) {
+        $Root = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'SMTP-Migration'
+    }
+    $folder = Join-Path $Root ($Label + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    New-Item -ItemType Directory -Path $folder -Force | Out-Null
+    return $folder
+}
+
+function Save-SmtpMigrationPreflight {
+    <#
+    .SYNOPSIS
+        Writes the backup (JSON for rollback + CSV for reading) and the preflight plan CSV.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)]$Preflight, [Parameter(Mandatory = $true)][string]$OutputFolder)
+
+    if (-not (Test-Path -LiteralPath $OutputFolder)) {
+        New-Item -ItemType Directory -Path $OutputFolder -Force | Out-Null
+    }
+
+    $paths = [pscustomobject]@{
+        Folder     = $OutputFolder
+        BackupJson = Join-Path $OutputFolder 'PreChange-Backup.json'
+        BackupCsv  = Join-Path $OutputFolder 'PreChange-Backup.csv'
+        PlanCsv    = Join-Path $OutputFolder 'Preflight-Plan.csv'
+        ResultsCsv = Join-Path $OutputFolder 'PostChange-Results.csv'
+    }
+
+    $document = [pscustomobject]@{
+        FormatVersion = 3
+        Tool          = 'SmtpMigration'
+        Kind          = 'Addresses'
+        Settings      = $Preflight.Settings
+        Objects       = @($Preflight.Backup)
+    }
+    $document | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $paths.BackupJson -Encoding UTF8
+
+    $csvRows = @($Preflight.Backup | ForEach-Object {
+            [pscustomobject]@{
+                Directory            = $_.Directory
+                ObjectType           = $_.ObjectType
+                Name                 = $_.Name
+                SamAccountName       = $_.SamAccountName
+                DistinguishedName    = $_.DistinguishedName
+                ObjectGUID           = $_.ObjectGUID
+                RecipientTypeDetails = $_.RecipientTypeDetails
+                UserPrincipalName    = $_.UserPrincipalName
+                Mail                 = $_.Mail
+                TargetAddress        = Get-MigString $_ 'TargetAddress'
+                ProxyAddresses       = (@($_.ProxyAddresses) -join ';')
+            }
+        })
+    Write-MigCsv -Rows $csvRows -Path $paths.BackupCsv
+    Write-MigCsv -Rows @($Preflight.Plan) -Path $paths.PlanCsv
+
+    return $paths
+}
+
+function Write-MigCsv {
+    param([AllowEmptyCollection()][object[]]$Rows, [string]$Path)
+
+    if (@($Rows).Count -gt 0) {
+        $Rows | Export-Csv -LiteralPath $Path -NoTypeInformation -Encoding UTF8
+    }
+    else {
+        Set-Content -LiteralPath $Path -Value '' -Encoding UTF8
+    }
+}
+
+# =============================================================================
+# Apply
+# =============================================================================
+
+function Invoke-SmtpMigrationApply {
+    <#
+    .SYNOPSIS
+        Applies the READY rows of a preflight. Requires -Confirmation 'APPLY' (case-sensitive).
+    .DESCRIPTION
+        Each object is re-read and re-checked immediately before it is written, then
+        read back and verified. A failure on one object does not stop the others.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Preflight,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Confirmation,
+        [scriptblock]$OnProgress
+    )
+
+    if ($Confirmation -cne 'APPLY') {
+        throw 'Confirmation must be exactly APPLY (uppercase). No changes were made.'
+    }
+
+    $settings = $Preflight.Settings
+    $directory = $(if ($settings.PSObject.Properties['Directory'] -and $settings.Directory) { [string]$settings.Directory } else { 'AD' })
+    Assert-MigConnected -Directory $directory
+
+    $mode = Get-MigDirectoryMode -Directory $directory
+    $server = Get-MigDirectoryServer -Directory $directory
+    if ($settings.Mode -ne $mode -or $settings.Server -ne $server) {
+        throw "This preflight was made against '$($settings.Server)' ($($settings.Mode)) but the current connection is '$server' ($mode). Run preflight again."
+    }
+
+    $oldDomain = $settings.OldDomain
+    $change = $(if ($settings.PSObject.Properties['Change'] -and $settings.Change) { [string]$settings.Change } else { 'Smtp' })
+
+    $ready = @($Preflight.Plan | Where-Object { $_.Status -eq 'READY' })
+    $results = New-Object System.Collections.Generic.List[object]
+    $index = 0
+
+    foreach ($item in $ready) {
+        $index++
+        Invoke-MigProgress -Callback $OnProgress -Index $index -Total $ready.Count -Text "Updating $($item.SamAccountName)"
+
+        $doUpn = [bool]$settings.UpdateUpn -and -not [string]::IsNullOrWhiteSpace($item.ProposedUPN)
+        $written = $false
+        $addressesDone = $false
+        $upnResult = $(if ($doUpn) { 'Pending' } elseif ($item.ObjectType -eq 'Group') { 'Not applicable' } else { 'Not requested' })
+
+        $newDomain = $(if ($item.PSObject.Properties['TargetDomain'] -and $item.TargetDomain) { [string]$item.TargetDomain } else { [string]$settings.NewDomain })
+
+        try {
+            $obj = Get-MigObject -ObjectGUID $item.ObjectGUID -Directory $directory
+
+            if (@('RoutingAddress', 'TargetAddress', 'ClearTargetAddress') -contains $change) {
+                $upnResult = 'Not requested'
+                $liveProxies = @(Get-MigProxyList -AdObject $obj)
+                $livePrimaries = @(Get-MigPrimarySmtp -ProxyAddresses $liveProxies)
+                $livePrimaryNow = $(if ($livePrimaries.Count -eq 1) { $livePrimaries[0].Substring(5) } else { '' })
+                $liveTarget = Get-MigString $obj 'targetAddress'
+                if ($livePrimaryNow -ine $item.CurrentPrimarySMTP -or $liveTarget -cne [string]$item.CurrentTargetAddress) {
+                    throw "The object changed after preflight (primary '$livePrimaryNow', targetAddress '$liveTarget'). Nothing was written."
+                }
+                if ($change -eq 'ClearTargetAddress' -and -not (Get-MigString $obj 'HomeMDB')) {
+                    throw 'The account no longer has an on-premises mailbox. Nothing was written.'
+                }
+                if ($change -eq 'TargetAddress' -and (Get-MigString $obj 'HomeMDB')) {
+                    throw 'The account now has an on-premises mailbox. Nothing was written.'
+                }
+                $routingAddress = [string]$item.NewAliases
+                if ($routingAddress) {
+                    $routingConflictsNow = @(Get-MigConflicts -Addresses @($routingAddress) -ExcludeObjectGUID $item.ObjectGUID -Directory AD)
+                    if ($routingConflictsNow.Count -gt 0) { throw "Address conflict appeared after preflight: $($routingConflictsNow -join ' | '). Nothing was written." }
+                }
+
+                $written = $true
+                if ($routingAddress -and -not ($liveProxies -icontains "smtp:$routingAddress")) {
+                    Set-MigProxyAndMail -ObjectGUID $item.ObjectGUID -Directory AD -ProxyAddresses @($liveProxies + @("smtp:$routingAddress")) -Mail (Get-MigString $obj 'mail')
+                }
+                if ($change -ne 'RoutingAddress') {
+                    Set-MigTargetAddress -ObjectGUID $item.ObjectGUID -TargetAddress ([string]$item.ProposedTargetAddress)
+                }
+
+                $verifyRouting = Get-MigObject -ObjectGUID $item.ObjectGUID -Directory AD
+                $verifyRoutingProxies = @(Get-MigProxyList -AdObject $verifyRouting)
+                foreach ($original in $liveProxies) {
+                    if (-not ($verifyRoutingProxies -ccontains $original)) { throw "Verification failed: address '$original' is missing." }
+                }
+                if ($routingAddress -and -not ($verifyRoutingProxies -icontains "smtp:$routingAddress")) { throw "Verification failed: routing address '$routingAddress' is missing." }
+                if ($change -ne 'RoutingAddress' -and (Get-MigString $verifyRouting 'targetAddress') -cne [string]$item.ProposedTargetAddress) {
+                    throw "Verification failed: targetAddress is '$(Get-MigString $verifyRouting 'targetAddress')' instead of '$($item.ProposedTargetAddress)'."
+                }
+                $results.Add([pscustomobject]@{
+                        Directory = $directory; ObjectType = $item.ObjectType; Name = $item.Name; SamAccountName = $item.SamAccountName
+                        OldPrimarySMTP = $item.CurrentPrimarySMTP; NewPrimarySMTP = $item.CurrentPrimarySMTP; Mail = Get-MigString $verifyRouting 'mail'
+                        UPN = Get-MigString $verifyRouting 'UserPrincipalName'; UPNResult = $upnResult; TargetAddress = Get-MigString $verifyRouting 'targetAddress'
+                        Result = 'SUCCESS'; PartialChange = 'No'; Error = ''; ObjectGUID = $item.ObjectGUID
+                    })
+                continue
+            }
+
+            if ($change -eq 'UpnOnly') {
+                $upnResult = 'Pending'
+                if ((Get-MigString $obj 'UserPrincipalName') -cne $item.CurrentUPN) {
+                    throw "The object changed after preflight. Sign-in name is now '$(Get-MigString $obj 'UserPrincipalName')', expected '$($item.CurrentUPN)'. Nothing was written."
+                }
+                $upnConflictsNow = @(Get-MigConflicts -Addresses @($item.ProposedUPN) -ExcludeObjectGUID $item.ObjectGUID -Directory $directory)
+                if ($upnConflictsNow.Count -gt 0) { throw "Sign-in name conflict appeared after preflight: $($upnConflictsNow -join ' | '). Nothing was written." }
+                $written = $true
+                Set-MigUpn -ObjectGUID $item.ObjectGUID -UserPrincipalName $item.ProposedUPN -Directory $directory
+                $upnResult = 'Updated'
+                $verifyUpnOnly = Get-MigObject -ObjectGUID $item.ObjectGUID -Directory $directory
+                if ((Get-MigString $verifyUpnOnly 'UserPrincipalName') -ine $item.ProposedUPN) {
+                    throw "Verification failed: sign-in name is '$(Get-MigString $verifyUpnOnly 'UserPrincipalName')' instead of '$($item.ProposedUPN)'."
+                }
+                $results.Add([pscustomobject]@{
+                        Directory = $directory; ObjectType = $item.ObjectType; Name = $item.Name; SamAccountName = $item.SamAccountName
+                        OldPrimarySMTP = $item.CurrentPrimarySMTP; NewPrimarySMTP = $item.CurrentPrimarySMTP; Mail = Get-MigString $verifyUpnOnly 'mail'
+                        UPN = Get-MigString $verifyUpnOnly 'UserPrincipalName'; UPNResult = $upnResult; TargetAddress = Get-MigString $verifyUpnOnly 'targetAddress'; Result = 'SUCCESS'; PartialChange = 'No'; Error = ''; ObjectGUID = $item.ObjectGUID
+                    })
+                continue
+            }
+
+            $proxies = @(Get-MigProxyList -AdObject $obj)
+            $primaries = @(Get-MigPrimarySmtp -ProxyAddresses $proxies)
+            $livePrimary = $(if ($primaries.Count -eq 1) { $primaries[0].Substring(5) } else { '' })
+
+            if ($primaries.Count -ne 1 -or $livePrimary -ine $item.CurrentPrimarySMTP) {
+                throw "The object changed after preflight. Primary is now '$livePrimary', expected '$($item.CurrentPrimarySMTP)'. Nothing was written."
+            }
+
+            $oldAddressesBefore = @(Get-MigDomainAddresses -ProxyAddresses $proxies -Domain $oldDomain)
+            $newAddresses = @(Get-MigNewDomainAddresses -ProxyAddresses $proxies -OldDomain $oldDomain -NewDomain $newDomain -NewPrimary $item.ProposedPrimarySMTP)
+
+            $toCheck = @($newAddresses)
+            if ($doUpn -and ($item.ProposedUPN -ine $item.ProposedPrimarySMTP)) { $toCheck += $item.ProposedUPN }
+            $conflicts = @(Get-MigConflicts -Addresses $toCheck -ExcludeObjectGUID $item.ObjectGUID -Directory $directory)
+            if ($conflicts.Count -gt 0) {
+                throw "Address conflict appeared after preflight: $($conflicts -join ' | '). Nothing was written."
+            }
+
+            $newProxies = @(New-MigProxyAddressSet -ProxyAddresses $proxies -OldPrimary $item.CurrentPrimarySMTP -NewPrimary $item.ProposedPrimarySMTP -OldDomain $oldDomain -NewDomain $newDomain)
+
+            $written = $true    # from here on a failure may leave a partial change
+            Set-MigProxyAndMail -ObjectGUID $item.ObjectGUID -Directory $directory -ProxyAddresses $newProxies -Mail $item.ProposedPrimarySMTP
+            $addressesDone = $true
+
+            if ($doUpn) {
+                if ((Get-MigString $obj 'UserPrincipalName') -ceq $item.ProposedUPN) {
+                    $upnResult = 'Already correct'
+                }
+                else {
+                    Set-MigUpn -ObjectGUID $item.ObjectGUID -UserPrincipalName $item.ProposedUPN -Directory $directory
+                    $upnResult = 'Updated'
+                }
+            }
+
+            # Read back and verify everything.
+            $verify = Get-MigObject -ObjectGUID $item.ObjectGUID -Directory $directory
+            $verifyProxies = @(Get-MigProxyList -AdObject $verify)
+            $verifyPrimaries = @(Get-MigPrimarySmtp -ProxyAddresses $verifyProxies)
+
+            if ($verifyPrimaries.Count -ne 1 -or $verifyPrimaries[0].Substring(5) -ine $item.ProposedPrimarySMTP) {
+                throw "Verification failed: primary is '$($verifyPrimaries -join ', ')' instead of 'SMTP:$($item.ProposedPrimarySMTP)'."
+            }
+            if ((Get-MigString $verify 'mail') -ine $item.ProposedPrimarySMTP) {
+                throw "Verification failed: mail is '$(Get-MigString $verify 'mail')' instead of '$($item.ProposedPrimarySMTP)'."
+            }
+            foreach ($old in $oldAddressesBefore) {
+                if (-not ($verifyProxies -icontains "smtp:$old")) {
+                    throw "Verification failed: original address 'smtp:$old' is missing."
+                }
+            }
+            foreach ($new in $newAddresses) {
+                if (-not ($verifyProxies -icontains "smtp:$new")) {
+                    throw "Verification failed: new-domain address '$new' is missing."
+                }
+            }
+            foreach ($original in $proxies) {
+                if ($original -inotmatch '^smtp:' -and -not ($verifyProxies -ccontains $original)) {
+                    throw "Verification failed: non-SMTP address '$original' is missing."
+                }
+            }
+            if ($doUpn -and (Get-MigString $verify 'UserPrincipalName') -ine $item.ProposedUPN) {
+                throw "Verification failed: UPN is '$(Get-MigString $verify 'UserPrincipalName')' instead of '$($item.ProposedUPN)'."
+            }
+
+            $results.Add([pscustomobject]@{
+                    Directory      = $directory
+                    ObjectType     = $item.ObjectType
+                    Name           = $item.Name
+                    SamAccountName = $item.SamAccountName
+                    OldPrimarySMTP = $item.CurrentPrimarySMTP
+                    NewPrimarySMTP = $item.ProposedPrimarySMTP
+                    Mail           = Get-MigString $verify 'mail'
+                    UPN            = Get-MigString $verify 'UserPrincipalName'
+                    UPNResult      = $upnResult
+                    TargetAddress  = Get-MigString $verify 'targetAddress'
+                    Result         = 'SUCCESS'
+                    PartialChange  = 'No'
+                    Error          = ''
+                    ObjectGUID     = $item.ObjectGUID
+                })
+        }
+        catch {
+            if ($upnResult -eq 'Pending') { $upnResult = 'Not changed' }
+            $results.Add([pscustomobject]@{
+                    Directory      = $directory
+                    ObjectType     = $item.ObjectType
+                    Name           = $item.Name
+                    SamAccountName = $item.SamAccountName
+                    OldPrimarySMTP = $item.CurrentPrimarySMTP
+                    NewPrimarySMTP = $item.ProposedPrimarySMTP
+                    Mail           = ''
+                    UPN            = ''
+                    UPNResult      = $upnResult
+                    TargetAddress  = ''
+                    Result         = 'FAILED'
+                    PartialChange  = $(if ($addressesDone) { 'YES - the addresses changed but a later step failed; roll this object back or finish it by hand' } elseif ($written) { 'POSSIBLY - check it, or roll this object back' } else { 'No' })
+                    Error          = $_.Exception.Message
+                    ObjectGUID     = $item.ObjectGUID
+                })
+        }
+    }
+
+    foreach ($r in $results) { $r }
+}
+
+function Save-SmtpMigrationResults {
+    param([AllowEmptyCollection()][object[]]$Results, [Parameter(Mandatory = $true)][string]$Path)
+    Write-MigCsv -Rows @($Results) -Path $Path
+}
+
+# =============================================================================
+# Rollback
+# =============================================================================
+
+function Get-SmtpMigrationRollbackPlan {
+    <#
+    .SYNOPSIS
+        Compares each object in a PreChange-Backup.json with its current state. Changes nothing.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$BackupPath,
+        [string[]]$ObjectGUID,
+        [scriptblock]$OnProgress
+    )
+
+    if (-not (Test-Path -LiteralPath $BackupPath -PathType Leaf)) {
+        throw "Backup file '$BackupPath' does not exist."
+    }
+
+    $document = Get-Content -LiteralPath $BackupPath -Raw | ConvertFrom-Json
+    if ($null -eq $document -or $null -eq $document.PSObject.Properties['Objects'] -or (Get-MigString $document 'Tool') -ne 'SmtpMigration') {
+        throw "'$BackupPath' is not a PreChange-Backup.json produced by this tool."
+    }
+
+    if ((Get-MigString $document 'Kind') -eq 'MailboxType') {
+        foreach ($r in @(Get-MigMailboxTypeRollbackPlan -Document $document -ObjectGUID $ObjectGUID -OnProgress $OnProgress)) { $r }
+        return
+    }
+    if ((Get-MigString $document 'Kind') -eq 'UpnSuffix') {
+        foreach ($r in @(Get-MigUpnSuffixRollbackPlan -Document $document)) { $r }
+        return
+    }
+
+    $entries = @($document.Objects | Where-Object { $null -ne $_ })
+    if ($ObjectGUID) { $entries = @($entries | Where-Object { $ObjectGUID -contains $_.ObjectGUID }) }
+
+    $directories = @($entries | ForEach-Object { $(if (Get-MigString $_ 'Directory') { Get-MigString $_ 'Directory' } else { 'AD' }) } | Select-Object -Unique)
+    foreach ($d in $directories) { Assert-MigConnected -Directory $d }
+
+    $index = 0
+    foreach ($entry in $entries) {
+        $index++
+        Invoke-MigProgress -Callback $OnProgress -Index $index -Total $entries.Count -Text "Comparing $($entry.SamAccountName)"
+
+        $directory = $(if (Get-MigString $entry 'Directory') { Get-MigString $entry 'Directory' } else { 'AD' })
+        $isGroup = $entry.ObjectType -eq 'Group'
+        $backupProxies = [string[]]@(@($entry.ProxyAddresses) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+        $backupMail = Get-MigString $entry 'Mail'
+        $backupUpn = Get-MigString $entry 'UserPrincipalName'
+        $hasTargetBackup = ($directory -eq 'AD') -and ($null -ne $entry.PSObject.Properties['TargetAddress'])
+        $backupTarget = Get-MigString $entry 'TargetAddress'
+
+        $row = [ordered]@{
+            Directory            = $directory
+            ObjectType           = $entry.ObjectType
+            Name                 = $entry.Name
+            SamAccountName       = $entry.SamAccountName
+            Status               = ''
+            CurrentPrimarySMTP   = ''
+            RestorePrimarySMTP   = (@(Get-MigPrimarySmtp -ProxyAddresses $backupProxies) -join ', ') -replace '^SMTP:', ''
+            AddressesToRemove    = ''
+            AddressesToRestore   = ''
+            CurrentMail          = ''
+            RestoreMail          = $backupMail
+            CurrentUPN           = ''
+            RestoreUPN           = $backupUpn
+            CurrentTargetAddress = ''
+            RestoreTargetAddress = $(if ($hasTargetBackup) { $backupTarget } else { '' })
+            HasTargetBackup      = $hasTargetBackup
+            Kind                 = 'Addresses'
+            Note                 = ''
+            ObjectGUID           = $entry.ObjectGUID
+            BackupProxyAddresses = $backupProxies
+        }
+
+        try {
+            $obj = Get-MigObject -ObjectGUID $entry.ObjectGUID -Directory $directory
+        }
+        catch {
+            $row.Status = 'NOT FOUND'
+            $row.Note = $_.Exception.Message
+            [pscustomobject]$row
+            continue
+        }
+
+        $current = @(Get-MigProxyList -AdObject $obj)
+        $compareCurrent = $current
+        $compareBackup = $backupProxies
+        if ($directory -eq 'EXO') {
+            # Exchange Online manages SPO:/SIP:/X500: itself; only SMTP addresses are restored.
+            $compareCurrent = @($current | Where-Object { $_ -imatch '^smtp:' })
+            $compareBackup = @($backupProxies | Where-Object { $_ -imatch '^smtp:' })
+        }
+
+        $currentMail = Get-MigString $obj 'mail'
+        $currentUpn = $(if ($isGroup) { '' } else { Get-MigString $obj 'UserPrincipalName' })
+
+        $toRemove = @($compareCurrent | Where-Object { $compareBackup -cnotcontains $_ })
+        $toRestore = @($compareBackup | Where-Object { $compareCurrent -cnotcontains $_ })
+
+        $row.CurrentPrimarySMTP = (@(Get-MigPrimarySmtp -ProxyAddresses $current) -join ', ') -replace '^SMTP:', ''
+        $row.AddressesToRemove = $toRemove -join '; '
+        $row.AddressesToRestore = $toRestore -join '; '
+        $row.CurrentMail = $currentMail
+        $row.CurrentUPN = $currentUpn
+
+        $upnDiffers = (-not $isGroup) -and $backupUpn -and ($currentUpn -cne $backupUpn)
+        $mailDiffers = $(if ($directory -eq 'EXO') { $currentMail -ine $backupMail } else { $currentMail -cne $backupMail })
+        $currentTarget = $(if ($directory -eq 'AD') { Get-MigString $obj 'targetAddress' } else { '' })
+        $row.CurrentTargetAddress = $currentTarget
+        $targetDiffers = $hasTargetBackup -and ($currentTarget -cne $backupTarget)
+        $differs = ($toRemove.Count -gt 0) -or ($toRestore.Count -gt 0) -or $mailDiffers -or $upnDiffers -or $targetDiffers
+
+        $row.Status = $(if ($differs) { 'RESTORE' } else { 'UNCHANGED' })
+
+        $notes = New-Object System.Collections.Generic.List[string]
+        $unexpected = @($toRemove | Where-Object { $_ -inotmatch '^smtp:' })
+        if ($unexpected.Count -gt 0) { $notes.Add("Non-SMTP addresses added since the backup will be removed: $($unexpected -join '; ')") }
+        if ($upnDiffers) {
+            $upnOwners = @(Get-MigConflicts -Addresses @($backupUpn) -ExcludeObjectGUID $entry.ObjectGUID -Directory $directory)
+            if ($upnOwners.Count -gt 0) {
+                $row.Status = 'BLOCKED'
+                $notes.Add("The original UPN is now used elsewhere: $($upnOwners -join ' | ')")
+            }
+        }
+        $row.Note = $notes -join ' '
+
+        [pscustomobject]$row
+    }
+}
+
+function Invoke-SmtpMigrationRollback {
+    <#
+    .SYNOPSIS
+        Restores addresses, mail and UPN from a rollback plan. Requires -Confirmation 'ROLLBACK'.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][object[]]$RollbackPlan,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Confirmation,
+        [scriptblock]$OnProgress
+    )
+
+    if ($Confirmation -cne 'ROLLBACK') {
+        throw 'Confirmation must be exactly ROLLBACK (uppercase). No changes were made.'
+    }
+
+    $items = @($RollbackPlan | Where-Object { $_.Status -eq 'RESTORE' })
+    $index = 0
+
+    foreach ($item in $items) {
+        $index++
+        Invoke-MigProgress -Callback $OnProgress -Index $index -Total $items.Count -Text "Restoring $($item.SamAccountName)"
+
+        $directory = $(if ($item.Directory) { [string]$item.Directory } else { 'AD' })
+        $isGroup = $item.ObjectType -eq 'Group'
+
+        if ((Get-MigString $item 'Kind') -eq 'UpnSuffix') {
+            try {
+                Invoke-MigUpnSuffixRollbackItem -Item $item
+                [pscustomobject]@{ Directory = 'AD'; ObjectType = 'UpnSuffix'; Name = $item.Name; SamAccountName = $item.SamAccountName; Result = 'RESTORED'; Error = ''; ObjectGUID = $item.ObjectGUID }
+            }
+            catch {
+                [pscustomobject]@{ Directory = 'AD'; ObjectType = 'UpnSuffix'; Name = $item.Name; SamAccountName = $item.SamAccountName; Result = 'FAILED'; Error = $_.Exception.Message; ObjectGUID = $item.ObjectGUID }
+            }
+            continue
+        }
+
+        if ((Get-MigString $item 'Kind') -eq 'MailboxType') {
+            try {
+                Invoke-MigMailboxTypeRollbackItem -Item $item
+                [pscustomobject]@{ Directory = $directory; ObjectType = $item.ObjectType; Name = $item.Name; SamAccountName = $item.SamAccountName; Result = 'RESTORED'; Error = ''; ObjectGUID = $item.ObjectGUID }
+            }
+            catch {
+                [pscustomobject]@{ Directory = $directory; ObjectType = $item.ObjectType; Name = $item.Name; SamAccountName = $item.SamAccountName; Result = 'FAILED'; Error = $_.Exception.Message; ObjectGUID = $item.ObjectGUID }
+            }
+            continue
+        }
+
+        try {
+            Assert-MigConnected -Directory $directory
+            $proxies = [string[]]@($item.BackupProxyAddresses)
+            Set-MigProxyAndMail -ObjectGUID $item.ObjectGUID -Directory $directory -ProxyAddresses $proxies -Mail $item.RestoreMail
+
+            if (-not $isGroup -and $item.RestoreUPN -and ($item.CurrentUPN -cne $item.RestoreUPN)) {
+                Set-MigUpn -ObjectGUID $item.ObjectGUID -UserPrincipalName $item.RestoreUPN -Directory $directory
+            }
+
+            $restoreTarget = [bool](Get-MigProp $item 'HasTargetBackup') -and ((Get-MigString $item 'CurrentTargetAddress') -cne (Get-MigString $item 'RestoreTargetAddress'))
+            if ($restoreTarget) {
+                Set-MigTargetAddress -ObjectGUID $item.ObjectGUID -TargetAddress (Get-MigString $item 'RestoreTargetAddress')
+            }
+
+            $verify = Get-MigObject -ObjectGUID $item.ObjectGUID -Directory $directory
+            $after = @(Get-MigProxyList -AdObject $verify)
+            $expected = $proxies
+            if ($directory -eq 'EXO') {
+                $after = @($after | Where-Object { $_ -imatch '^smtp:' })
+                $expected = @($proxies | Where-Object { $_ -imatch '^smtp:' })
+            }
+            $missing = @($expected | Where-Object { $after -cnotcontains $_ })
+            $extra = @($after | Where-Object { $expected -cnotcontains $_ })
+            if ($missing.Count -gt 0 -or $extra.Count -gt 0) {
+                throw "Verification failed: addresses do not match the backup (missing: $($missing -join '; '); extra: $($extra -join '; '))."
+            }
+            if ((Get-MigString $verify 'mail') -ine [string]$item.RestoreMail) {
+                throw "Verification failed: mail is '$(Get-MigString $verify 'mail')'."
+            }
+            if ($restoreTarget -and (Get-MigString $verify 'targetAddress') -cne (Get-MigString $item 'RestoreTargetAddress')) {
+                throw "Verification failed: targetAddress is '$(Get-MigString $verify 'targetAddress')'."
+            }
+
+            [pscustomobject]@{ Directory = $directory; ObjectType = $item.ObjectType; Name = $item.Name; SamAccountName = $item.SamAccountName; Result = 'RESTORED'; Error = ''; ObjectGUID = $item.ObjectGUID }
+        }
+        catch {
+            [pscustomobject]@{ Directory = $directory; ObjectType = $item.ObjectType; Name = $item.Name; SamAccountName = $item.SamAccountName; Result = 'FAILED'; Error = $_.Exception.Message; ObjectGUID = $item.ObjectGUID }
+        }
+    }
+}
+
+# =============================================================================
+# Pilot / batch helpers, user notices, delta sync
+# =============================================================================
+
+function Set-SmtpMigrationPlanInclusion {
+    <#
+    .SYNOPSIS
+        Excludes READY rows from (or re-includes EXCLUDED rows into) a preflight plan, for pilots and batches.
+        Rows excluded by the input list (Migrate=No) or that were never READY are not affected.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Preflight,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$ObjectGUID,
+        [Parameter(Mandatory = $true)][bool]$Include
+    )
+
+    $changed = 0
+    foreach ($item in @($Preflight.Plan)) {
+        if (-not $item.ObjectGUID -or -not ($ObjectGUID -contains $item.ObjectGUID)) { continue }
+        if (-not $Include -and $item.Status -eq 'READY') {
+            $item.Status = 'EXCLUDED'
+            $item.Reason = 'Excluded by the operator for this run.'
+            $changed++
+        }
+        elseif ($Include -and $item.Status -eq 'EXCLUDED' -and $item.Reason -eq 'Excluded by the operator for this run.') {
+            $item.Status = 'READY'
+            $item.Reason = ''
+            $changed++
+        }
+    }
+    return $changed
+}
+
+function Limit-SmtpMigrationPlan {
+    <#
+    .SYNOPSIS
+        Keeps only the first N READY rows (a pilot or one batch); the rest become EXCLUDED.
+    #>
+    param([Parameter(Mandatory = $true)]$Preflight, [Parameter(Mandatory = $true)][int]$First)
+
+    $ready = @($Preflight.Plan | Where-Object { $_.Status -eq 'READY' })
+    $exclude = @($ready | Select-Object -Skip $First | ForEach-Object { $_.ObjectGUID })
+    return (Set-SmtpMigrationPlanInclusion -Preflight $Preflight -ObjectGUID $exclude -Include $false)
+}
+
+function Export-SmtpMigrationBatches {
+    <#
+    .SYNOPSIS
+        Splits the READY rows into numbered CSV files (Batch-01.csv, ...) that can be loaded later as input.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]$Preflight,
+        [Parameter(Mandatory = $true)][ValidateRange(1, 100000)][int]$BatchSize,
+        [Parameter(Mandatory = $true)][string]$OutputFolder
+    )
+
+    $ready = @($Preflight.Plan | Where-Object { $_.Status -eq 'READY' })
+    if ($ready.Count -eq 0) { return }
+    if (-not (Test-Path -LiteralPath $OutputFolder)) { New-Item -ItemType Directory -Path $OutputFolder -Force | Out-Null }
+
+    $batchNumber = 0
+    for ($i = 0; $i -lt $ready.Count; $i += $BatchSize) {
+        $batchNumber++
+        $slice = @($ready[$i..([Math]::Min($i + $BatchSize, $ready.Count) - 1)])
+        $path = Join-Path $OutputFolder ('Batch-{0:D2}.csv' -f $batchNumber)
+        $slice | ForEach-Object {
+            [pscustomobject]@{ EmailAddress = $_.CurrentPrimarySMTP; Name = $_.Name; ObjectType = $_.ObjectType; NewPrimary = $_.ProposedPrimarySMTP; Directory = $_.Directory }
+        } | Export-Csv -LiteralPath $path -NoTypeInformation -Encoding UTF8
+        $path
+    }
+}
+
+function Export-SmtpMigrationUserNotice {
+    <#
+    .SYNOPSIS
+        Writes a CSV (for mail merge) and a plain-text notice template describing each person's change.
+    .PARAMETER Rows
+        Preflight plan rows (READY = upcoming change) or apply results (SUCCESS = completed change).
+    #>
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][object[]]$Rows,
+        [Parameter(Mandatory = $true)][string]$OutputFolder,
+        [string]$ChangeDate
+    )
+
+    if (-not (Test-Path -LiteralPath $OutputFolder)) { New-Item -ItemType Directory -Path $OutputFolder -Force | Out-Null }
+
+    $list = @($Rows | Where-Object { ($_.PSObject.Properties['Status'] -and $_.Status -eq 'READY') -or ($_.PSObject.Properties['Result'] -and $_.Result -eq 'SUCCESS') } | ForEach-Object {
+            $old = $(if ($_.PSObject.Properties['CurrentPrimarySMTP']) { $_.CurrentPrimarySMTP } else { $_.OldPrimarySMTP })
+            $new = $(if ($_.PSObject.Properties['ProposedPrimarySMTP']) { $_.ProposedPrimarySMTP } else { $_.NewPrimarySMTP })
+            $upnNote = ''
+            if ($_.PSObject.Properties['ProposedUPN'] -and $_.ProposedUPN) { $upnNote = "Your sign-in name changes to $($_.ProposedUPN)." }
+            elseif ($_.PSObject.Properties['UPNResult'] -and $_.UPNResult -eq 'Updated') { $upnNote = "Your sign-in name is now $($_.UPN)." }
+            [pscustomobject]@{
+                Name           = $_.Name
+                Type           = $_.ObjectType
+                CurrentAddress = $old
+                NewAddress     = $new
+                OldStillWorks  = 'Yes - mail sent to the old address is still delivered'
+                SignInChange   = $(if ($upnNote) { $upnNote } else { 'No change - sign in exactly as before' })
+                ChangeDate     = $ChangeDate
+            }
+        })
+
+    $csv = Join-Path $OutputFolder 'User-Notice-List.csv'
+    Write-MigCsv -Rows $list -Path $csv
+
+    $when = $(if ($ChangeDate) { "on $ChangeDate" } else { 'soon' })
+    $template = @"
+Subject: Your email address is changing $when
+
+Hello {Name},
+
+Your email address is changing from {CurrentAddress} to {NewAddress} $when.
+
+What this means for you:
+  * Email sent to your old address will still reach you. Nothing is lost.
+  * Replies and new messages you send will show your new address.
+  * {SignInChange}
+  * Please update your email signature and business cards, and give your new
+    address to outside contacts and any websites or vendors you use for work.
+  * Phones and tablets usually update on their own. If mail stops syncing,
+    remove and re-add the account, or contact the help desk.
+
+If you have questions, contact the IT help desk.
+
+(Merge fields above come from User-Notice-List.csv.)
+"@
+    $txt = Join-Path $OutputFolder 'User-Notice-Template.txt'
+    Set-Content -LiteralPath $txt -Value $template -Encoding UTF8
+
+    return [pscustomobject]@{ ListCsv = $csv; Template = $txt; Count = $list.Count }
+}
+
+function Invoke-SmtpMigrationDeltaSync {
+    <#
+    .SYNOPSIS
+        Starts an Entra Connect delta sync, locally or on the named sync server (needs PowerShell remoting there).
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$SyncServer,
+        [System.Management.Automation.PSCredential]$Credential
+    )
+
+    $local = [string]::IsNullOrWhiteSpace($SyncServer) -or
+             $SyncServer -ieq $env:COMPUTERNAME -or
+             $SyncServer -ieq 'localhost' -or
+             ($SyncServer -split '\.')[0] -ieq $env:COMPUTERNAME
+
+    $script = {
+        Import-Module ADSync -ErrorAction Stop
+        $r = Start-ADSyncSyncCycle -PolicyType Delta -ErrorAction Stop
+        [string]$r.Result
+    }
+
+    if ($local) {
+        if (-not (Get-Module -ListAvailable -Name ADSync)) {
+            throw 'Entra Connect (ADSync) is not installed on this computer. Enter the name of your Entra Connect sync server.'
+        }
+        $result = & $script
+    }
+    else {
+        $splat = @{ ComputerName = $SyncServer.Trim(); ScriptBlock = $script; ErrorAction = 'Stop' }
+        if ($Credential) { $splat['Credential'] = $Credential }
+        try { $result = Invoke-Command @splat }
+        catch { throw "Could not start a sync on '$SyncServer': $($_.Exception.Message) (PowerShell remoting must be enabled on that server and your account must be an administrator there.)" }
+    }
+
+    return [pscustomobject]@{ Server = $(if ($local) { $env:COMPUTERNAME } else { $SyncServer }); Result = [string]$result }
+}
+
+Export-ModuleMember -Function @(
+    'ConvertTo-SmtpMigrationDomain',
+    'Connect-SmtpMigrationDirectory',
+    'Connect-SmtpMigrationExchangeOnline',
+    'Disconnect-SmtpMigrationExchangeOnline',
+    'Get-SmtpMigrationCloudPrerequisites',
+    'Install-SmtpMigrationExchangeModule',
+    'Connect-SmtpMigrationFakeDirectory',
+    'Connect-SmtpMigrationFakeCloud',
+    'Get-SmtpMigrationConnection',
+    'New-SmtpMigrationFakeObject',
+    'Add-SmtpMigrationFakeObject',
+    'Get-SmtpMigrationFakeObject',
+    'Set-SmtpMigrationFakeFailure',
+    'Set-SmtpMigrationFakeObjectValue',
+    'Find-SmtpMigrationCandidates',
+    'Import-SmtpMigrationTargets',
+    'Resolve-SmtpMigrationTarget',
+    'Invoke-SmtpMigrationPreflight',
+    'Get-SmtpMigrationSummary',
+    'New-SmtpMigrationOutputFolder',
+    'Save-SmtpMigrationPreflight',
+    'Invoke-SmtpMigrationApply',
+    'Save-SmtpMigrationResults',
+    'Get-SmtpMigrationRollbackPlan',
+    'Invoke-SmtpMigrationRollback',
+    'Set-SmtpMigrationPlanInclusion',
+    'Limit-SmtpMigrationPlan',
+    'Export-SmtpMigrationBatches',
+    'Export-SmtpMigrationUserNotice',
+    'Invoke-SmtpMigrationDeltaSync',
+    'Connect-SmtpMigrationExchangeServer',
+    'Disconnect-SmtpMigrationExchangeServer',
+    'Get-SmtpMigrationExchangeServerConnection',
+    'Get-SmtpMigrationAdMailReport',
+    'Get-SmtpMigrationAdGroupMemberReport',
+    'Find-SmtpMigrationAccountsByName',
+    'Get-SmtpMigrationMailboxReport',
+    'Get-SmtpMigrationGroupReport',
+    'Get-SmtpMigrationDelegationReport',
+    'Get-SmtpMigrationEnvironmentReport',
+    'Get-SmtpMigrationSyncStatusReport',
+    'Get-SmtpMigrationMailboxMoveReport',
+    'Export-SmtpMigrationReport',
+    'Get-SmtpMigrationMailboxTypePlan',
+    'Invoke-SmtpMigrationMailboxTypeChange',
+    'Get-SmtpMigrationMovesNeedingApproval',
+    'Approve-SmtpMigrationSkippedItems',
+    'Get-SmtpMigrationOrganizationalUnits',
+    'Find-SmtpMigrationGroups',
+    'Get-SmtpMigrationDomainInfo',
+    'Test-SmtpMigrationUpnSuffixWritable',
+    'Add-SmtpMigrationUpnSuffix',
+    # Pure helpers exported for testing and scripting
+    'New-MigProxyAddressSet',
+    'Get-MigNewDomainAddresses',
+    'Get-MigDomainAddresses',
+    'Get-MigPrimarySmtp',
+    'Get-MigProposedUpn',
+    'Get-MigLdapFilter',
+    'Test-MigUpnSuffixText',
+    'Get-MigOuSortKey',
+    'Get-MigRoutingProposal',
+    'Get-MigNameLookupFilter',
+    'ConvertTo-MigSizeMB',
+    'ConvertFrom-MigLargeInteger',
+    'Split-MigAddress'
+)
