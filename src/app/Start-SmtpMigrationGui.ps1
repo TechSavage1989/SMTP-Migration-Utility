@@ -81,6 +81,25 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
 . (Join-Path $PSScriptRoot 'HelpGuide.ps1')
 . (Join-Path $PSScriptRoot 'GuiExtras.ps1')
 
+# The app runs inside powershell.exe, so without its own identity Windows shows the PowerShell
+# icon on the taskbar and groups the window with other PowerShell windows. An explicit
+# AppUserModelID (set before the first window exists) makes the taskbar treat this as its own
+# app and use the window's icon.
+$script:AppUserModelId = 'TechSavage.SmtpMigrationUtility'
+$script:AppUserModelIdSet = $false
+try {
+    if (-not ('SmtpMigrationUtility.Shell' -as [type])) {
+        Add-Type -Namespace SmtpMigrationUtility -Name Shell -MemberDefinition @"
+[System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+[System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern int GetCurrentProcessExplicitAppUserModelID(out System.IntPtr appId);
+"@
+    }
+    $script:AppUserModelIdSet = ([SmtpMigrationUtility.Shell]::SetCurrentProcessExplicitAppUserModelID($script:AppUserModelId) -eq 0)
+}
+catch { }
+
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -2130,6 +2149,15 @@ function Invoke-SmokeAndScreenshots {
         $missing = @($script:XamlNames | Where-Object { $null -eq $ui[$_] })
         if ($missing.Count) { $ok = $false; $log.Add("Missing controls: $($missing -join ', ')") }
         if ($null -eq $window.Icon) { $ok = $false; $log.Add('The window has no icon.') } else { $log.Add("Window icon: $($window.Icon.PixelWidth) px") }
+        # Taskbar identity: the process must carry the app's own ID, not PowerShell's.
+        $idNow = ''
+        try {
+            $ptr = [IntPtr]::Zero
+            if ([SmtpMigrationUtility.Shell]::GetCurrentProcessExplicitAppUserModelID([ref]$ptr) -eq 0) { $idNow = [System.Runtime.InteropServices.Marshal]::PtrToStringUni($ptr); [System.Runtime.InteropServices.Marshal]::FreeCoTaskMem($ptr) }
+        }
+        catch { $log.Add("Taskbar identity check failed: $($_.Exception.Message)") }
+        $log.Add("Taskbar identity: '$idNow' (set: $script:AppUserModelIdSet)")
+        if ($idNow -ne $script:AppUserModelId) { $ok = $false; $log.Add('The taskbar identity was not set, so the taskbar would show the PowerShell icon.') }
         # The demo directory: run a real check so the screenshots show real output.
         $ui.DemoModeBox.IsChecked = $true
         Set-DemoMode $true

@@ -4,7 +4,7 @@ Current state for whoever continues this app. Read [AGENTS.md](AGENTS.md) first.
 
 ## Current version
 
-- `VERSION`: **1.1.0** (this pull request). Published so far, both signed, 2026-12-03: [1.0.0](https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/v1.0.0) and [1.0.1](https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/v1.0.1).
+- `VERSION`: **1.1.1**. Published, all signed, 2026-12-03: [1.0.0](https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/v1.0.0), [1.0.1](https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/v1.0.1) and [1.1.0](https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/v1.1.0) (release run 47112695469 at 64c479c, asset SHA-256 `7f5ae49a...a6e6` matches the published digest).
 - Repository: https://github.com/TechSavage1989/SMTP-Migration-Utility (public; source and releases in the same repository).
 - Update feed: GitHub `releases/latest` of that repository, asset `SmtpMigrationUtility.exe` plus `SmtpMigrationUtility.exe.sha256`.
 - The PowerShell module inside is `SmtpMigration` 3.1.0 (the earlier folder-based v3 tool, now embedded).
