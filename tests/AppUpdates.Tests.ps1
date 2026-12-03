@@ -141,7 +141,63 @@ Describe 'When to check' {
     }
 }
 
+Describe 'Window position' {
+    BeforeAll {
+        $script:one = @(@{ Left = 0; Top = 0; Width = 1920; Height = 1040 })
+        $script:two = @(@{ Left = 0; Top = 0; Width = 1920; Height = 1040 }, @{ Left = 1920; Top = 0; Width = 2560; Height = 1400 })
+    }
+
+    It 'opens where it was, on the same monitor' {
+        $p = Get-AppWindowPlacement -Saved @{ Left = '2100'; Top = '120'; Width = '1400'; Height = '900'; State = 'Normal' } -Screens $two
+        $p.Left | Should -Be 2100; $p.Top | Should -Be 120; $p.Width | Should -Be 1400; $p.Height | Should -Be 900
+        $p.Maximized | Should -BeFalse; $p.Moved | Should -BeFalse
+    }
+
+    It 'remembers maximized' {
+        (Get-AppWindowPlacement -Saved @{ Left = '2100'; Top = '120'; Width = '1400'; Height = '900'; State = 'Maximized' } -Screens $two).Maximized | Should -BeTrue
+    }
+
+    It 'comes back on screen when its monitor is gone' {
+        $p = Get-AppWindowPlacement -Saved @{ Left = '2100'; Top = '120'; Width = '1400'; Height = '900'; State = 'Normal' } -Screens $one
+        $p.Moved | Should -BeTrue
+        $p.Left | Should -BeGreaterOrEqual 0; ($p.Left + $p.Width) | Should -BeLessOrEqual 1920
+        $p.Top | Should -BeGreaterOrEqual 0; ($p.Top + $p.Height) | Should -BeLessOrEqual 1040
+    }
+
+    It 'shrinks to fit a smaller screen and never goes below the minimum that fits' {
+        $p = Get-AppWindowPlacement -Saved @{ Left = '100'; Top = '100'; Width = '3000'; Height = '2000'; State = 'Normal' } -Screens $one
+        $p.Width | Should -Be 1920; $p.Height | Should -Be 1040; $p.Left | Should -Be 0; $p.Top | Should -Be 0
+        (Get-AppWindowPlacement -Saved @{ Left = '100'; Top = '100'; Width = '200'; Height = '150'; State = 'Normal' } -Screens $one).Width | Should -Be 760
+    }
+
+    It 'uses the default when nothing usable was saved' {
+        Get-AppWindowPlacement -Saved @{} -Screens $one | Should -BeNullOrEmpty
+        Get-AppWindowPlacement -Saved @{ Left = 'x'; Top = '1'; Width = '900'; Height = '700' } -Screens $one | Should -BeNullOrEmpty
+        Get-AppWindowPlacement -Saved @{ Left = '1'; Top = '1'; Width = 'NaN'; Height = '700' } -Screens $one | Should -BeNullOrEmpty
+        Get-AppWindowPlacement -Saved @{ Left = '1'; Top = '1'; Width = '900'; Height = '700' } -Screens @() | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Settings' {
+    It 'keeps the window position and settings written by a newer version' {
+        $dir = Join-Path $TestDrive 'merge'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $dir 'settings.json'), '{ "Theme": "Dark", "FutureSetting": "keep me", "FutureGroup": { "A": "1" } }')
+        $s = Get-AppSettings -DataRoot $dir
+        $s.Theme | Should -Be 'Dark'
+        $s.Window = @{ Left = '10'; Top = '20'; Width = '1000'; Height = '700'; State = 'Maximized' }
+        $s.Theme = 'Light'
+        Save-AppSettings -DataRoot $dir -Settings $s
+        $json = [IO.File]::ReadAllText((Join-Path $dir 'settings.json')) | ConvertFrom-Json
+        $json.FutureSetting | Should -Be 'keep me'
+        $json.FutureGroup.A | Should -Be '1'
+        $json.Theme | Should -Be 'Light'
+        $back = Get-AppSettings -DataRoot $dir
+        $back.Window.State | Should -Be 'Maximized'
+        $back.Window.Width | Should -Be '1000'
+        $back.SettingsVersion | Should -Be '2'
+    }
+
     It 'round-trips and survives a damaged file' {
         $dir = Join-Path $TestDrive 'data'
         $s = Get-AppDefaultSettings

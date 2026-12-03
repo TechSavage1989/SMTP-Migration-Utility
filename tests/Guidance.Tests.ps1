@@ -236,9 +236,47 @@ Describe 'User notice' {
         $eml = [IO.File]::ReadAllText($emls[0].FullName)
         $eml | Should -Match '(?m)^X-Unsent: 1'
         $eml | Should -Match '(?m)^To: \S+@old\.example\.com'
-        $body = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((($eml -split "`r`n`r`n", 2)[1] -replace '\s', '')))
+        # Each .eml is a designed HTML notice with a plain-text version.
+        $eml | Should -Match '(?m)^Content-Type: multipart/alternative; boundary="(=_SmtpMigrationNotice_[0-9a-f]+)"'
+        $edge = [regex]::Match($eml, 'boundary="([^"]+)"').Groups[1].Value
+        $parts = @($eml -split [regex]::Escape("--$edge") | Where-Object { $_ -match 'Content-Type: text/' })
+        $parts.Count | Should -Be 2
+        $parts[0] | Should -Match 'Content-Type: text/plain; charset=utf-8'
+        $parts[1] | Should -Match 'Content-Type: text/html; charset=utf-8'
+        $body = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(((($parts[0] -split "`r`n`r`n", 2)[1]) -replace '\s', '')))
         $body | Should -Match 'Monday 14 December'
         $body | Should -Not -Match '\{'
+        $html = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(((($parts[1] -split "`r`n`r`n", 2)[1]) -replace '\s|-+$', '')))
+        $html | Should -Match '^<!DOCTYPE html>'
+        $html | Should -Match 'Monday 14 December'
+        $html | Should -Match 'Example Org'
+        $html | Should -Not -Match '\{\{|\{Name\}'
+        @(Get-ChildItem -LiteralPath $n.Folder -Filter *.html).Count | Should -Be $ready.Count
+    }
+
+    It 'designs the notice as an HTML email and escapes every value' {
+        $person = [pscustomobject]@{ Name = 'Pat <b>O''Neil</b> & Co'; CurrentAddress = 'pat@old.example.com'; NewAddress = 'pat@new.example.com'; SignInChange = 'Your sign-in name does not change. Sign in exactly as before.' }
+        $n = Get-SmtpMigrationUserNoticeText -Person $person -ChangeDate 'Monday 14 December <script>' -Organization 'Example {{Help}} Org' -Contact 'the help desk at helpdesk@example.com'
+        $n.Html | Should -Match 'Hello Pat &lt;b&gt;O''Neil&lt;/b&gt; &amp; Co,'
+        $n.Html | Should -Not -Match '<script>|<b>O'
+        $n.Html | Should -Match 'Monday 14 December &lt;script&gt;'
+        $n.Html.Contains('Example {{Help}} Org') | Should -BeTrue
+        $n.Html.Contains('pat@old.example.com') | Should -BeTrue
+        $n.Html.Contains('pat@new.example.com') | Should -BeTrue
+        $n.Html | Should -Match 'Contact the help desk at helpdesk@example\.com\.'
+        $n.Html | Should -Not -Match '<(script|img|link|style)\b'
+        $n.Body | Should -Match 'Hello Pat <b>O''Neil</b> & Co,'
+        (Get-SmtpMigrationUserNoticeText).Html | Should -Match 'When:</span> Soon'
+    }
+
+    It 'words the date from a calendar date, a time and a note' {
+        $d = [datetime]'2026-12-14T18:00:00'
+        $day = $d.ToString('dddd d MMMM yyyy')
+        Format-SmtpMigrationNoticeDate -Date $d | Should -Be $day
+        Format-SmtpMigrationNoticeDate -Date $d -IncludeTime | Should -Be "$day at $($d.ToString('t'))"
+        Format-SmtpMigrationNoticeDate -Date $d -IncludeTime -Note ' after hours ' | Should -Be "$day at $($d.ToString('t')), after hours"
+        Format-SmtpMigrationNoticeDate -Note 'next week' | Should -Be 'next week'
+        Format-SmtpMigrationNoticeDate | Should -Be ''
     }
 
     It 'says so in a real sentence when the sign-in name does not change' {
@@ -296,7 +334,7 @@ Describe 'Sending notices' {
         @($r | Where-Object { $_.Result -ne 'DEMO' }).Count | Should -Be 0
         $sent = @(Get-SmtpMigrationFakeSentMail)
         $sent.Count | Should -Be $ready.Count
-        foreach ($m in $sent) { $m.Body | Should -Not -Match '\{'; $m.Body | Should -Match 'Monday 14 December' }
+        foreach ($m in $sent) { $m.Body | Should -Not -Match '\{'; $m.Body | Should -Match 'Monday 14 December'; $m.Html | Should -Match '^<!DOCTYPE html>'; $m.Html | Should -Match 'Monday 14 December' }
         @($sent | ForEach-Object { $_.To } | Sort-Object -Unique).Count | Should -Be $ready.Count
         @(Get-SmtpMigrationNoticeSendLog -LogPath $log).Count | Should -Be $ready.Count
     }

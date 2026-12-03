@@ -1655,7 +1655,118 @@ function Get-SmtpMigrationUserNoticeText {
         "If you have questions, contact $help."
     )
     if ($Organization) { $lines += @('', $Organization) }
-    return [pscustomobject]@{ To = $old; Subject = "Your email address is changing $when"; Body = ($lines -join "`r`n") }
+    $html = Get-MigNoticeHtml -Name $name -Old $old -New $new -SignIn $signIn -ChangeDate $ChangeDate -Organization $Organization -Help $help
+    return [pscustomobject]@{ To = $old; Subject = "Your email address is changing $when"; Body = ($lines -join "`r`n"); Html = $html }
+}
+
+function Format-SmtpMigrationNoticeDate {
+    <#
+    .SYNOPSIS
+        The wording for "when the change happens" from a chosen date, an optional time and an
+        optional note, for example "Monday 14 December 2026 at 6:00 PM, after hours".
+    #>
+    param($Date, [switch]$IncludeTime, [string]$Note)
+    $text = ''
+    if ($null -ne $Date -and "$Date" -ne '') {
+        $d = [datetime]$Date
+        $text = $d.ToString('dddd d MMMM yyyy')
+        if ($IncludeTime) { $text = "$text at $($d.ToString('t'))" }
+    }
+    $extra = ([string]$Note).Trim()
+    if ($text -and $extra) { return "$text, $extra" }
+    if ($extra) { return $extra }
+    return $text
+}
+
+function Get-MigNoticeHtml {
+    # The notice as an HTML email: tables and inline styles only, so it looks the same in
+    # Outlook (desktop and web) and on phones. Every value is escaped.
+    param([string]$Name, [string]$Old, [string]$New, [string]$SignIn, [string]$ChangeDate, [string]$Organization, [string]$Help)
+    $template = @'
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your email address is changing</title>
+</head>
+<body style="margin:0;padding:0;background-color:#eef1f6;">
+<div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:#eef1f6;">Your new address is {{New}}. Mail sent to your old address still reaches you.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#eef1f6;">
+<tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:100%;background-color:#ffffff;border:1px solid #d9dee7;">
+<tr><td bgcolor="#14213d" style="background-color:#14213d;padding:22px 28px;font-family:'Segoe UI',Arial,sans-serif;">
+<div style="font-size:12px;line-height:16px;letter-spacing:1px;text-transform:uppercase;color:#7fd6c8;font-weight:bold;">{{Header}}</div>
+<div style="font-size:22px;line-height:28px;color:#ffffff;font-weight:bold;padding-top:4px;">Your email address is changing</div>
+</td></tr>
+<tr><td style="padding:26px 28px 6px 28px;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;line-height:22px;color:#1b2330;">
+<!--TEST-->
+<p style="margin:0 0 12px 0;">Hello {{Name}},</p>
+<p style="margin:0 0 18px 0;">Your email address is changing {{When}}. Here is what changes and what stays the same.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+<tr><td style="padding:12px 16px;background-color:#f3f5f9;border:1px solid #d9dee7;font-family:'Segoe UI',Arial,sans-serif;">
+<div style="font-size:11px;line-height:15px;letter-spacing:1px;text-transform:uppercase;color:#5b6577;font-weight:bold;">Current address</div>
+<div style="font-size:16px;line-height:22px;color:#5b6577;word-break:break-all;">{{Old}}</div>
+</td></tr>
+<tr><td align="center" style="padding:4px 0;font-family:'Segoe UI',Arial,sans-serif;font-size:20px;line-height:22px;color:#0f8a7a;font-weight:bold;">&#8595;</td></tr>
+<tr><td style="padding:12px 16px;background-color:#e6f6f3;border:1px solid #0f8a7a;font-family:'Segoe UI',Arial,sans-serif;">
+<div style="font-size:11px;line-height:15px;letter-spacing:1px;text-transform:uppercase;color:#0b6b5f;font-weight:bold;">New address</div>
+<div style="font-size:18px;line-height:24px;color:#14213d;font-weight:bold;word-break:break-all;">{{New}}</div>
+</td></tr>
+</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:16px;">
+<tr><td width="4" bgcolor="#2f6fed" style="width:4px;background-color:#2f6fed;font-size:1px;line-height:1px;">&nbsp;</td>
+<td style="padding:10px 14px;background-color:#eaf1fe;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;line-height:22px;color:#1b2330;"><span style="font-weight:bold;">When:</span> {{Date}}</td></tr>
+</table>
+<p style="margin:22px 0 8px 0;font-size:16px;line-height:22px;font-weight:bold;color:#14213d;">What this means for you</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-family:'Segoe UI',Arial,sans-serif;font-size:15px;line-height:22px;color:#1b2330;">
+{{Points}}
+</table>
+</td></tr>
+<tr><td style="padding:14px 28px 24px 28px;font-family:'Segoe UI',Arial,sans-serif;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+<tr><td style="border-top:1px solid #d9dee7;padding-top:14px;font-family:'Segoe UI',Arial,sans-serif;font-size:14px;line-height:20px;color:#5b6577;">
+<span style="font-weight:bold;color:#1b2330;">Questions?</span> Contact {{Help}}.{{Signature}}
+</td></tr>
+</table>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
+'@
+    $points = @(
+        'Email sent to your old address will still reach you. Nothing is lost.',
+        'Replies and new messages you send will show your new address.',
+        $SignIn,
+        'Please update your email signature and business cards, and give your new address to outside contacts and any websites or vendors you use for work.',
+        "Phones and tablets usually update on their own. If mail stops syncing, remove and re-add the account, or contact $Help."
+    )
+    $rows = @($points | Where-Object { $_ } | ForEach-Object {
+            '<tr><td width="22" valign="top" style="width:22px;padding:0 0 8px 0;color:#0f8a7a;font-weight:bold;">&#8226;</td><td valign="top" style="padding:0 0 8px 0;">' + (ConvertTo-MigHtmlText $_) + '</td></tr>'
+        }) -join "`r`n"
+    $signature = ''
+    if ($Organization) { $signature = '<div style="padding-top:10px;color:#1b2330;font-weight:bold;">' + (ConvertTo-MigHtmlText $Organization) + '</div>' }
+    $values = @{
+        Header    = ConvertTo-MigHtmlText $(if ($Organization) { $Organization } else { 'IT notice' })
+        Name      = ConvertTo-MigHtmlText $Name
+        Old       = ConvertTo-MigHtmlText $Old
+        New       = ConvertTo-MigHtmlText $New
+        When      = ConvertTo-MigHtmlText $(if ($ChangeDate) { "on $ChangeDate" } else { 'soon' })
+        Date      = ConvertTo-MigHtmlText $(if ($ChangeDate) { $ChangeDate } else { 'Soon. You do not need to do anything before then.' })
+        Help      = ConvertTo-MigHtmlText $Help
+        Points    = $rows
+        Signature = $signature
+    }
+    # One pass over the template, so a value that happens to contain {{...}} is never expanded.
+    $parts = [regex]::Split($template, '\{\{(\w+)\}\}')
+    $out = New-Object System.Text.StringBuilder
+    for ($i = 0; $i -lt $parts.Count; $i++) {
+        if ($i % 2 -eq 1 -and $values.ContainsKey($parts[$i])) { [void]$out.Append([string]$values[$parts[$i]]) } else { [void]$out.Append($parts[$i]) }
+    }
+    return $out.ToString()
 }
 
 function Export-SmtpMigrationUserNotice {
@@ -1663,7 +1774,8 @@ function Export-SmtpMigrationUserNotice {
     .SYNOPSIS
         Writes the user notices for a run: one filled-in notice per person (a combined
         User-Notices-Filled.txt, plus User-Notices\<name>.txt and .eml drafts ready to send),
-        the list as CSV for a mail merge, and the template.
+        the list as CSV for a mail merge, and the template. Each .eml carries the designed
+        HTML notice and a plain-text version; the same HTML is saved beside it as .html.
     .PARAMETER Rows
         Preflight plan rows (READY = upcoming change) or apply results (SUCCESS = completed change).
     #>
@@ -1712,7 +1824,13 @@ function Export-SmtpMigrationUserNotice {
         $subject64 = [Convert]::ToBase64String($utf8.GetBytes([string]$n.Subject))
         $body64 = [Convert]::ToBase64String($utf8.GetBytes([string]$n.Body), 'InsertLineBreaks')
         $to = ([string]$n.To) -replace '[\r\n]', ''
-        $eml = "To: $to`r`nSubject: =?utf-8?B?${subject64}?=`r`nX-Unsent: 1`r`nMIME-Version: 1.0`r`nContent-Type: text/plain; charset=utf-8`r`nContent-Transfer-Encoding: base64`r`n`r`n$body64`r`n"
+        $html64 = [Convert]::ToBase64String($utf8.GetBytes([string]$n.Html), 'InsertLineBreaks')
+        # Designed HTML with a plain-text version for mail programs that do not show HTML.
+        $edge = '=_SmtpMigrationNotice_' + [Guid]::NewGuid().ToString('N')
+        $eml = "To: $to`r`nSubject: =?utf-8?B?${subject64}?=`r`nX-Unsent: 1`r`nMIME-Version: 1.0`r`nContent-Type: multipart/alternative; boundary=`"$edge`"`r`n`r`n" +
+            "--$edge`r`nContent-Type: text/plain; charset=utf-8`r`nContent-Transfer-Encoding: base64`r`n`r`n$body64`r`n" +
+            "--$edge`r`nContent-Type: text/html; charset=utf-8`r`nContent-Transfer-Encoding: base64`r`n`r`n$html64`r`n--$edge--`r`n"
+        [System.IO.File]::WriteAllText((Join-Path $each "$base.html"), [string]$n.Html, $utf8)
         [System.IO.File]::WriteAllText((Join-Path $each "$base.eml"), $eml, (New-Object System.Text.ASCIIEncoding))
     }
     if ($list.Count -eq 0) { [void]$all.AppendLine('No accounts are marked to change, so there is nobody to notify.') }
@@ -1752,7 +1870,8 @@ function New-SmtpMigrationOutlookDrafts {
             $mail = $outlook.CreateItem(0)
             $mail.To = [string]$n.To
             $mail.Subject = [string]$n.Subject
-            $mail.Body = [string]$n.Body
+            # Outlook writes the plain-text version itself from the HTML.
+            try { $mail.HTMLBody = [string]$n.Html } catch { $mail.Body = [string]$n.Body }
             $mail.Save()
         }
         catch { $result = 'FAILED'; $problem = $_.Exception.Message }
@@ -1832,7 +1951,7 @@ Export-ModuleMember -Function @(
     'New-SmtpMigrationOutlookDrafts',
     'Get-SmtpMigrationMailSender', 'Install-SmtpMigrationMailModule', 'Connect-SmtpMigrationMailSender', 'Disconnect-SmtpMigrationMailSender',
     'Get-SmtpMigrationFakeSentMail', 'Get-SmtpMigrationNoticeSendLog', 'Send-SmtpMigrationNoticeTest', 'Send-SmtpMigrationUserNotices',
-    'Get-SmtpMigrationUserNoticeText',
+    'Get-SmtpMigrationUserNoticeText', 'Format-SmtpMigrationNoticeDate',
     'Invoke-SmtpMigrationDeltaSync',
     'Connect-SmtpMigrationExchangeServer',
     'Disconnect-SmtpMigrationExchangeServer',

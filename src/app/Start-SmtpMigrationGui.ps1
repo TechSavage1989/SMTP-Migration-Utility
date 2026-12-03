@@ -405,6 +405,12 @@ catch { }
     <Border Grid.Row="0" Background="{DynamicResource B.Surface}" BorderBrush="{DynamicResource B.Line}" BorderThickness="0,0,0,1" Padding="20,12">
       <DockPanel LastChildFill="True">
         <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right">
+          <Button x:Name="ThemeLightButton" Style="{StaticResource Quiet}" Padding="7,5" MinHeight="28" Margin="0,0,2,0" ToolTip="Light mode">
+            <Path Width="16" Height="16" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M12,7.5 A4.5,4.5 0 1 1 11.99,7.5 Z M12,1 V3.5 M12,20.5 V23 M1,12 H3.5 M20.5,12 H23 M4.2,4.2 L6,6 M18,18 L19.8,19.8 M4.2,19.8 L6,18 M18,6 L19.8,4.2"/>
+          </Button>
+          <Button x:Name="ThemeDarkButton" Style="{StaticResource Quiet}" Padding="7,5" MinHeight="28" Margin="0,0,14,0" ToolTip="Dark mode">
+            <Path Width="16" Height="16" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" StrokeLineJoin="Round" Data="M20.5,14.2 A8.6,8.6 0 1 1 9.8,3.5 A6.8,6.8 0 0 0 20.5,14.2 Z"/>
+          </Button>
           <CheckBox x:Name="DemoModeBox" Content="Demo mode" ToolTip="Practise with built-in sample accounts. Nothing real is read or changed."/>
           <Button x:Name="SelfTestButton" Content="Run self-test"/>
           <Button x:Name="GuideButton" Content="Help" Margin="0"/>
@@ -1077,7 +1083,17 @@ function Set-AppTheme {
         [void]$window.Resources.Remove($key)
         $window.Resources.Add($key, [System.Windows.Media.SolidColorBrush]$brush.PSObject.BaseObject)
     }
+    # The sun and moon buttons in the header show which one is on.
+    $clear = [System.Windows.Media.Brushes]::Transparent
+    $ui.ThemeLightButton.Background = $(if ($name -eq 'Light') { Get-Brush 'B.AccentSoft' } else { $clear })
+    $ui.ThemeDarkButton.Background = $(if ($name -eq 'Dark') { Get-Brush 'B.AccentSoft' } else { $clear })
     Update-AppUpdateViews
+}
+
+function Select-AppTheme {
+    # Light or dark from the header buttons: same as choosing it in Settings (applied and remembered).
+    param([string]$Theme)
+    foreach ($item in $ui.ThemeBox.Items) { if ([string]$item.Tag -eq $Theme) { $ui.ThemeBox.SelectedItem = $item } }
 }
 
 function Get-Brush([string]$Key) { return $window.Resources[$Key] }
@@ -1132,6 +1148,8 @@ function New-DialogWindow {
     $d.Background = Get-Brush 'B.Bg'
     $d.Foreground = Get-Brush 'B.Text'
     $d.ShowInTaskbar = $false
+    # The app's icon, not PowerShell's, in the title bar of every dialog.
+    if ($window.Icon) { $d.Icon = $window.Icon }
     foreach ($k in $window.Resources.Keys) { $d.Resources[$k] = $window.Resources[$k] }
     return $d
 }
@@ -1338,12 +1356,32 @@ function Set-PickItems {
 
 $script:DomainCopyText = ''
 
-function Copy-TextToClipboard([string]$Text, [string]$What) {
-    try {
-        [System.Windows.Clipboard]::SetText($Text)
-        Set-Status "Copied $What." 100
+$script:ClipboardHook = $null     # window test: a script block used instead of the real clipboard
+$script:ClipboardError = ''
+$script:LastCopyOk = $false
+
+function Set-ClipboardText([string]$Text) {
+    # Another program (a clipboard manager, a remote desktop session) often holds the
+    # clipboard for a moment, so try several times before giving up.
+    $script:ClipboardError = ''
+    for ($try = 1; $try -le 4; $try++) {
+        try {
+            if ($script:ClipboardHook) { & $script:ClipboardHook $Text | Out-Null }
+            else { [System.Windows.Forms.Clipboard]::SetDataObject($Text, $true, 5, 40) }
+            return $true
+        }
+        catch {
+            $script:ClipboardError = $_.Exception.Message
+            if ($try -lt 4) { Start-Sleep -Milliseconds 60 }
+        }
     }
-    catch { Set-Status "Could not copy $What`: $($_.Exception.Message)" 0 }
+    return $false
+}
+
+function Copy-TextToClipboard([string]$Text, [string]$What) {
+    $script:LastCopyOk = [bool](Set-ClipboardText $Text)
+    if ($script:LastCopyOk) { Set-Status "Copied $What." 100 }
+    else { Set-Status "Could not copy $What because another program is using the clipboard. Try again." 0 }
 }
 
 function New-DomainChip([string]$Text, [string]$Badge) {
@@ -1395,29 +1433,56 @@ function New-DomainChip([string]$Text, [string]$Badge) {
     return $chip
 }
 
+$script:ChipShown = $null       # the one chip that currently says "Copied" or "Couldn't copy"
+$script:ChipTimer = $null
+$script:ChipCopiedMs = 1500
+
+function Reset-DomainChip {
+    # Puts the chip that shows "Copied" back to its domain name.
+    if ($script:ChipTimer) { $script:ChipTimer.Stop() }
+    $chip = $script:ChipShown
+    $script:ChipShown = $null
+    if ($null -eq $chip) { return }
+    try {
+        $label = $chip.Child.Children[0]
+        $label.Text = [string]$chip.Tag
+        $label.MinWidth = 0
+        $label.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'B.Text')
+        $chip.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'B.Line')
+    }
+    catch { }
+}
+
 function Invoke-DomainChipCopy($Chip) {
+    # Only ever one chip shows the result: the one just clicked.
+    Reset-DomainChip
     $value = [string]$Chip.Tag
-    Copy-TextToClipboard $value "'$value'"
     $label = $Chip.Child.Children[0]
-    if ($label.Tag -eq 'copied') { return }    # already showing "Copied"
-    $label.Tag = 'copied'
     $label.MinWidth = $label.ActualWidth       # keep the chip from shrinking
-    $label.Text = ([string][char]0x2713) + ' Copied'
-    $Chip.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'B.Green')
-    $label.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'B.Green')
-    $timer = New-Object System.Windows.Threading.DispatcherTimer
-    $timer.Interval = [TimeSpan]::FromMilliseconds(1500)
-    $timer.Tag = @{ Chip = $Chip; Label = $label; Value = $value }
-    $timer.Add_Tick({
-            param($src, $e)
-            $src.Stop()
-            $t = $src.Tag
-            $t.Label.Text = [string]$t.Value
-            $t.Label.Tag = $null
-            $t.Label.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'B.Text')
-            $t.Chip.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'B.Line')
-        })
-    $timer.Start()
+    Copy-TextToClipboard $value "'$value'"
+    $brush = $(if ($script:LastCopyOk) { 'B.Green' } else { 'B.Amber' })
+    $label.Text = $(if ($script:LastCopyOk) { ([string][char]0x2713) + ' Copied' } else { "Couldn't copy" })
+    $Chip.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, $brush)
+    $label.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, $brush)
+    $script:ChipShown = $Chip
+    if ($null -eq $script:ChipTimer) {
+        $script:ChipTimer = New-Object System.Windows.Threading.DispatcherTimer
+        $script:ChipTimer.Add_Tick({ Reset-DomainChip })
+    }
+    $script:ChipTimer.Stop()
+    $script:ChipTimer.Interval = [TimeSpan]::FromMilliseconds($script:ChipCopiedMs)
+    $script:ChipTimer.Start()
+}
+
+function Wait-UiMilliseconds([int]$Milliseconds) {
+    # Lets the window keep working (timers, drawing) for a moment. Used by the window test.
+    $frame = New-Object System.Windows.Threading.DispatcherFrame
+    $t = New-Object System.Windows.Threading.DispatcherTimer
+    $t.Interval = [TimeSpan]::FromMilliseconds($Milliseconds)
+    $t.Tag = $frame
+    $t.Add_Tick({ param($src, $e) $src.Stop(); $src.Tag.Continue = $false })
+    $t.Start()
+    [System.Windows.Threading.Dispatcher]::PushFrame($frame)
 }
 
 function Add-DomainInfoRow([string]$Label, [object[]]$Chips, [string]$CopyText, [string]$Empty = 'none found') {
@@ -2031,6 +2096,50 @@ function Invoke-AppUpdateAction {
     }
 }
 
+function Get-ScreenAreas {
+    # The usable area of every monitor, in the window's own units.
+    $scale = 1.0
+    try {
+        $px = [double][System.Windows.Forms.SystemInformation]::VirtualScreen.Width
+        $dip = [double][System.Windows.SystemParameters]::VirtualScreenWidth
+        if ($px -gt 0 -and $dip -gt 0) { $scale = $px / $dip }
+    }
+    catch { }
+    return @([System.Windows.Forms.Screen]::AllScreens | ForEach-Object {
+            $a = $_.WorkingArea
+            @{ Left = $a.Left / $scale; Top = $a.Top / $scale; Width = $a.Width / $scale; Height = $a.Height / $scale }
+        })
+}
+
+function Restore-WindowPlacement {
+    # Opens the window where it was last time: same monitor, size and maximized state.
+    if ($SmokeTest) { return }
+    try {
+        $p = Get-AppWindowPlacement -Saved $script:AppSettings.Window -Screens (Get-ScreenAreas) -MinWidth $window.MinWidth -MinHeight $window.MinHeight
+        if ($null -eq $p) { return }
+        $window.WindowStartupLocation = 'Manual'
+        $window.Left = $p.Left; $window.Top = $p.Top; $window.Width = $p.Width; $window.Height = $p.Height
+        if ($p.Maximized) { $window.WindowState = 'Maximized' }
+    }
+    catch { Write-Log "Window position: $($_.Exception.Message)" }
+}
+
+function Save-WindowPlacement {
+    if ($SmokeTest) { return }
+    try {
+        $b = $window.RestoreBounds
+        if ($b.IsEmpty) { return }
+        $inv = [Globalization.CultureInfo]::InvariantCulture
+        $script:AppSettings.Window = @{
+            Left = $b.Left.ToString('0.#', $inv); Top = $b.Top.ToString('0.#', $inv)
+            Width = $b.Width.ToString('0.#', $inv); Height = $b.Height.ToString('0.#', $inv)
+            State = $(if ($window.WindowState -eq 'Maximized') { 'Maximized' } else { 'Normal' })
+        }
+        Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings
+    }
+    catch { }
+}
+
 function Save-FormSettings {
     if ($state.Demo) { return }
     $form = @{}
@@ -2335,6 +2444,42 @@ function Invoke-SmokeAndScreenshots {
             $log.Add("Heading tick box: none $boxNone, all $boxAll, some $boxSome, cleared $boxCleared")
             if (-not ($boxNone -and $boxAll -and $boxSome -and $boxCleared)) { $ok = $false; $log.Add('The select-all tick box did not work as expected.') }
 
+            # The header's sun and moon buttons switch the theme and remember it.
+            $themeBefore = [string]$script:AppSettings.Theme
+            $ui.ThemeDarkButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+            $darkOn = ($state.ThemeName -eq 'Dark' -and $script:AppSettings.Theme -eq 'Dark' -and (Get-AppSettings -DataRoot $DataRoot).Theme -eq 'Dark')
+            $ui.ThemeLightButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+            $lightOn = ($state.ThemeName -eq 'Light' -and $script:AppSettings.Theme -eq 'Light' -and $ui.ThemeLightButton.Background -eq (Get-Brush 'B.AccentSoft'))
+            Select-AppTheme $themeBefore
+            $log.Add("Theme buttons: dark $darkOn, light $lightOn")
+            if (-not ($darkOn -and $lightOn)) { $ok = $false; $log.Add('The light and dark buttons did not switch and remember the theme.') }
+
+            # The notice window: quick dates, a time, extra words, and the designed email.
+            $noticeWindow = Show-NoticeOptions -Rows $state.Preflight.Plan -NoShow
+            $nst = $noticeWindow.Tag
+            $dayText = [datetime]::Today.ToString('dddd d MMMM yyyy')
+            $nst.TodayButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+            $whenToday = Get-NoticeOptionsDate $nst
+            $nst.NowButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+            $whenNow = Get-NoticeOptionsDate $nst
+            $nst.TimeBox.SelectedIndex = 38
+            $nst.NoteBox.Text = 'after hours'
+            $whenPicked = Get-NoticeOptionsDate $nst
+            $nst.Calendar.SelectedDate = [datetime]::Today.AddDays(3)
+            $whenCalendar = Get-NoticeOptionsDate $nst
+            $noticeHtml = [string]$nst.Html
+            $noticePlain = [string]$nst.PlainBox.Text
+            $nst.ClearButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+            $nst.NoteBox.Text = ''
+            $whenCleared = Get-NoticeOptionsDate $nst
+            $designed = ($null -ne $nst.Browser)
+            $noticeWindow.Close()
+            $slot = [datetime]::Today.AddMinutes(18 * 60).ToString('t')
+            $log.Add("Notice dates: today '$whenToday', now '$whenNow', picked '$whenPicked', calendar '$whenCalendar', cleared '$whenCleared', designed preview $designed, HTML $($noticeHtml.Length) characters")
+            if ($whenToday -ne $dayText -or $whenNow -notlike "$dayText at *" -or $whenPicked -ne "$dayText at $slot, after hours" -or $whenCleared -ne '') { $ok = $false; $log.Add('The notice date buttons did not give the expected wording.') }
+            if ($whenCalendar -ne ([datetime]::Today.AddDays(3).ToString('dddd d MMMM yyyy') + " at $slot, after hours")) { $ok = $false; $log.Add('Choosing a date in the calendar did not change the notice.') }
+            if ($noticeHtml -notmatch '<table' -or -not $noticeHtml.Contains("at $slot, after hours") -or $noticeHtml -match '\{\{' -or -not $noticePlain.Contains("at $slot, after hours")) { $ok = $false; $log.Add('The notice preview did not follow the chosen date.') }
+
             $sendWindow = Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -NoShow
             $sendTexts = @(Get-LogicalText $sendWindow.Content)
             $sendWindow.Close()
@@ -2378,6 +2523,36 @@ function Invoke-SmokeAndScreenshots {
             $chipText = [string]$chipNow.Child.Children[0].Text
             $log.Add("Domain chip after a click: '$($chipText -replace '[^ -~]', '')', tooltip '$($chipNow.ToolTip)', tag '$($chipNow.Tag)'")
             if ($chipText -notmatch 'Copied$' -or [string]$chipNow.Tag -ne 'old.example.com' -or [string]$chipNow.ToolTip -ne 'Click to copy') { $ok = $false; $log.Add('A domain chip did not show Copied after a click.') }
+            # Two chips in a row: only the second may say "Copied". Then a busy clipboard, and
+            # the chip must go back to its domain name by itself.
+            $two = @($chips | Where-Object { $_ -ne $chipNow } | Select-Object -Last 1)[0]
+            $script:ChipCopiedMs = 150
+            $script:SmokeClip = ''
+            $script:ClipboardHook = { param($t) $script:SmokeClip = $t }
+            Invoke-DomainChipCopy $chipNow
+            $up2 = New-Object System.Windows.Input.MouseButtonEventArgs([System.Windows.Input.Mouse]::PrimaryDevice, 0, [System.Windows.Input.MouseButton]::Left)
+            $up2.RoutedEvent = [System.Windows.UIElement]::PreviewMouseLeftButtonUpEvent
+            $two.RaiseEvent($up2)
+            $firstBack = ([string]$chipNow.Child.Children[0].Text -eq [string]$chipNow.Tag)
+            $secondOn = ([string]$two.Child.Children[0].Text -match 'Copied$' -and $script:SmokeClip -eq [string]$two.Tag)
+            $script:SmokeTries = 0
+            $script:ClipboardHook = { param($t) $script:SmokeTries++; throw 'OpenClipboard Failed' }
+            $up3 = New-Object System.Windows.Input.MouseButtonEventArgs([System.Windows.Input.Mouse]::PrimaryDevice, 0, [System.Windows.Input.MouseButton]::Left)
+            $up3.RoutedEvent = [System.Windows.UIElement]::PreviewMouseLeftButtonUpEvent
+            $chipNow.RaiseEvent($up3)
+            $busyText = [string]$chipNow.Child.Children[0].Text
+            $secondBack = ([string]$two.Child.Children[0].Text -eq [string]$two.Tag)
+            $script:ClipboardHook = { param($t) $script:SmokeTries++; if ($script:SmokeTries -lt 3) { throw 'OpenClipboard Failed' } }
+            $script:SmokeTries = 0
+            $retried = [bool](Set-ClipboardText 'retry') -and $script:SmokeTries -eq 3
+            Wait-UiMilliseconds 700
+            $revert = ([string]$chipNow.Child.Children[0].Text -eq [string]$chipNow.Tag -and $null -eq $script:ChipShown)
+            $script:ClipboardHook = $null; $script:ChipCopiedMs = 1500
+            $log.Add("Chips in a row: first went back $firstBack, second shows Copied $secondOn, busy clipboard shows '$busyText', second went back $secondBack, retried until it worked $retried, went back by itself $revert")
+            if (-not ($firstBack -and $secondOn -and $secondBack -and $retried -and $revert) -or $busyText -ne "Couldn't copy") { $ok = $false; $log.Add('Copying from the domain chips did not behave as expected.') }
+            $areas = @(Get-ScreenAreas)
+            $log.Add("Screens: $($areas.Count), first $([int]$areas[0].Width)x$([int]$areas[0].Height)")
+            if ($areas.Count -lt 1 -or $areas[0].Width -lt 100) { $ok = $false; $log.Add('The screens could not be read, so the window position cannot be restored.') }
 
             $click = New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)
             Set-ConfirmStyle 'Tick'
@@ -2446,6 +2621,29 @@ function Invoke-SmokeAndScreenshots {
         else { $log.Add('Release notes rendered as plain text.') }
     }
     catch { $ok = $false; $log.Add("ERROR: $($_.Exception.Message) $($_.ScriptStackTrace)") }
+    # Last, because it changes the demo accounts: tick the box instead of typing the word,
+    # click Apply and answer the pop-up. The changes must really be made (1.1.2 refused with
+    # "Confirmation must be exactly APPLY" because the tick was cleared as the work started).
+    try {
+        $ui.PreflightButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+        Set-ConfirmStyle 'Tick'
+        Update-ApplyState
+        $ui.ApplyTick.IsChecked = $true
+        $ui.ApplyTick.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+        $tickArmed = [bool]$ui.ApplyButton.IsEnabled
+        Set-Busy $true
+        $keptWhileBusy = ([bool]$ui.ApplyTick.IsChecked -and $ui.ApplyConfirmBox.Text -ceq 'APPLY')
+        Set-Busy $false
+        $script:SmokeConfirm = $true
+        $ui.ApplyButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+        $script:SmokeConfirm = $false
+        $changed = @(@($state.Results) | Where-Object { $_ -and $_.Result -eq 'SUCCESS' }).Count
+        $tickAfter = [bool]$ui.ApplyTick.IsChecked
+        Set-ConfirmStyle 'Typed'
+        $log.Add("Tick box then Apply: button ready $tickArmed, tick kept while busy $keptWhileBusy, accounts changed $changed, tick cleared afterwards $(-not $tickAfter)")
+        if (-not $tickArmed -or -not $keptWhileBusy -or $changed -lt 1 -or $tickAfter) { $ok = $false; $log.Add('Applying with the tick box did not work.') }
+    }
+    catch { $ok = $false; $log.Add("Tick box apply failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
     $log.Insert(0, $(if ($ok) { 'SMOKE PASS' } else { 'SMOKE FAIL' }))
     [IO.File]::WriteAllLines($SmokeTest, $log.ToArray())
     $state.Closing = $true
@@ -2522,9 +2720,11 @@ function Show-Error {
     Show-Message -Text $Text -Icon 'Error'
 }
 
+$script:SmokeConfirm = $false
+
 function Confirm-Action {
     param([string]$Text, [string]$Title)
-    if ($SmokeTest) { return $false }
+    if ($SmokeTest) { return [bool]$script:SmokeConfirm }    # the window test answers the pop-up itself
     return ([System.Windows.MessageBox]::Show($window, $Text, $Title, 'YesNo', 'Warning') -eq 'Yes')
 }
 
@@ -2983,6 +3183,8 @@ $ui.LogToggle.Add_Click({
         $ui.LogToggle.Content = $(if ($show) { 'Hide activity log' } else { 'Show activity log' })
         if ($show) { $ui.LogBox.ScrollToEnd() }
     })
+$ui.ThemeLightButton.Add_Click({ Select-AppTheme 'Light' })
+$ui.ThemeDarkButton.Add_Click({ Select-AppTheme 'Dark' })
 $ui.ThemeBox.Add_SelectionChanged({
         $t = Get-ComboTag $ui.ThemeBox 'System'
         $script:AppSettings.Theme = $t
@@ -3313,6 +3515,8 @@ function Get-ChangePreviewText {
 
 $ui.ApplyButton.Add_Click({
         if ($state.Busy -or -not $state.Preflight -or $ui.ApplyConfirmBox.Text -cne 'APPLY') { return }
+        # Read the word now: while the work runs the box is disabled.
+        $confirmWord = [string]$ui.ApplyConfirmBox.Text
         $readyCount = @($state.Preflight.Plan | Where-Object { $_.Status -eq 'READY' }).Count
         $where = if ($state.Demo) { 'the DEMO data' } elseif ((Get-Directory) -eq 'EXO') { "Exchange Online ($((Get-SmtpMigrationConnection).Organization))" } else { "Active Directory ($((Get-SmtpMigrationConnection).AdServer))" }
         $preview = Get-ChangePreviewText
@@ -3323,7 +3527,7 @@ $ui.ApplyButton.Add_Click({
 
         Invoke-Guarded 'Apply failed.' {
             Write-Log "Applying $readyCount change(s)..."
-            $results = @(Invoke-SmtpMigrationApply -Preflight $state.Preflight -Confirmation $ui.ApplyConfirmBox.Text -OnProgress $progressCallback)
+            $results = @(Invoke-SmtpMigrationApply -Preflight $state.Preflight -Confirmation $confirmWord -OnProgress $progressCallback)
             Save-SmtpMigrationResults -Results $results -Path $state.Paths.ResultsCsv
             $state.Results = $results
 
@@ -3392,11 +3596,13 @@ $ui.RollbackPreviewButton.Add_Click({
 
 $ui.RollbackButton.Add_Click({
         if ($state.Busy -or -not $state.RollbackPlan -or $ui.RollbackConfirmBox.Text -cne 'ROLLBACK') { return }
+        # Read the word now: while the work runs the box is disabled.
+        $confirmWord = [string]$ui.RollbackConfirmBox.Text
         $count = @($state.RollbackPlan | Where-Object { $_.Status -eq 'RESTORE' }).Count
         if (-not (Confirm-Action "Put $count account(s) back exactly as they were in the backup?" 'Confirm undo')) { Write-Log 'Undo cancelled.'; return }
 
         Invoke-Guarded 'Undo failed.' {
-            $results = @(Invoke-SmtpMigrationRollback -RollbackPlan $state.RollbackPlan -Confirmation $ui.RollbackConfirmBox.Text -OnProgress $progressCallback)
+            $results = @(Invoke-SmtpMigrationRollback -RollbackPlan $state.RollbackPlan -Confirmation $confirmWord -OnProgress $progressCallback)
             $folder = Split-Path -Parent $ui.BackupBox.Text.Trim().Trim('"')
             $csv = Join-Path $folder ('Rollback-Results-{0}.csv' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
             Save-SmtpMigrationResults -Results $results -Path $csv
@@ -3481,10 +3687,12 @@ $ui.MbxPreviewButton.Add_Click({
 
 $ui.MbxApplyButton.Add_Click({
         if ($state.Busy -or -not $state.MbxPlan -or $ui.MbxConfirmBox.Text -cne 'APPLY') { return }
+        # Read the word now: while the work runs the box is disabled.
+        $confirmWord = [string]$ui.MbxConfirmBox.Text
         $ready = @($state.MbxPlan | Where-Object { $_.Status -eq 'READY' }).Count
         if (-not (Confirm-Action "Convert $ready mailbox(es) now? A backup is saved first so you can undo it on the 'Undo a run' tab." 'Confirm conversion')) { return }
         Invoke-Guarded 'Conversion failed.' {
-            $out = Invoke-SmtpMigrationMailboxTypeChange -Plan $state.MbxPlan -Confirmation $ui.MbxConfirmBox.Text -OutputRoot $ui.OutputBox.Text.Trim() -OnProgress $progressCallback
+            $out = Invoke-SmtpMigrationMailboxTypeChange -Plan $state.MbxPlan -Confirmation $confirmWord -OutputRoot $ui.OutputBox.Text.Trim() -OnProgress $progressCallback
             $state.MbxDone = $true
             $ui.MbxConfirmBox.Text = ''
             $ok = @($out.Results | Where-Object { $_.Result -eq 'SUCCESS' }).Count
@@ -3509,10 +3717,12 @@ $ui.MovesPreviewButton.Add_Click({
 
 $ui.ApproveButton.Add_Click({
         if ($state.Busy -or -not $state.Moves -or $ui.ApproveConfirmBox.Text -cne 'APPROVE') { return }
+        # Read the word now: while the work runs the box is disabled.
+        $confirmWord = [string]$ui.ApproveConfirmBox.Text
         $count = @($state.Moves | Where-Object { $_.Status -eq 'READY' }).Count
         if (-not (Confirm-Action "Approve the skipped items of $count mailbox move(s)? Those items will not be copied. This cannot be undone." 'Confirm approval')) { return }
         Invoke-Guarded 'Approval failed.' {
-            $results = @(Approve-SmtpMigrationSkippedItems -Moves $state.Moves -Confirmation $ui.ApproveConfirmBox.Text)
+            $results = @(Approve-SmtpMigrationSkippedItems -Moves $state.Moves -Confirmation $confirmWord)
             $state.Moves = $null
             $ui.ApproveConfirmBox.Text = ''
             $folder = New-SmtpMigrationOutputFolder -Root $ui.OutputBox.Text.Trim() -Label 'MoveApproval'
@@ -3537,6 +3747,7 @@ $ui.DataFolderText.Text = "Settings, update downloads and the previous version (
 $ui.AutoCheckBox.IsChecked = [bool]$script:AppSettings.AutoCheck
 foreach ($item in $ui.ThemeBox.Items) { if ([string]$item.Tag -eq $script:AppSettings.Theme) { $ui.ThemeBox.SelectedItem = $item } }
 Set-AppTheme $script:AppSettings.Theme
+Restore-WindowPlacement
 if (-not $DemoMode -and -not $SmokeTest) {
     foreach ($n in $script:RememberedFields) {
         if ($script:AppSettings.Form.ContainsKey($n) -and $script:AppSettings.Form[$n]) { $ui[$n].Text = $script:AppSettings.Form[$n] }
@@ -3550,7 +3761,7 @@ $ui.Tabs.Add_SelectionChanged({
         param($sender, $e)
         if ($e.OriginalSource -eq $ui.Tabs) { Update-AppUpdateViews }
     })
-$window.Add_Closing({ Save-FormSettings })
+$window.Add_Closing({ Save-WindowPlacement; Save-FormSettings })
 $window.Add_Activated({ if ($script:AppStarted) { Start-AppUpdateCheck -Reason Focus } })
 
 # One timer collects background update work; another runs the 5-minute check.
