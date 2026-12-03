@@ -1170,6 +1170,12 @@ $state = @{
 
 # Form fields kept between runs (and across an update restart). Never in demo mode.
 $script:RememberedFields = @('ServerBox', 'CloudAdminBox', 'OldDomainBox', 'NewDomainBox', 'RoutingDomainBox', 'OutputBox', 'CsvBox', 'LimitOuBox', 'LimitGroupBox', 'SyncServerBox', 'ExchServerBox')
+# Everything else on the Connect and Migrate pages that is kept between runs and updates:
+# the typed names, the small number boxes, the choices (radio buttons and tick boxes) and the lists.
+$script:RememberedText = @($script:RememberedFields) + @('IdentityListBox', 'BatchSizeBox', 'FirstNBox')
+$script:RememberedChecks = @('TargetAdRadio', 'TargetCloudRadio', 'ChangeSmtpRadio', 'ChangeUpnRadio', 'ChangeRoutingRadio', 'UseCsvRadio', 'UseListRadio', 'UpdateUpnBox')
+$script:RememberedPicks = @('CloudEnvBox', 'NewLocalPartBox', 'UpnModeBox', 'RoutingActionBox')
+$script:FormSaved = ''
 
 # -----------------------------------------------------------------------------
 # Theme (light / dark / match Windows)
@@ -2469,12 +2475,56 @@ function Save-WindowPlacement {
     catch { }
 }
 
-function Save-FormSettings {
-    if ($state.Demo) { return }
+function Get-FormSnapshot {
+    # What is filled in and chosen on the Connect and Migrate pages, as text, for settings.json.
     $form = @{}
-    foreach ($n in $script:RememberedFields) { $form[$n] = [string]$ui[$n].Text }
+    foreach ($n in $script:RememberedText) { $form[$n] = [string]$ui[$n].Text }
+    foreach ($n in $script:RememberedChecks) { $form[$n] = [string][bool]$ui[$n].IsChecked }
+    foreach ($n in $script:RememberedPicks) { $form[$n] = (Get-ComboTag $ui[$n] '') }
+    $o = $script:NoticeOldAddress
+    $form.NoticeOldMode = [string]$o.Mode; $form.NoticeOldCount = [string]$o.Count; $form.NoticeOldUnit = [string]$o.Unit
+    $form.NoticeOldUntil = $(if ($null -ne $o.Until) { ([datetime]$o.Until).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) } else { '' })
+    return $form
+}
+
+function Set-FormSnapshot {
+    # Puts a saved snapshot back. A key that is missing (saved by an older version) leaves
+    # that field as it is, so an update never blanks anything.
+    param([hashtable]$Form)
+    if (-not $Form) { return }
+    foreach ($n in $script:RememberedChecks) {
+        if (-not $Form.ContainsKey($n)) { continue }
+        $on = ([string]$Form[$n] -eq 'True')
+        # A radio button is only ever switched on: its group switches the others off.
+        if ($ui[$n] -is [System.Windows.Controls.RadioButton]) { if ($on) { $ui[$n].IsChecked = $true } }
+        else { $ui[$n].IsChecked = $on }
+    }
+    foreach ($n in $script:RememberedPicks) { if ($Form.ContainsKey($n) -and $Form[$n]) { Set-ComboByTag $ui[$n] ([string]$Form[$n]) } }
+    foreach ($n in $script:RememberedText) { if ($Form.ContainsKey($n) -and $Form[$n]) { $ui[$n].Text = [string]$Form[$n] } }
+    $ui.UpnModeBox.IsEnabled = [bool]$ui.UpdateUpnBox.IsChecked
+    if ($Form.ContainsKey('NoticeOldMode') -and @('None', 'Always', 'Until', 'For') -contains [string]$Form['NoticeOldMode']) {
+        $until = $null
+        try { if ($Form['NoticeOldUntil']) { $until = [datetime]::ParseExact([string]$Form['NoticeOldUntil'], 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) } } catch { }
+        $script:NoticeOldAddress = @{
+            Mode  = [string]$Form['NoticeOldMode']
+            Count = $(if ($Form['NoticeOldCount']) { [string]$Form['NoticeOldCount'] } else { '3' })
+            Unit  = $(if (@('Days', 'Weeks', 'Months') -contains [string]$Form['NoticeOldUnit']) { [string]$Form['NoticeOldUnit'] } else { 'Months' })
+            Until = $until
+        }
+    }
+}
+
+function Save-FormSettings {
+    # -IfChanged: only when something differs from what was last saved (used when the window
+    # loses focus, so the entries also survive a crash or a forced restart).
+    param([switch]$IfChanged)
+    if ($state.Demo -or $SmokeTest) { return }
+    $form = Get-FormSnapshot
+    $mark = (@($form.Keys | Sort-Object | ForEach-Object { "$_=$($form[$_])" }) -join "`n")
+    if ($IfChanged -and $mark -eq $script:FormSaved) { return }
     $script:AppSettings.Form = $form
     Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings
+    $script:FormSaved = $mark
 }
 
 function Show-AppUpdateInstallDialog {
@@ -3240,6 +3290,46 @@ function Invoke-SmokeAndScreenshots {
         catch { $ok = $false; $log.Add("Batches failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
     }
     catch { $ok = $false; $log.Add("Tick box apply failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
+    # Entries and choices survive a restart and an update: change them, save them the way the app
+    # does, blank the form, read the file back as a new start would, and compare every field.
+    try {
+        $formBefore = Get-FormSnapshot
+        $want = @{}
+        foreach ($k in @($formBefore.Keys)) { $want[$k] = $formBefore[$k] }
+        $want.OldDomainBox = 'keep.example.com'; $want.NewDomainBox = 'kept.example.org'; $want.SyncServerBox = 'sync01.demo.local'
+        $want.IdentityListBox = "first@keep.example.com`r`nsecond@keep.example.com"
+        $want.BatchSizeBox = '25'; $want.FirstNBox = '3'
+        $want.UseListRadio = 'True'; $want.UseCsvRadio = 'False'; $want.UpdateUpnBox = 'True'
+        $want.NewLocalPartBox = [string]$ui.NewLocalPartBox.Items[1].Tag
+        $want.UpnModeBox = [string]$ui.UpnModeBox.Items[1].Tag
+        $want.NoticeOldMode = 'Until'; $want.NoticeOldCount = '6'; $want.NoticeOldUnit = 'Weeks'; $want.NoticeOldUntil = '2027-03-31'
+        Set-FormSnapshot $want
+        $keepRoot = Join-Path ([IO.Path]::GetTempPath()) ("smoke-settings-{0}" -f [Guid]::NewGuid().ToString('N'))
+        $keep = Get-AppSettings -DataRoot $keepRoot
+        $keep.Form = Get-FormSnapshot
+        $keep.Layout = @{ SideWidth = '250' }
+        Save-AppSettings -DataRoot $keepRoot -Settings $keep
+        # A newer version's file has a setting this one does not know; it must be kept too.
+        $keepFile = Join-Path $keepRoot 'settings.json'
+        [IO.File]::WriteAllText($keepFile, ([IO.File]::ReadAllText($keepFile) -replace '^\s*\{', '{ "FromANewerVersion": "kept",'))
+        $blank = @{}
+        foreach ($k in @($want.Keys)) { $blank[$k] = $formBefore[$k] }
+        $blank.UpdateUpnBox = 'False'; $blank.NoticeOldMode = 'None'
+        Set-FormSnapshot $blank
+        $ui.BatchSizeBox.Text = '100'; $ui.FirstNBox.Text = '5'; $ui.IdentityListBox.Text = ''
+        $loaded = Get-AppSettings -DataRoot $keepRoot
+        Save-AppSettings -DataRoot $keepRoot -Settings $loaded
+        $unknownKept = ([IO.File]::ReadAllText($keepFile) -match 'FromANewerVersion')
+        Set-FormSnapshot $loaded.Form
+        $after = Get-FormSnapshot
+        $lost = @($want.Keys | Where-Object { [string]$after[$_] -ne [string]$want[$_] } | Sort-Object)
+        $untilBack = ($null -ne $script:NoticeOldAddress.Until -and ([datetime]$script:NoticeOldAddress.Until).ToString('yyyy-MM-dd') -eq '2027-03-31')
+        Remove-Item -LiteralPath $keepRoot -Recurse -Force -ErrorAction SilentlyContinue
+        $script:NoticeOldAddress = @{ Mode = 'None'; Count = '3'; Unit = 'Months'; Until = $null }
+        $log.Add("Settings kept: $($want.Count) entries and choices saved and read back, lost: '$($lost -join ', ')', layout kept $([string]$loaded.Layout.SideWidth -eq '250'), a newer version's setting kept $unknownKept, old-address date back $untilBack")
+        if ($lost.Count -or [string]$loaded.Layout.SideWidth -ne '250' -or -not $unknownKept -or -not $untilBack -or $want.Count -lt 25) { $ok = $false; $log.Add('Not every entry and choice survived saving and reading the settings back.') }
+    }
+    catch { $ok = $false; $log.Add("Settings kept failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
     $log.Insert(0, $(if ($ok) { 'SMOKE PASS' } else { 'SMOKE FAIL' }))
     [IO.File]::WriteAllLines($SmokeTest, $log.ToArray())
     $state.Closing = $true
@@ -4544,9 +4634,7 @@ foreach ($item in $ui.ThemeBox.Items) { if ([string]$item.Tag -eq $script:AppSet
 Set-AppTheme $script:AppSettings.Theme
 Restore-WindowPlacement
 if (-not $DemoMode -and -not $SmokeTest) {
-    foreach ($n in $script:RememberedFields) {
-        if ($script:AppSettings.Form.ContainsKey($n) -and $script:AppSettings.Form[$n]) { $ui[$n].Text = $script:AppSettings.Form[$n] }
-    }
+    try { Set-FormSnapshot $script:AppSettings.Form } catch { Write-Log "Saved entries: $($_.Exception.Message)" }
 }
 
 Initialize-GuiExtras
@@ -4560,6 +4648,7 @@ $ui.Tabs.Add_SelectionChanged({
         }
     })
 $window.Add_Closing({ Save-WindowPlacement; Save-FormSettings })
+$window.Add_Deactivated({ try { Save-FormSettings -IfChanged } catch { } })
 $window.Add_Activated({ if ($script:AppStarted) { Start-AppUpdateCheck -Reason Focus } })
 
 # One timer collects background update work; another runs the 5-minute check.
