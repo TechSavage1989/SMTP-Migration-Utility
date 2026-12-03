@@ -669,6 +669,7 @@ catch { }
                 <StackPanel>
                   <DockPanel Margin="0,0,0,6">
                     <Button x:Name="HelpTipAccounts" Tag="accounts" DockPanel.Dock="Right" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip="Show the guide for this part"/>
+                    <Button x:Name="BatchesButton" DockPanel.Dock="Right" Content="Batches..." Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Saved batches: choose one and check it, see which are done, run the next one or run failures again. Make batches with 'Save batch files...' under the list after a check."/>
                     <TextBlock Style="{StaticResource Step}" Text="STEP 3" VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <TextBlock Style="{StaticResource CardTitle}" Text="Which accounts" VerticalAlignment="Center" Margin="0"/>
                   </DockPanel>
@@ -815,7 +816,7 @@ catch { }
             <StackPanel Orientation="Horizontal" Margin="0,0,8,6">
               <TextBlock Style="{StaticResource Label}" Text="Batches of"/>
               <TextBox x:Name="BatchSizeBox" Width="56" Text="100" ToolTip="How many accounts go in each batch file"/>
-              <Button x:Name="BatchButton" Content="Save batch files..." Margin="6,0,0,0" ToolTip="Saves the accounts marked 'Will change' as separate CSV files (Batch-01.csv, Batch-02.csv, ...). Nothing is changed. Later, load one file at a time in Step 3, check it and apply it, so you can migrate in stages."/>
+              <Button x:Name="BatchButton" Content="Save batch files..." Margin="6,0,0,0" ToolTip="Saves the accounts marked 'Will change' as separate CSV files (Batch-01.csv, Batch-02.csv, ...). Nothing is changed. Then choose 'Batches...' to check and apply them one at a time, so you can migrate in stages."/>
             </StackPanel>
             <Button x:Name="NoticeButton" Content="Save user notice..." Margin="0,0,8,6" ToolTip="Writes a filled-in notice for each person (name, old and new address, sign-in change, the date and who to contact), plus a list for a mail merge"/>
             <Button x:Name="OutlookDraftsButton" Content="Create Outlook drafts..." Margin="0,0,8,6" IsEnabled="False" ToolTip="After Save user notice: puts each person's filled-in notice in the Drafts folder of Outlook on this computer, so you can review and send them. Nothing is sent by the app."/>
@@ -823,7 +824,8 @@ catch { }
             <Button x:Name="OpenNoticeButton" Content="Open notice" Margin="0,0,8,6" IsEnabled="False" ToolTip="Open the saved, filled-in notices in their default app"/>
             <Button x:Name="CopyRowsButton" Content="Copy rows" Margin="0,0,8,6" ToolTip="Copies the selected rows, or every row when none is selected, so you can paste them into Excel or an email"/>
             <Button x:Name="ReportButton" Content="Build a report..." Margin="0,0,8,6" ToolTip="Save any list from this run (the plan, skipped rows, results, the Microsoft 365 comparison and more) as CSV or a printable page, with the columns and filters you choose"/>
-            <Button x:Name="OpenFolderButton" Content="Open reports folder" Margin="0,0,8,6"/>
+            <Button x:Name="OpenFolderButton" Content="Open folder" Margin="0,0,8,6" ToolTip="Opens this run's folder with its backup and reports"/>
+            <Button x:Name="BatchListButton" Content="Batches..." Margin="0,0,8,6" ToolTip="Saved batches: choose one and check it, see which are done, run the next one or run failures again"/>
             <Button x:Name="FixButton" Content="How to fix..." Margin="0,0,8,6" IsEnabled="False" ToolTip="Explains in plain words why the selected row is skipped or failed, and how to fix it. You can also double-click a row."/>
             <Button x:Name="HelpTipPilot" Tag="pilot" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="0,0,8,6" FontWeight="SemiBold" ToolTip="Show the guide for pilots, batches and reports"/>
           </WrapPanel>
@@ -1142,6 +1144,7 @@ $state = @{
     Demo         = $false
     Preflight    = $null
     Paths        = $null
+    Batch        = $null
     SettingsKey  = $null
     Results      = $null
     RollbackPlan = $null
@@ -1295,6 +1298,7 @@ function Get-SetupSummary {
     }
     $parts.Add($(if ((Get-Directory) -eq 'EXO') { 'Exchange Online' } else { 'Active Directory' }))
     if ($state.Preflight) { $parts.Add("$(@($state.Preflight.Plan).Count) account(s)") }
+    if ($state.Batch) { $parts.Add([string]$state.Batch.Name) }
     return ($parts -join $dot)
 }
 
@@ -2789,7 +2793,22 @@ function Invoke-SmokeAndScreenshots {
             $nst.TimeBox.SelectedIndex = 38
             $nst.NoteBox.Text = 'after hours'
             $whenPicked = Get-NoticeOptionsDate $nst
-            $nst.Calendar.SelectedDate = [datetime]::Today.AddDays(3)
+            # The pop-up calendar: it opens from the button, shows big day buttons in the app's
+            # colours, and choosing a day sets the date and closes it.
+            # This window is never shown, and a pop-up that closes on a click outside cannot stay
+            # open without one: the check is that the button asked for it and drew the month.
+            $nst.Popup.StaysOpen = $true
+            $nst.PickButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+            $calendarOpened = ([int]$nst.PopupOpens -eq 1 -and [string]$nst.MonthText.Text -eq [datetime]::Today.ToString('MMMM yyyy'))
+            $calendarShown = [bool]$nst.Popup.IsOpen
+            $wanted = [datetime]::Today.AddDays(3)
+            if ($wanted.Month -ne [datetime]::Today.Month) { $nst.Month = (Get-Date -Year $wanted.Year -Month $wanted.Month -Day 1).Date; Update-NoticeCalendar $nst }
+            $dayButton = @($nst.DayButtons | Where-Object { $_.Tag.Date -eq $wanted })[0]
+            $dayBig = ([double]$dayButton.Height -ge 40)
+            $dayButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+            $calendarClosed = (-not $nst.Popup.IsOpen)
+            $log.Add("Pop-up calendar: asked to open $calendarOpened (on screen in this hidden window: $calendarShown), 42 day buttons $($nst.DayButtons.Count -eq 42), big $dayBig, closed after a pick $calendarClosed, month '$($nst.MonthText.Text)'")
+            if (-not ($calendarOpened -and $nst.DayButtons.Count -eq 42 -and $dayBig -and $calendarClosed)) { $ok = $false; $log.Add('The pop-up calendar of the notice window did not work as expected.') }
             $whenCalendar = Get-NoticeOptionsDate $nst
             $noticeHtml = [string]$nst.Html
             $noticePlain = [string]$nst.PlainBox.Text
@@ -3149,6 +3168,29 @@ function Invoke-SmokeAndScreenshots {
             if (-not ($listed -and $armed -and $keptOnNo -and $goneOnYes -and $goneNoQuestion -and $openKept)) { $ok = $false; $log.Add('Deleting past runs did not work as expected.') }
         }
         catch { $ok = $false; $log.Add("Delete past runs failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
+        # Batches: saved files are listed with their status, a batch can be checked from the list
+        # (which links it to its run), marked skipped, and failures of a run become a new batch.
+        try {
+            $bFolder = Join-Path $state.Paths.Folder 'Batches'
+            $bFiles = @(Export-SmtpMigrationBatches -Preflight $state.Preflight -BatchSize 2 -OutputFolder $bFolder)
+            $setPath = Join-Path $bFolder 'Batches.json'
+            $setListed = (@(Get-SmtpMigrationBatchSets -Root $ui.OutputBox.Text.Trim() | Where-Object { [string]$_.SetPath -eq $setPath }).Count -eq 1)
+            $bWindow = Show-BatchManager -SetPath $setPath -NoShow
+            $bRows = @($bWindow.Tag.Grid.ItemsSource).Count
+            $bProgress = [string]$bWindow.Tag.Progress.Text
+            $bPicked = [string]$bWindow.Tag.SetPath
+            $bWindow.Close()
+            $bRan = Start-BatchCheck -SetPath $setPath -Name 'Batch-01'
+            $bNow = @(Get-SmtpMigrationBatches -SetPath $setPath)
+            $bFirst = @($bNow | Where-Object { $_.Name -eq 'Batch-01' })[0]
+            $bLinked = ([string]$bFirst.Status -eq 'Checked' -and [string]$bFirst.Run -eq (Split-Path -Leaf $state.Paths.Folder) -and [string]$bFirst.BackupPath)
+            $bSummary = (Get-SetupSummary) -match 'Batch-01'
+            Set-SmtpMigrationBatchMark -SetPath $setPath -Name 'Batch-02' -Mark 'Skipped'
+            $bSkipped = ([string]@(Get-SmtpMigrationBatches -SetPath $setPath | Where-Object { $_.Name -eq 'Batch-02' })[0].Status -eq 'Skipped')
+            $log.Add("Batches: $($bFiles.Count) file(s) saved, set listed $setListed, window shows $bRows row(s) of the right set $($bPicked -eq $setPath), progress '$bProgress', check started from the list $bRan, linked to its run $bLinked, shown in the summary $bSummary, marked skipped $bSkipped")
+            if (-not ($bFiles.Count -ge 2 -and $setListed -and $bRows -eq $bFiles.Count -and $bPicked -eq $setPath -and $bProgress -match '^0 of' -and $bRan -and $bLinked -and $bSummary -and $bSkipped)) { $ok = $false; $log.Add('Batches in the app did not work as expected.') }
+        }
+        catch { $ok = $false; $log.Add("Batches failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
     }
     catch { $ok = $false; $log.Add("Tick box apply failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
     $log.Insert(0, $(if ($ok) { 'SMOKE PASS' } else { 'SMOKE FAIL' }))
@@ -3437,6 +3479,7 @@ function Clear-Plan {
     $state.NoticeOptions = $null
     $state.Paths = $null
     $state.SignInWarnings = @()
+    $state.Batch = $null
     $ui.ApplyConfirmBox.Text = ''
     $ui.SummaryText.Text = ''
     Show-Plan
@@ -3936,6 +3979,12 @@ $ui.PreflightButton.Add_Click({
             $state.Preflight = $preflight
             $state.Paths = $paths
             $state.SettingsKey = $key
+            # A batch file being checked: note the run on the batch, so its status and undo can be found.
+            $state.Batch = $(if ($ui.UseCsvRadio.IsChecked) { Find-BatchForFile ($ui.CsvBox.Text.Trim().Trim('"')) } else { $null })
+            if ($state.Batch) {
+                try { Add-SmtpMigrationBatchRun -SetPath $state.Batch.SetPath -Name $state.Batch.Name -RunFolder $paths.Folder; Write-Log "This is batch $($state.Batch.Name). Its status is kept in the Batches window." }
+                catch { Write-Log "Batches: could not note this run. $($_.Exception.Message)"; $state.Batch = $null }
+            }
             $ui.BackupBox.Text = $paths.BackupJson
             Show-Plan
             # The list is what matters now: fold steps 2 and 3 to one line ("Edit settings" brings them back).
@@ -4036,10 +4085,19 @@ $ui.BatchButton.Add_Click({
         $size = 0
         if (-not [int]::TryParse($ui.BatchSizeBox.Text.Trim(), [ref]$size) -or $size -lt 1) { Show-Error 'Enter a batch size of 1 or more.'; return }
         $folder = Join-Path $state.Paths.Folder 'Batches'
+        $setPath = Join-Path $folder 'Batches.json'
+        if (Test-Path -LiteralPath $setPath) {
+            $used = @()
+            try { $used = @(Get-SmtpMigrationBatches -SetPath $setPath | Where-Object { $_.Run -or $_.Mark }) } catch { }
+            if ($used.Count -gt 0 -and -not (Confirm-Action -Text "This check already has saved batches, and $($used.Count) of them have been run or marked. Saving again replaces the list and forgets that.`n`nThe runs themselves and their backups are kept." -Title 'Replace the saved batches?' -OkText 'Replace them')) { return }
+        }
         $files = @(Export-SmtpMigrationBatches -Preflight $state.Preflight -BatchSize $size -OutputFolder $folder)
-        Write-Log "Saved $($files.Count) batch file(s) in $folder. Load one at a time as the CSV list."
-        Show-Message "Saved $($files.Count) batch file(s) in:`n$folder`n`nFor each batch: choose the file in Step 3, run the check, then apply."
+        if ($files.Count -eq 0) { Show-Message 'No account is marked "Will change", so there is nothing to put in a batch.'; return }
+        Write-Log "Saved $($files.Count) batch file(s) in $folder. Choose 'Batches...' to check and apply them one at a time."
+        if (Confirm-Action -Text "Saved $($files.Count) batch file(s). Nothing was changed.`n`nOpen the list of batches to check the first one? You then review it and apply it as usual, and come back for the next." -Title 'Batches saved' -OkText 'Open the batches' -CancelText 'Close' -Kind 'Information' -Path $folder -PathLabel 'Saved in') { Show-BatchManager -SetPath $setPath }
     })
+$ui.BatchesButton.Add_Click({ Show-BatchManager })
+$ui.BatchListButton.Add_Click({ Show-BatchManager -SetPath $(if ($state.Batch) { [string]$state.Batch.SetPath } else { '' }) })
 
 $ui.NoticeButton.Add_Click({
         if (-not $state.Preflight) { return }
@@ -4135,6 +4193,7 @@ $ui.ApplyButton.Add_Click({
             Write-Log "Results saved: $($state.Paths.ResultsCsv)"
             Set-Status "Apply complete: $ok succeeded, $bad failed." 100
 
+            if ($state.Batch) { Write-Log "Batch $($state.Batch.Name) applied. Choose 'Batches...' for the next one." }
             $next = if ((Get-Directory) -eq 'AD') { "`n`nNext: click 'Run delta sync now' (or wait for the next automatic sync) so Microsoft 365 picks up the change." } else { '' }
             Show-Message "$ok account(s) changed and verified, $bad failed.$next`n`nTo undo, use the 'Undo a run' tab with:`n$($state.Paths.BackupJson)" -Icon $(if ($bad) { 'Warning' } else { 'Information' })
         }
@@ -4410,6 +4469,7 @@ $window.Add_Loaded({ Set-ConsoleVisible $false })
 
 # Settings, theme and remembered entries.
 $script:AppSettings = Get-AppSettings -DataRoot $DataRoot
+Restore-NoticeLogo
 foreach ($item in $ui.RunDeleteConfirmBox.Items) { if ([string]$item.Tag -eq [string]$script:AppSettings.RunDeleteConfirm) { $ui.RunDeleteConfirmBox.SelectedItem = $item } }
 $ui.AppVersionText.Text = $(if ($AppVersion -eq 'dev') { 'dev' } else { "v$AppVersion" })
 $ui.DataFolderText.Text = "Settings, update downloads and the previous version (for recovery) are kept in $DataRoot. Reports and backups are saved where 'Save reports to' points (by default Documents\SMTP-Migration)."

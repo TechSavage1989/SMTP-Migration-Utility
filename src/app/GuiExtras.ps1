@@ -909,6 +909,8 @@ function Update-NoticeOptionsView {
     else { $St.WhenText.Text = 'No date chosen. The notice will say: soon' }
     $n = Get-SmtpMigrationUserNoticeText -Person $St.Sample -ChangeDate $text -Organization $St.OrgBox.Text.Trim() -Contact $St.ContactBox.Text.Trim()
     $St.Html = [string]$n.Html
+    # The preview has no message to take the logo from, so it gets the picture itself.
+    if ($n.Logo) { $St.Html = $St.Html.Replace("cid:$($n.Logo.ContentId)", [string]$n.Logo.DataUri) }
     $St.PlainBox.Text = "To: $($n.To)`r`nSubject: $($n.Subject)`r`n`r`n$($n.Body)"
     $St.SubjectText.Text = "To: $($n.To)     Subject: $($n.Subject)"
     # The designed preview is redrawn a moment after the last keystroke, not on every one.
@@ -921,8 +923,7 @@ function Set-NoticeOptionsDate {
     $St.Busy = $true
     try {
         $St.Date = $Date
-        $St.Calendar.SelectedDate = $Date
-        if ($null -ne $Date) { $St.Calendar.DisplayDate = [datetime]$Date }
+        if ($null -ne $Date) { $St.Month = (Get-Date -Year ([datetime]$Date).Year -Month ([datetime]$Date).Month -Day 1).Date }
         if (-not $KeepTime) {
             if ($St.CustomTime) { $St.TimeBox.Items.Remove($St.CustomTime); $St.CustomTime = $null }
             if ($null -ne $Time) {
@@ -938,9 +939,148 @@ function Set-NoticeOptionsDate {
         }
     }
     finally { $St.Busy = $false }
-    $St.Calendar.Visibility = 'Collapsed'
-    $St.PickButton.Content = 'Calendar...'
+    $St.Popup.IsOpen = $false
+    Update-NoticeCalendar $St
     Update-NoticeOptionsView $St
+}
+
+function Update-NoticeCalendar {
+    # Draws the month shown in the pop-up calendar: the chosen day filled in, today outlined,
+    # days of the months before and after in grey.
+    param($St)
+    $first = [datetime]$St.Month
+    $St.MonthText.Text = $first.ToString('MMMM yyyy')
+    $firstDay = [int][System.Globalization.CultureInfo]::CurrentCulture.DateTimeFormat.FirstDayOfWeek
+    $start = $first.AddDays( - (([int]$first.DayOfWeek - $firstDay + 7) % 7))
+    for ($i = 0; $i -lt 42; $i++) {
+        $day = $start.AddDays($i)
+        $b = $St.DayButtons[$i]
+        $b.Content = [string]$day.Day
+        $b.Tag = @{ St = $St; Date = $day }
+        $picked = ($null -ne $St.Date -and ([datetime]$St.Date).Date -eq $day)
+        $isToday = ($day -eq [datetime]::Today)
+        foreach ($property in @([System.Windows.FrameworkElement]::StyleProperty, [System.Windows.Controls.Control]::BorderThicknessProperty, [System.Windows.Controls.Control]::BorderBrushProperty)) { $b.ClearValue($property) }
+        if ($picked) { $b.Style = $window.Resources['Primary'] }
+        elseif ($isToday) { $b.BorderBrush = Get-Brush 'B.Accent'; $b.BorderThickness = New-Object System.Windows.Thickness 2 }
+        $b.Opacity = $(if ($day.Month -eq $first.Month) { 1.0 } else { 0.4 })
+        $b.FontWeight = $(if ($isToday) { 'Bold' } else { 'Normal' })
+        $b.ToolTip = $(if ($isToday) { 'Today' } else { $day.ToString('D') })
+    }
+}
+
+function New-NoticeCalendarPopup {
+    # A large calendar that opens under the "Calendar..." button, in the app's colours, and
+    # closes when a day is picked. Everything it needs later sits in $St and the buttons' Tags.
+    param($St)
+    $St.Month = (Get-Date -Day 1).Date
+    $pop = New-Object System.Windows.Controls.Primitives.Popup
+    $pop.PlacementTarget = $St.PickButton
+    $pop.Placement = 'Bottom'
+    $pop.VerticalOffset = 6
+    $pop.StaysOpen = $false
+    $pop.AllowsTransparency = $true
+    $pop.Tag = $St
+    $frame = New-Object System.Windows.Controls.Border
+    $frame.Background = Get-Brush 'B.Surface'
+    $frame.BorderBrush = Get-Brush 'B.Line'
+    $frame.BorderThickness = '1'; $frame.CornerRadius = '10'; $frame.Padding = '14'; $frame.Margin = '0,0,12,12'
+    $shadow = New-Object System.Windows.Media.Effects.DropShadowEffect
+    $shadow.BlurRadius = 16; $shadow.ShadowDepth = 3; $shadow.Opacity = 0.35
+    $frame.Effect = $shadow
+    $panel = New-Object System.Windows.Controls.StackPanel
+    $panel.Width = 364
+    $head = New-Object System.Windows.Controls.DockPanel
+    $head.Margin = '0,0,0,8'
+    $mkNav = { param($Text, $Tip, $Dock) $b = New-Object System.Windows.Controls.Button; $b.Content = $Text; $b.ToolTip = $Tip; $b.Width = 44; $b.Height = 38; $b.Padding = '0'; $b.Margin = '0'; $b.FontSize = 16; $b.Tag = $St; [System.Windows.Controls.DockPanel]::SetDock($b, $Dock); $b }
+    $prev = & $mkNav '<' 'Previous month' 'Left'
+    $next = & $mkNav '>' 'Next month' 'Right'
+    $St.MonthText = New-GuiText -Value '' -Size 17 -Weight 'SemiBold'
+    $St.MonthText.HorizontalAlignment = 'Center'; $St.MonthText.VerticalAlignment = 'Center'
+    [void]$head.Children.Add($prev); [void]$head.Children.Add($next); [void]$head.Children.Add($St.MonthText)
+    [void]$panel.Children.Add($head)
+    $days = New-Object System.Windows.Controls.Primitives.UniformGrid
+    $days.Columns = 7
+    $format = [System.Globalization.CultureInfo]::CurrentCulture.DateTimeFormat
+    for ($i = 0; $i -lt 7; $i++) {
+        $name = New-GuiText -Value ([string]$format.AbbreviatedDayNames[([int]$format.FirstDayOfWeek + $i) % 7]) -Brush 'B.Muted' -Size 12 -Weight 'SemiBold' -Space '0,0,0,4'
+        $name.TextAlignment = 'Center'
+        [void]$days.Children.Add($name)
+    }
+    $St.DayButtons = New-Object System.Collections.ArrayList
+    for ($i = 0; $i -lt 42; $i++) {
+        $b = New-Object System.Windows.Controls.Button
+        $b.Height = 44; $b.Margin = '2'; $b.Padding = '0'; $b.MinHeight = 0; $b.FontSize = 15
+        $b.Add_Click({ param($src, $e) Set-NoticeOptionsDate -St $src.Tag.St -Date $src.Tag.Date -KeepTime })
+        [void]$St.DayButtons.Add($b)
+        [void]$days.Children.Add($b)
+    }
+    [void]$panel.Children.Add($days)
+    $foot = New-Object System.Windows.Controls.DockPanel
+    $foot.Margin = '0,10,0,0'
+    $today = New-Object System.Windows.Controls.Button
+    $today.Content = 'Today'; $today.Tag = $St; $today.HorizontalAlignment = 'Left'
+    $today.Add_Click({ param($src, $e) Set-NoticeOptionsDate -St $src.Tag -Date ([datetime]::Today) -KeepTime })
+    [void]$foot.Children.Add($today)
+    [void]$panel.Children.Add($foot)
+    $frame.Child = $panel
+    $pop.Child = $frame
+    $prev.Add_Click({ param($src, $e) $src.Tag.Month = ([datetime]$src.Tag.Month).AddMonths(-1); Update-NoticeCalendar $src.Tag })
+    $next.Add_Click({ param($src, $e) $src.Tag.Month = ([datetime]$src.Tag.Month).AddMonths(1); Update-NoticeCalendar $src.Tag })
+    # A click on the button while the calendar is open closes it (the click outside does that);
+    # remembering when it closed stops the same click from opening it again.
+    $pop.Add_Closed({ param($src, $e) $src.Tag.PopupClosed = [DateTime]::UtcNow })
+    $St.Popup = $pop
+    $St.PopupClosed = [DateTime]::MinValue
+    $St.PopupOpens = 0
+    Update-NoticeCalendar $St
+    return $pop
+}
+
+function Set-NoticeLogoView {
+    # Shows the chosen logo (or that there is none) in the notice window.
+    param($St)
+    $logo = Get-SmtpMigrationNoticeLogo
+    $St.LogoRemove.IsEnabled = [bool]$logo
+    $St.LogoImage.Source = $null
+    if ($logo) {
+        try {
+            $bmp = New-Object System.Windows.Media.Imaging.BitmapImage
+            $bmp.BeginInit(); $bmp.CacheOption = 'OnLoad'; $bmp.StreamSource = (New-Object System.IO.MemoryStream(, [Convert]::FromBase64String([string]$logo.Base64))); $bmp.EndInit()
+            $St.LogoImage.Source = $bmp
+        }
+        catch { }
+        $St.LogoText.Text = "Shown at the top of every notice, $($logo.Width) x $($logo.Height)."
+    }
+    else { $St.LogoText.Text = 'None. Optional: a PNG or JPG, shown at the top of every notice.' }
+    $St.LogoFrame.Visibility = $(if ($logo) { 'Visible' } else { 'Collapsed' })
+}
+
+function Set-NoticeLogo {
+    # Takes a picture as the logo of the notice (it is copied, made small enough for email and
+    # remembered), or removes the logo when no path is given. Returns $true when it worked.
+    param([string]$Path)
+    $kept = Join-Path $DataRoot 'notice-logo.png'
+    try {
+        if ($Path) {
+            [void](ConvertTo-SmtpMigrationNoticeLogo -Path $Path -OutFile $kept)
+            Set-SmtpMigrationNoticeLogo -Path $kept
+            $script:AppSettings.NoticeLogo = $kept
+        }
+        else {
+            Set-SmtpMigrationNoticeLogo
+            $script:AppSettings.NoticeLogo = ''
+        }
+        if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }
+        return $true
+    }
+    catch { Show-Error "The logo could not be used. $($_.Exception.Message)"; return $false }
+}
+
+function Restore-NoticeLogo {
+    # At startup: the logo remembered from last time, if its file is still there.
+    $kept = [string]$script:AppSettings.NoticeLogo
+    if (-not $kept -or -not (Test-Path -LiteralPath $kept)) { return }
+    try { Set-SmtpMigrationNoticeLogo -Path $kept } catch { Write-Log "Notice logo: $($_.Exception.Message)" }
 }
 
 function Show-NoticeOptions {
@@ -958,6 +1098,8 @@ function Show-NoticeOptions {
     $layout.Margin = '20'
     $root = New-Object System.Windows.Controls.StackPanel
     [System.Windows.Controls.DockPanel]::SetDock($root, 'Top')
+    # The fields keep a readable width when the window is made very wide.
+    $root.MaxWidth = 760; $root.HorizontalAlignment = 'Left'
     [void]$layout.Children.Add($root)
     [void]$root.Children.Add((New-GuiText -Value 'User notice' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
     [void]$root.Children.Add((New-GuiText -Value "Each person's name, old and new address and sign-in change are filled in from the check. Add the details below; leave any blank to keep the wording general." -Brush 'B.Muted' -Space '0,0,0,12'))
@@ -990,10 +1132,8 @@ function Show-NoticeOptions {
     $st.TimeBox = $timeBox
     [void]$quick.Children.Add($timeBox)
     [void]$root.Children.Add($quick)
-    $calendar = New-Object System.Windows.Controls.Calendar
-    $calendar.HorizontalAlignment = 'Left'; $calendar.Margin = '0,0,0,6'; $calendar.Visibility = 'Collapsed'; $calendar.Tag = $st
-    $st.Calendar = $calendar
-    [void]$root.Children.Add($calendar)
+    # The calendar opens over the window, so nothing below moves.
+    [void]$root.Children.Add((New-NoticeCalendarPopup $st))
     [void]$root.Children.Add((New-GuiText -Value 'Extra words about the time (optional, for example: after 6 pm, or: over the weekend)' -Brush 'B.Muted' -Space '0,2,0,4'))
     $noteBox = New-Object System.Windows.Controls.TextBox
     $noteBox.Tag = $st; $st.NoteBox = $noteBox
@@ -1011,6 +1151,27 @@ function Show-NoticeOptions {
     $orgBox.Text = [string]$script:AppSettings.ReportOrganization
     $orgBox.Tag = $st; $st.OrgBox = $orgBox
     [void]$root.Children.Add($orgBox)
+
+    # Logo: optional, shown at the top of the email and carried inside it.
+    [void]$root.Children.Add((New-GuiText -Value 'Logo' -Space '0,10,0,4'))
+    $logoRow = New-Object System.Windows.Controls.WrapPanel
+    $logoPick = New-Object System.Windows.Controls.Button
+    $logoPick.Content = 'Choose a logo...'; $logoPick.Margin = '0,0,8,0'; $logoPick.Tag = $st
+    $logoPick.ToolTip = 'A PNG or JPG picture. It is made small enough for email and remembered for next time.'
+    $logoRemove = New-Object System.Windows.Controls.Button
+    $logoRemove.Content = 'Remove'; $logoRemove.Margin = '0,0,12,0'; $logoRemove.Tag = $st
+    $logoFrame = New-Object System.Windows.Controls.Border
+    $logoFrame.Background = [System.Windows.Media.Brushes]::White
+    $logoFrame.BorderBrush = Get-Brush 'B.Line'; $logoFrame.BorderThickness = '1'; $logoFrame.CornerRadius = '4'; $logoFrame.Padding = '6,3'; $logoFrame.Margin = '0,0,12,0'
+    $logoImage = New-Object System.Windows.Controls.Image
+    $logoImage.MaxHeight = 30; $logoImage.MaxWidth = 120; $logoImage.Stretch = 'Uniform'
+    $logoFrame.Child = $logoImage
+    $logoText = New-GuiText -Value '' -Brush 'B.Muted'
+    $logoText.VerticalAlignment = 'Center'
+    $st.LogoPick = $logoPick; $st.LogoRemove = $logoRemove; $st.LogoImage = $logoImage; $st.LogoFrame = $logoFrame; $st.LogoText = $logoText
+    foreach ($c in @($logoPick, $logoRemove, $logoFrame, $logoText)) { [void]$logoRow.Children.Add($c) }
+    [void]$root.Children.Add($logoRow)
+    Set-NoticeLogoView $st
 
     # Preview: the designed email as people will see it, and the plain-text version.
     $head = New-Object System.Windows.Controls.DockPanel
@@ -1071,17 +1232,18 @@ function Show-NoticeOptions {
         })
     $st.ClearButton.Add_Click({ param($src, $e) Set-NoticeOptionsDate -St $src.Tag -Date $null -Time $null })
     $st.PickButton.Add_Click({ param($src, $e)
-            $cal = $src.Tag.Calendar
-            $open = ($cal.Visibility -ne 'Visible')
-            $cal.Visibility = $(if ($open) { 'Visible' } else { 'Collapsed' })
-            $src.Content = $(if ($open) { 'Hide calendar' } else { 'Calendar...' })
+            $s = $src.Tag
+            if (([DateTime]::UtcNow - [DateTime]$s.PopupClosed).TotalMilliseconds -lt 250) { return }
+            if ($null -ne $s.Date) { $s.Month = (Get-Date -Year ([datetime]$s.Date).Year -Month ([datetime]$s.Date).Month -Day 1).Date }
+            Update-NoticeCalendar $s
+            $s.Popup.IsOpen = $true
+            $s.PopupOpens = [int]$s.PopupOpens + 1
         })
-    $calendar.Add_SelectedDatesChanged({ param($src, $e)
-            if ($src.Tag.Busy) { return }
-            # A calendar keeps the mouse after a click; give it back so the next click works.
-            [void][System.Windows.Input.Mouse]::Capture($null)
-            Set-NoticeOptionsDate -St $src.Tag -Date $src.SelectedDate -KeepTime
+    $logoPick.Add_Click({ param($src, $e)
+            $file = Select-File -Filter 'Pictures (*.png;*.jpg;*.jpeg;*.gif;*.bmp)|*.png;*.jpg;*.jpeg;*.gif;*.bmp|All files (*.*)|*.*' -Title 'Choose a logo for the notice'
+            if ($file -and (Set-NoticeLogo -Path $file)) { Set-NoticeLogoView $src.Tag; Update-NoticeOptionsView $src.Tag }
         })
+    $logoRemove.Add_Click({ param($src, $e) if (Set-NoticeLogo) { Set-NoticeLogoView $src.Tag; Update-NoticeOptionsView $src.Tag } })
     $timeBox.Add_SelectionChanged({ param($src, $e)
             if ($src.Tag.Busy) { return }
             $picked = $src.SelectedItem
@@ -1352,6 +1514,250 @@ function Show-SendNotices {
 # -----------------------------------------------------------------------------
 # Lists: clicking a row that is already selected deselects it
 # -----------------------------------------------------------------------------
+
+# -----------------------------------------------------------------------------
+# Batches: choose a saved batch and check it, see what has happened to each one.
+# -----------------------------------------------------------------------------
+
+function Set-ComboByTag {
+    param($Combo, [string]$Tag)
+    foreach ($item in $Combo.Items) { if ([string]$item.Tag -eq $Tag) { $Combo.SelectedItem = $item; return } }
+}
+
+function Set-FormFromBatchSettings {
+    # Puts the domains and options a set of batches was saved with back into steps 1 to 3,
+    # so a batch is checked the same way as the plan it came from.
+    param($Settings)
+    if (-not $Settings -or $Settings.Count -eq 0) { return }
+    if (-not $state.Demo) {
+        if ([string]$Settings['Directory'] -eq 'EXO') { $ui.TargetCloudRadio.IsChecked = $true }
+        elseif ([string]$Settings['Directory'] -eq 'AD') { $ui.TargetAdRadio.IsChecked = $true }
+    }
+    $change = [string]$Settings['Change']
+    if ($change -eq 'UpnOnly') { $ui.ChangeUpnRadio.IsChecked = $true }
+    elseif ($change -eq 'Smtp' -or -not $change) { $ui.ChangeSmtpRadio.IsChecked = $true }
+    else { $ui.ChangeRoutingRadio.IsChecked = $true; Set-ComboByTag $ui.RoutingActionBox $change }
+    if ($Settings['OldDomain']) { $ui.OldDomainBox.Text = [string]$Settings['OldDomain'] }
+    if ($Settings['NewDomain']) { $ui.NewDomainBox.Text = [string]$Settings['NewDomain'] }
+    if ($Settings['RoutingDomain']) { $ui.RoutingDomainBox.Text = [string]$Settings['RoutingDomain'] }
+    if ($change -eq 'Smtp' -and $Settings.ContainsKey('UpdateUpn')) { $ui.UpdateUpnBox.IsChecked = [bool]$Settings['UpdateUpn'] }
+    if ($Settings['UpnMode']) { Set-ComboByTag $ui.UpnModeBox ([string]$Settings['UpnMode']) }
+    if ($Settings['NewLocalPart']) { Set-ComboByTag $ui.NewLocalPartBox ([string]$Settings['NewLocalPart']) }
+}
+
+function Find-BatchForFile {
+    # The saved batch a CSV file belongs to (it sits beside a Batches.json that lists it), or nothing.
+    param([string]$File)
+    try {
+        if (-not $File -or -not (Test-Path -LiteralPath $File)) { return $null }
+        $full = (Get-Item -LiteralPath $File).FullName
+        $setPath = Join-Path (Split-Path -Parent $full) 'Batches.json'
+        if (-not (Test-Path -LiteralPath $setPath)) { return $null }
+        $hit = @(Get-SmtpMigrationBatches -SetPath $setPath | Where-Object { [string]$_.File -eq $full })
+        if ($hit.Count -eq 0) { return $null }
+        return @{ SetPath = $setPath; Name = [string]$hit[0].Name; File = $full }
+    }
+    catch { return $null }
+}
+
+function Start-BatchCheck {
+    # Loads one batch as the list of accounts, restores the set's options and runs the check.
+    # Nothing is changed: applying stays a separate, confirmed step. Returns $true when the
+    # check ran and the batch is now linked to its run.
+    param([string]$SetPath, [string]$Name)
+    $batch = @(Get-SmtpMigrationBatches -SetPath $SetPath | Where-Object { $_.Name -eq $Name })
+    if ($batch.Count -eq 0) { Show-Error "Batch '$Name' is no longer in the list."; return $false }
+    if (-not $batch[0].FileExists) { Show-Error "The file of batch '$Name' has been deleted, so it cannot be checked."; return $false }
+    Set-FormFromBatchSettings (Get-SmtpMigrationBatchSettings -SetPath $SetPath)
+    $ui.UseCsvRadio.IsChecked = $true
+    $ui.CsvBox.Text = [string]$batch[0].File
+    $ui.Tabs.SelectedIndex = 0
+    Write-Log "Batch $Name ($($batch[0].Accounts) account(s)): running the check. Nothing is changed until you apply."
+    $ui.PreflightButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+    return [bool]($state.Batch -and [string]$state.Batch.Name -eq $Name)
+}
+
+function Show-BatchRun {
+    # Shows a batch's run on the Undo page, where it can be previewed and undone.
+    param([string]$BackupPath)
+    if (-not $BackupPath -or -not (Test-Path -LiteralPath $BackupPath)) { Show-Message 'This run is no longer in the reports folder, so it cannot be shown or undone from here.' -Icon 'Warning'; return $false }
+    $ui.BackupBox.Text = $BackupPath
+    $ui.UndoTab.IsSelected = $true
+    Update-RunHistory
+    return $true
+}
+
+function Remove-BatchFile {
+    # Deletes one batch's file (Recycle Bin). Asks first unless Settings says never to ask.
+    param([string]$SetPath, $Batch, $Owner)
+    if (-not $Batch) { return $false }
+    if ([string]$script:AppSettings.RunDeleteConfirm -ne 'Never') {
+        $text = "Delete the file of $($Batch.Name) ($($Batch.Accounts) account(s))?`n`nIt goes to the Recycle Bin. No account is changed, and runs and their backups are kept."
+        if ($Batch.Pending) { $text += "`n`nThis batch has not been applied yet. Without the file it cannot be run from here." }
+        if (-not (Confirm-Action -Text $text -Title 'Delete this batch file?' -OkText 'Delete the file' -Danger -Owner $Owner)) { return $false }
+    }
+    try { Remove-SmtpMigrationBatchFile -SetPath $SetPath -Name ([string]$Batch.Name); Write-Log "Deleted the file of batch $($Batch.Name)."; return $true }
+    catch { Show-Error "Could not delete the batch file. $($_.Exception.Message)"; return $false }
+}
+
+function Show-BatchManager {
+    # The Batches window: every saved set of batches, what has happened to each batch, and the
+    # buttons to check one, check the next, run failures again, mark, open, show its run, delete.
+    # -NoShow returns the window without opening it (window test).
+    param([string]$SetPath, [switch]$NoShow)
+    $root = $ui.OutputBox.Text.Trim()
+    $sets = @(Get-SmtpMigrationBatchSets -Root $root)
+    if ($sets.Count -eq 0) {
+        if ($NoShow) { return $null }
+        Show-Message "There are no saved batches in:`n$root`n`nTo make some: run a check, then choose 'Save batch files...' under the list. They will appear here, ready to run one at a time."
+        return
+    }
+    $d = New-DialogWindow -Title 'Batches' -Width 1000 -Height 620
+    $dock = New-Object System.Windows.Controls.DockPanel
+    $dock.Margin = '16'
+
+    $top = New-Object System.Windows.Controls.StackPanel
+    [System.Windows.Controls.DockPanel]::SetDock($top, 'Top')
+    [void]$top.Children.Add((New-GuiText -Value 'Batches' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
+    [void]$top.Children.Add((New-GuiText -Value 'Run a migration in stages. Choose a batch and check it: the app loads its accounts with the same domains and options, and shows the list. You then apply it as usual, with the same backup and confirmation. Nothing here changes an account.' -Brush 'B.Muted' -Space '0,0,0,10'))
+    $setBox = New-Object System.Windows.Controls.ComboBox
+    $setBox.Name = 'BatchSetBox'
+    $setBox.Margin = '0,0,0,8'
+    foreach ($s in $sets) {
+        $item = New-Object System.Windows.Controls.ComboBoxItem
+        $item.Content = [string]$s.Label; $item.Tag = [string]$s.SetPath
+        [void]$setBox.Items.Add($item)
+    }
+    [void]$top.Children.Add($setBox)
+    $bar = New-Object System.Windows.Controls.ProgressBar
+    $bar.Height = 8; $bar.Minimum = 0; $bar.Maximum = 1; $bar.Margin = '0,0,0,4'
+    [void]$top.Children.Add($bar)
+    $progress = New-GuiText -Value '' -Space '0,0,0,10'
+    [void]$top.Children.Add($progress)
+
+    $bottom = New-Object System.Windows.Controls.StackPanel
+    [System.Windows.Controls.DockPanel]::SetDock($bottom, 'Bottom')
+    $note = New-GuiText -Value '' -Brush 'B.Muted' -Space '0,8,0,0'
+    $more = New-Object System.Windows.Controls.WrapPanel
+    $more.Margin = '0,10,0,0'
+    $main = New-Object System.Windows.Controls.StackPanel
+    $main.Orientation = 'Horizontal'; $main.HorizontalAlignment = 'Right'; $main.Margin = '0,12,0,0'
+
+    $grid = New-Object System.Windows.Controls.DataGrid
+    $grid.Name = 'BatchGrid'
+    $grid.AutoGenerateColumns = $false
+    $grid.IsReadOnly = $true
+    $grid.SelectionMode = 'Single'
+    foreach ($c in @(@('Batch', 'Name', 150), @('Accounts', 'Accounts', 80), @('Status', 'Status', 160), @('When', 'When', 140), @('Changed', 'Changed', 80), @('Failed', 'Failed', 70), @('Its run (for undo)', 'Run', 240))) {
+        $col = New-Object System.Windows.Controls.DataGridTextColumn
+        $col.Header = $c[0]; $col.Binding = (New-Object System.Windows.Data.Binding $c[1]); $col.Width = $c[2]
+        [void]$grid.Columns.Add($col)
+    }
+
+    $mk = { param($Text, $Tip, [switch]$Primary) $b = New-DialogButton $Text -Primary:$Primary; $b.ToolTip = $Tip; $b.Margin = '0,0,8,6'; $b }
+    $checkButton = & $mk 'Check this batch' 'Loads this batch with its domains and options and runs the check. Nothing is changed.' -Primary
+    $nextButton = & $mk 'Check the next one' 'Checks the first batch that has not been applied, skipped or marked done.'
+    $retryButton = & $mk 'Run failures again...' 'Makes a new batch with only the accounts that failed in this batch''s last run.'
+    $doneButton = & $mk 'Mark done' 'For a batch you handled outside this window. It then counts as done.'
+    $skipButton = & $mk 'Mark skipped' 'Leaves this batch out. "Check the next one" passes over it.'
+    $clearButton = & $mk 'Clear mark' 'Removes "done" or "skipped" so the batch is waiting again.'
+    $runButton = & $mk 'Show its run' 'Opens this batch''s run on the Undo page, where you can preview and undo it.'
+    $fileButton = & $mk 'Open file' 'Opens the batch''s CSV file.'
+    $folderButton = & $mk 'Open folder' 'Opens the folder that holds these batch files.'
+    $deleteButton = & $mk 'Delete file...' 'Deletes this batch''s file (Recycle Bin). Runs and their backups are kept.'
+    foreach ($b in @($retryButton, $doneButton, $skipButton, $clearButton, $runButton, $fileButton, $folderButton, $deleteButton)) { [void]$more.Children.Add($b) }
+    $close = New-DialogButton 'Close'
+    foreach ($b in @($nextButton, $checkButton, $close)) { $b.Margin = '8,0,0,0'; [void]$main.Children.Add($b) }
+    [void]$bottom.Children.Add($more); [void]$bottom.Children.Add($note); [void]$bottom.Children.Add($main)
+
+    $view = @{ SetPath = ''; Rows = @(); Grid = $grid; SetBox = $setBox; Progress = $progress; Bar = $bar; Note = $note
+        Check = $checkButton; Next = $nextButton; Retry = $retryButton; Done = $doneButton; Skip = $skipButton; Clear = $clearButton; Run = $runButton; File = $fileButton; Delete = $deleteButton }
+    $d.Tag = $view
+
+    $arm = {
+        $row = $view.Grid.SelectedItem
+        $view.Check.IsEnabled = [bool]($row -and $row.FileExists)
+        $view.Retry.IsEnabled = [bool]($row -and $row.CanRetry)
+        $view.Done.IsEnabled = [bool]($row -and $row.Mark -ne 'Done')
+        $view.Skip.IsEnabled = [bool]($row -and $row.Mark -ne 'Skipped')
+        $view.Clear.IsEnabled = [bool]($row -and $row.Mark)
+        $view.Run.IsEnabled = [bool]($row -and $row.BackupPath)
+        $view.File.IsEnabled = [bool]($row -and $row.FileExists)
+        $view.Delete.IsEnabled = [bool]($row -and $row.FileExists)
+        $view.Next.IsEnabled = (@($view.Rows | Where-Object { $_.Pending -and -not $_.Mark }).Count -gt 0)
+    }
+    $refresh = {
+        param([string]$Keep)
+        $rows = @()
+        try { $rows = @(Get-SmtpMigrationBatches -SetPath $view.SetPath) } catch { $view.Note.Text = "Could not read this list of batches. $($_.Exception.Message)" }
+        $view.Rows = $rows
+        $view.Grid.ItemsSource = $rows
+        $p = Get-SmtpMigrationBatchProgress -Batches $rows
+        $view.Progress.Text = [string]$p.Text
+        $view.Bar.Maximum = [Math]::Max(1, $p.Total)
+        $view.Bar.Value = $p.Done + $p.Skipped
+        $pick = @($rows | Where-Object { $_.Name -eq $Keep })
+        if ($pick.Count -eq 0) { $pick = @($rows | Where-Object { $_.Pending -and -not $_.Mark }) }
+        if ($pick.Count -gt 0) { $view.Grid.SelectedItem = $pick[0] }
+        & $arm
+    }
+    $mark = {
+        param([string]$Mark)
+        $row = $view.Grid.SelectedItem
+        if (-not $row) { return }
+        try { Set-SmtpMigrationBatchMark -SetPath $view.SetPath -Name ([string]$row.Name) -Mark $Mark; & $refresh ([string]$row.Name) }
+        catch { $view.Note.Text = "Could not save the mark. $($_.Exception.Message)" }
+    }
+    $check = {
+        param($Row)
+        if (-not $Row) { return }
+        if ($state.Preflight -and -not $state.Results -and -not (Confirm-Action -Text "The list on the Migrate page has been checked but not applied. Checking $($Row.Name) replaces it.`n`nNothing is lost: its backup and reports stay in the reports folder." -Title 'Replace the current list?' -OkText "Check $($Row.Name)" -Kind 'Question' -Owner $d)) { return }
+        $d.Tag.Started = [string]$Row.Name
+        $d.Close()
+    }
+
+    $setBox.Add_SelectionChanged({
+            $item = $view.SetBox.SelectedItem
+            if (-not $item) { return }
+            $view.SetPath = [string]$item.Tag
+            $view.Note.Text = "Files: $(Split-Path -Parent $view.SetPath)"
+            & $refresh ''
+        })
+    $grid.Add_SelectionChanged({ & $arm })
+    $grid.Add_MouseDoubleClick({ if ($view.Grid.SelectedItem -and $view.Check.IsEnabled) { & $check $view.Grid.SelectedItem } })
+    $checkButton.Add_Click({ & $check $view.Grid.SelectedItem })
+    $nextButton.Add_Click({ & $check (@($view.Rows | Where-Object { $_.Pending -and -not $_.Mark }) | Select-Object -First 1) })
+    $doneButton.Add_Click({ & $mark 'Done' })
+    $skipButton.Add_Click({ & $mark 'Skipped' })
+    $clearButton.Add_Click({ & $mark '' })
+    $retryButton.Add_Click({
+            $row = $view.Grid.SelectedItem
+            if (-not $row) { return }
+            try { $new = New-SmtpMigrationBatchRetry -SetPath $view.SetPath -Name ([string]$row.Name); Write-Log "Made batch $new from the failures of $($row.Name)."; & $refresh $new }
+            catch { $view.Note.Text = [string]$_.Exception.Message }
+        })
+    $runButton.Add_Click({
+            $row = $view.Grid.SelectedItem
+            if ($row -and (Show-BatchRun ([string]$row.BackupPath))) { $d.Close() }
+        })
+    $fileButton.Add_Click({ $row = $view.Grid.SelectedItem; if ($row) { try { Start-Process -FilePath ([string]$row.File) } catch { $view.Note.Text = "Could not open the file. $($_.Exception.Message)" } } })
+    $folderButton.Add_Click({ try { Start-Process explorer.exe -ArgumentList "`"$(Split-Path -Parent $view.SetPath)`"" } catch { } })
+    $deleteButton.Add_Click({ $row = $view.Grid.SelectedItem; if ($row -and (Remove-BatchFile -SetPath $view.SetPath -Batch $row -Owner $d)) { & $refresh '' } })
+    $close.Add_Click({ $d.Close() })
+
+    [void]$dock.Children.Add($top)
+    [void]$dock.Children.Add($bottom)
+    [void]$dock.Children.Add($grid)
+    $d.Content = $dock
+
+    $first = 0
+    for ($i = 0; $i -lt $sets.Count; $i++) { if ($SetPath -and [string]$sets[$i].SetPath -eq $SetPath) { $first = $i } }
+    $setBox.SelectedIndex = $first
+    if ($NoShow) { return $d }
+    [void]$d.ShowDialog()
+    # The check runs after the window has closed, on the Migrate page where its result shows.
+    if ($view.ContainsKey('Started')) { [void](Start-BatchCheck -SetPath $view.SetPath -Name ([string]$view.Started)) }
+}
 
 function Get-NamesSummary {
     # "12 name(s), 1 note line" for the list of typed names (lines starting with # are notes).
