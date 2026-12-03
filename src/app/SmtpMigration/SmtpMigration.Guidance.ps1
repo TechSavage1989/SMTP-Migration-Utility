@@ -682,3 +682,68 @@ function Find-SmtpMigrationSyncServer {
         if ($server) { & $emit $server "Sync account $(Get-MigString $account 'sAMAccountName')" $description }
     }
 }
+
+# -----------------------------------------------------------------------------
+# Past runs: what "Undo a run" can choose from (read-only)
+# -----------------------------------------------------------------------------
+
+function Get-SmtpMigrationRunHistory {
+    <#
+    .SYNOPSIS
+        The runs saved under the reports folder, newest first: one row for every folder that
+        holds a PreChange-Backup.json. Reads files only; nothing is changed.
+    .OUTPUTS
+        When, Type, Where, Accounts, Changed, State, Undone, Folder, BackupPath.
+    #>
+    param([string]$Root, [int]$Max = 60)
+    if (-not $Root -or -not (Test-Path -LiteralPath $Root)) { return }
+    $folders = @(Get-ChildItem -LiteralPath $Root -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer -and (Test-Path -LiteralPath (Join-Path $_.FullName 'PreChange-Backup.json')) })
+    $found = @($folders | ForEach-Object {
+            $file = Get-Item -LiteralPath (Join-Path $_.FullName 'PreChange-Backup.json')
+            [pscustomobject]@{ Folder = $_.FullName; File = $file.FullName; Time = $file.LastWriteTime }
+        } | Sort-Object Time -Descending | Select-Object -First $Max)
+    foreach ($f in $found) {
+        $kind = 'Addresses'; $count = 0; $where = ''; $demo = $false; $readable = $true
+        try {
+            $doc = Get-Content -LiteralPath $f.File -Raw | ConvertFrom-Json
+            if ($doc.PSObject.Properties['Kind'] -and $doc.Kind) { $kind = [string]$doc.Kind }
+            $objects = @($doc.Objects | Where-Object { $_ })
+            $count = $objects.Count
+            $dirs = @($objects | ForEach-Object { if ($_.PSObject.Properties['Directory']) { [string]$_.Directory } } | Where-Object { $_ } | Sort-Object -Unique)
+            $where = $(if ($dirs -contains 'EXO' -and $dirs -contains 'AD') { 'Active Directory and Exchange Online' } elseif ($dirs -contains 'EXO') { 'Exchange Online' } elseif ($dirs.Count) { 'Active Directory' } else { '' })
+            $set = $doc.Settings
+            if ($set) {
+                foreach ($n in @('Mode', 'Server', 'Source', 'Domain')) {
+                    if ($set.PSObject.Properties[$n] -and [string]$set.$n -match '(?i)\bdemo\b|^demo') { $demo = $true }
+                }
+            }
+        }
+        catch { $readable = $false }
+        $type = switch ($kind) {
+            'UpnSuffix' { 'Sign-in suffix added' }
+            'MailboxType' { 'Mailbox type change' }
+            default { 'Address change' }
+        }
+        $changed = ''
+        $results = Join-Path $f.Folder 'PostChange-Results.csv'
+        $applied = ($kind -eq 'UpnSuffix')
+        if (Test-Path -LiteralPath $results) {
+            $applied = $true
+            try { $changed = [string]@(Import-Csv -LiteralPath $results | Where-Object { $_.Result -eq 'SUCCESS' }).Count } catch { $changed = '?' }
+        }
+        elseif ($kind -eq 'UpnSuffix') { $changed = [string]$count }
+        $undo = @(Get-ChildItem -LiteralPath $f.Folder -Filter 'Rollback-Results-*.csv' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+        $status = $(if (-not $readable) { 'Backup cannot be read' } elseif ($undo.Count) { "Undone $($undo[0].LastWriteTime.ToString('g'))" } elseif ($applied) { 'Applied' } else { 'Checked only, nothing applied' })
+        [pscustomobject]@{
+            When       = $f.Time.ToString('g')
+            Type       = $type
+            Where      = $(if ($demo) { 'Demo' } elseif ($where) { $where } else { 'Real' })
+            Accounts   = $count
+            Changed    = $changed
+            State      = $status
+            Undone     = [bool]$undo.Count
+            Folder     = (Split-Path -Leaf $f.Folder)
+            BackupPath = $f.File
+        }
+    }
+}

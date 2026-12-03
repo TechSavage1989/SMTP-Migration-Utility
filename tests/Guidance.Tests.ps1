@@ -371,3 +371,42 @@ Describe 'Sending notices' {
         { Send-SmtpMigrationNoticeTest -Rows $plan.Plan -TestTo 'not an address' } | Should -Throw '*not an email address*'
     }
 }
+
+Describe 'Past runs' {
+    It 'lists the runs under the reports folder, newest first, with what happened to each' {
+        $root = Join-Path $TestDrive 'runs'
+        $mk = {
+            param($Name, $Json, $Age)
+            $dir = Join-Path $root $Name
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $file = Join-Path $dir 'PreChange-Backup.json'
+            Set-Content -LiteralPath $file -Value $Json -Encoding UTF8
+            (Get-Item -LiteralPath $file).LastWriteTime = (Get-Date).AddMinutes(-$Age)
+            $dir
+        }
+        $checked = & $mk 'AD-1' '{ "Kind": "Addresses", "Settings": { "Mode": "Live", "Server": "dc01.example.com" }, "Objects": [ { "Directory": "AD", "Name": "A" }, { "Directory": "AD", "Name": "B" } ] }' 40
+        $applied = & $mk 'AD-2' '{ "Kind": "Addresses", "Settings": { "Mode": "Demo", "Server": "demo-dc" }, "Objects": [ { "Directory": "AD", "Name": "A" }, { "Directory": "AD", "Name": "B" }, { "Directory": "AD", "Name": "C" } ] }' 30
+        Set-Content -LiteralPath (Join-Path $applied 'PostChange-Results.csv') -Value "Name,Result`r`nA,SUCCESS`r`nB,SUCCESS`r`nC,FAILED"
+        $undone = & $mk 'Cloud-3' '{ "Kind": "Addresses", "Settings": { "Mode": "Live", "Server": "example.onmicrosoft.com" }, "Objects": [ { "Directory": "EXO", "Name": "A" } ] }' 20
+        Set-Content -LiteralPath (Join-Path $undone 'PostChange-Results.csv') -Value "Name,Result`r`nA,SUCCESS"
+        Set-Content -LiteralPath (Join-Path $undone 'Rollback-Results-20261203-090000.csv') -Value "Name,Result`r`nA,RESTORED"
+        [void](& $mk 'UpnSuffix-4' '{ "Kind": "UpnSuffix", "Settings": { "Server": "dc01.example.com", "Domain": "corp.example.com" }, "Objects": [ { "Directory": "AD", "Name": "new.example.com" } ] }' 10)
+        [void](& $mk 'Broken-5' '{ not json' 5)
+        New-Item -ItemType Directory -Path (Join-Path $root 'Report-6') -Force | Out-Null
+
+        $runs = @(Get-SmtpMigrationRunHistory -Root $root)
+        $runs.Count | Should -Be 5
+        @($runs | ForEach-Object { $_.Folder }) | Should -Be @('Broken-5', 'UpnSuffix-4', 'Cloud-3', 'AD-2', 'AD-1')
+        $runs[0].State | Should -Be 'Backup cannot be read'
+        $runs[1].Type | Should -Be 'Sign-in suffix added'; $runs[1].State | Should -Be 'Applied'
+        $runs[2].Where | Should -Be 'Exchange Online'; $runs[2].Undone | Should -BeTrue; $runs[2].State | Should -Match '^Undone '
+        $runs[3].Where | Should -Be 'Demo'; $runs[3].Accounts | Should -Be 3; $runs[3].Changed | Should -Be '2'; $runs[3].State | Should -Be 'Applied'
+        $runs[4].Where | Should -Be 'Active Directory'; $runs[4].State | Should -Be 'Checked only, nothing applied'; $runs[4].Changed | Should -Be ''
+        $runs[3].BackupPath | Should -Be (Join-Path $applied 'PreChange-Backup.json')
+    }
+
+    It 'returns nothing for a missing folder' {
+        @(Get-SmtpMigrationRunHistory -Root (Join-Path $TestDrive 'nope')).Count | Should -Be 0
+        @(Get-SmtpMigrationRunHistory -Root '').Count | Should -Be 0
+    }
+}

@@ -856,13 +856,28 @@ catch { }
       </TabItem>
 
       <!-- ================================================================ ROLLBACK -->
-      <TabItem Header="Undo a run">
+      <TabItem x:Name="UndoTab" Header="Undo a run">
         <Grid>
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
           <StackPanel Grid.Row="0" Margin="0,0,0,10">
             <TextBlock Text="Undo a run" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,4"/>
             <TextBlock Style="{StaticResource Hint}"
-                       Text="Puts addresses, mail, sign-in names, targetAddress, mailbox types or an added sign-in suffix back exactly as they were, using that run's PreChange-Backup.json. Preview first; nothing changes until you confirm. Connect to the same place(s) first."/>
+                       Text="Puts addresses, mail, sign-in names, targetAddress, mailbox types or an added sign-in suffix back exactly as they were, using that run's backup. Choose a run, then Preview; nothing changes until you confirm. Connect to the same place(s) first."/>
+            <DockPanel Margin="0,10,0,4">
+              <Button x:Name="RunsRefreshButton" DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource Quiet}" Padding="8,2" MinHeight="24" ToolTip="Look in the reports folder again"/>
+              <TextBlock x:Name="RunsText" Style="{StaticResource Label}" Text="Past runs" VerticalAlignment="Center"/>
+            </DockPanel>
+            <DataGrid x:Name="RunsGrid" AutoGenerateColumns="False" Height="158" SelectionMode="Single" ToolTip="Click a run to choose it. Double-click to preview it.">
+              <DataGrid.Columns>
+                <DataGridTextColumn Header="When" Binding="{Binding When}" Width="140"/>
+                <DataGridTextColumn Header="What" Binding="{Binding Type}" Width="160"/>
+                <DataGridTextColumn Header="Where" Binding="{Binding Where}" Width="200"/>
+                <DataGridTextColumn Header="Accounts" Binding="{Binding Accounts}" Width="80"/>
+                <DataGridTextColumn Header="Changed" Binding="{Binding Changed}" Width="80"/>
+                <DataGridTextColumn Header="State" Binding="{Binding State}" Width="230"/>
+                <DataGridTextColumn Header="Folder" Binding="{Binding Folder}" Width="220"/>
+              </DataGrid.Columns>
+            </DataGrid>
           </StackPanel>
           <DockPanel Grid.Row="1" Margin="0,0,0,10">
             <TextBlock Style="{StaticResource Label}" Text="Backup file" DockPanel.Dock="Left"/>
@@ -1032,6 +1047,7 @@ $state = @{
     NoticePath   = $null
     Reconciliation  = $null
     RollbackResults = $null
+    Runs = $null
     SyncServers     = $null
     NoticeOptions   = $null
     ThemeName    = 'Light'
@@ -2652,6 +2668,14 @@ function Invoke-SmokeAndScreenshots {
         Set-ConfirmStyle 'Typed'
         $log.Add("Tick box then Apply: button ready $tickArmed, tick kept while busy $keptWhileBusy, accounts changed $changed, tick cleared afterwards $(-not $tickAfter)")
         if (-not $tickArmed -or -not $keptWhileBusy -or $changed -lt 1 -or $tickAfter) { $ok = $false; $log.Add('Applying with the tick box did not work.') }
+        # That run must now be in the list on the Undo page, and choosing it fills in its backup.
+        $ui.UndoTab.IsSelected = $true
+        Update-RunHistory
+        $runNow = @($state.Runs | Where-Object { [string]$_.BackupPath -eq [string]$state.Paths.BackupJson })
+        if ($runNow.Count) { $ui.RunsGrid.SelectedItem = $runNow[0] }
+        $runPicked = ($runNow.Count -eq 1 -and $ui.BackupBox.Text -eq [string]$state.Paths.BackupJson)
+        $log.Add("Past runs: $(@($state.Runs).Count) listed, this run found $($runNow.Count), state '$(if ($runNow.Count) { $runNow[0].State })', where '$(if ($runNow.Count) { $runNow[0].Where })', changed '$(if ($runNow.Count) { $runNow[0].Changed })', choosing it fills the backup box $runPicked")
+        if (-not $runPicked -or $runNow[0].State -ne 'Applied' -or $runNow[0].Where -ne 'Demo' -or [int]$runNow[0].Changed -ne $changed) { $ok = $false; $log.Add('The run just applied is not listed correctly on the Undo page.') }
     }
     catch { $ok = $false; $log.Add("Tick box apply failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
     $log.Insert(0, $(if ($ok) { 'SMOKE PASS' } else { 'SMOKE FAIL' }))
@@ -3594,6 +3618,30 @@ $ui.BrowseBackupButton.Add_Click({
         if ($file) { $ui.BackupBox.Text = $file }
     })
 
+function Update-RunHistory {
+    # Fills the list of past runs on the Undo page from the reports folder (reads files only).
+    $root = $ui.OutputBox.Text.Trim()
+    $runs = @()
+    try { $runs = @(Get-SmtpMigrationRunHistory -Root $root) } catch { Write-Log "Past runs: $($_.Exception.Message)" }
+    $state.Runs = $runs
+    $ui.RunsGrid.ItemsSource = $runs
+    $ui.RunsText.Text = $(if ($runs.Count) { "Past runs in $root (newest first): choose one, then Preview" } else { "No past runs found in $root. Use Browse... to pick a PreChange-Backup.json from somewhere else." })
+    # Show which run the backup box points at.
+    $now = $ui.BackupBox.Text.Trim().Trim('"')
+    foreach ($r in $runs) { if ($now -and [string]$r.BackupPath -eq $now) { $ui.RunsGrid.SelectedItem = $r } }
+}
+
+$ui.RunsRefreshButton.Add_Click({ Update-RunHistory })
+$ui.RunsGrid.Add_SelectionChanged({
+        $run = $ui.RunsGrid.SelectedItem
+        if ($run -and $ui.BackupBox.Text.Trim().Trim('"') -ne [string]$run.BackupPath) { $ui.BackupBox.Text = [string]$run.BackupPath }
+    })
+$ui.RunsGrid.Add_MouseDoubleClick({
+        if ($ui.RunsGrid.SelectedItem -and $ui.RollbackPreviewButton.IsEnabled) {
+            $ui.RollbackPreviewButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+        }
+    })
+
 $ui.BackupBox.Add_TextChanged({ $state.RollbackPlan = $null; $ui.RollbackGrid.ItemsSource = $null; Update-RollbackState })
 
 $ui.RollbackPreviewButton.Add_Click({
@@ -3635,6 +3683,7 @@ $ui.RollbackButton.Add_Click({
             $ok = @($results | Where-Object { $_.Result -eq 'RESTORED' }).Count
             $state.RollbackPlan = $null
             $state.RollbackResults = $results
+            Update-RunHistory
             $ui.RollbackConfirmBox.Text = ''
             $ui.RollbackGrid.ItemsSource = $results
             Write-Log "Undo results: $csv"
@@ -3784,7 +3833,10 @@ Initialize-GuiExtras
 $window.Add_SizeChanged({ Set-ResponsiveLayout })
 $ui.Tabs.Add_SelectionChanged({
         param($sender, $e)
-        if ($e.OriginalSource -eq $ui.Tabs) { Update-AppUpdateViews }
+        if ($e.OriginalSource -eq $ui.Tabs) {
+            Update-AppUpdateViews
+            if ($ui.UndoTab.IsSelected) { Update-RunHistory }
+        }
     })
 $window.Add_Closing({ Save-WindowPlacement; Save-FormSettings })
 $window.Add_Activated({ if ($script:AppStarted) { Start-AppUpdateCheck -Reason Focus } })
