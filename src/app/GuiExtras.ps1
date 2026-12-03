@@ -902,6 +902,45 @@ function New-GuiSegment {
     return $r
 }
 
+function Set-DialogFrame {
+    # The one frame for a window: a heading at the top, the content in the middle, and the main
+    # buttons in a footer with a line above it, always in sight. -FooterLeft is a count or note
+    # shown at the left of the footer.
+    param($Dialog, $Top, $Body, $Footer, $FooterLeft)
+    $dock = New-Object System.Windows.Controls.DockPanel
+    $dock.LastChildFill = $true
+    $bar = New-Object System.Windows.Controls.Border
+    $bar.Name = 'DialogFooter'
+    $bar.Background = Get-Brush 'B.Surface'; $bar.BorderBrush = Get-Brush 'B.Line'; $bar.BorderThickness = '0,1,0,0'; $bar.Padding = '20,12,20,12'
+    $row = New-Object System.Windows.Controls.DockPanel
+    if ($null -ne $Footer) {
+        $Footer.Margin = '0,0,0,0'; $Footer.HorizontalAlignment = 'Right'
+        [System.Windows.Controls.DockPanel]::SetDock($Footer, 'Right')
+        [void]$row.Children.Add($Footer)
+    }
+    if ($null -ne $FooterLeft) { $FooterLeft.Margin = '0,0,12,0'; $FooterLeft.VerticalAlignment = 'Center'; [void]$row.Children.Add($FooterLeft) }
+    $bar.Child = $row
+    [System.Windows.Controls.DockPanel]::SetDock($bar, 'Bottom')
+    [void]$dock.Children.Add($bar)
+    if ($null -ne $Top) {
+        $Top.Margin = '20,18,20,10'
+        [System.Windows.Controls.DockPanel]::SetDock($Top, 'Top')
+        [void]$dock.Children.Add($Top)
+    }
+    $Body.Margin = $(if ($null -ne $Top) { '20,0,20,16' } else { '20,18,20,16' })
+    [void]$dock.Children.Add($Body)
+    $Dialog.Content = $dock
+}
+
+function New-DialogHeading {
+    # Title and one line of explanation, as at the top of Build a report.
+    param([string]$Title, [string]$Intro)
+    $top = New-Object System.Windows.Controls.StackPanel
+    [void]$top.Children.Add((New-GuiText -Value $Title -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
+    if ($Intro) { [void]$top.Children.Add((New-GuiText -Value $Intro -Brush 'B.Muted' -Space '0,0,0,2')) }
+    return $top
+}
+
 function Set-DialogFooter {
     # The one layout for a dialog that scrolls: the main buttons sit in a footer docked to the
     # bottom of the window, outside the part that scrolls, so they are never out of sight.
@@ -1119,17 +1158,12 @@ function Show-BannerRule {
 # -----------------------------------------------------------------------------
 
 function Show-RowsDialog {
-    param([string]$Heading, [string]$Intro, $Rows, [string]$ReportName)
+    # -NoShow returns the window without opening it (window test).
+    param([string]$Heading, [string]$Intro, $Rows, [string]$ReportName, [switch]$NoShow)
     $d = New-DialogWindow -Title $Heading -Width 980 -Height 600
-    $dock = New-Object System.Windows.Controls.DockPanel
-    $dock.Margin = '16'
-    $top = New-Object System.Windows.Controls.StackPanel
-    [System.Windows.Controls.DockPanel]::SetDock($top, 'Top')
-    [void]$top.Children.Add((New-GuiText -Value $Heading -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
-    [void]$top.Children.Add((New-GuiText -Value $Intro -Brush 'B.Muted' -Space '0,0,0,10'))
+    $top = New-DialogHeading -Title $Heading -Intro $Intro
     $buttons = New-Object System.Windows.Controls.StackPanel
-    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,12,0,0'
-    [System.Windows.Controls.DockPanel]::SetDock($buttons, 'Bottom')
+    $buttons.Orientation = 'Horizontal'
     if ($ReportName) {
         $rep = New-DialogButton 'Build a report...'
         $rep.Tag = $ReportName
@@ -1147,11 +1181,18 @@ function Show-RowsDialog {
     $grid.AutoGenerateColumns = $true
     $grid.IsReadOnly = $true
     $grid.RowStyle = $window.FindResource('StatusRows')
+    # Plain words as headings, as in the reports.
+    $grid.Add_AutoGeneratingColumn({
+            param($src, $e)
+            $field = [string]$e.PropertyName
+            $label = [string](@(Get-SmtpMigrationReportColumnLabel -Columns @($field))[0])
+            if ($label) { $e.Column.Header = $label }
+        })
     $grid.ItemsSource = @($Rows)
-    [void]$dock.Children.Add($top)
-    [void]$dock.Children.Add($buttons)
-    [void]$dock.Children.Add($grid)
-    $d.Content = $dock
+    $count = New-GuiText -Value "$(@($Rows).Count) row(s). Select rows and press Ctrl+C to copy some of them." -Brush 'B.Muted'
+    Set-DialogFrame -Dialog $d -Top $top -Body $grid -Footer $buttons -FooterLeft $count
+    $d.Tag = @{ Grid = $grid }
+    if ($NoShow) { return $d }
     [void]$d.ShowDialog()
 }
 
@@ -2211,12 +2252,10 @@ function Show-BatchManager {
         Show-Message "There are no saved batches in:`n$root`n`nTo make some: run a check, then choose 'Save batch files...' under the list. They will appear here, ready to run one at a time."
         return
     }
-    $d = New-DialogWindow -Title 'Batches' -Width 1000 -Height 620
+    $d = New-DialogWindow -Title 'Batches' -Width 1000 -Height 660
     $dock = New-Object System.Windows.Controls.DockPanel
-    $dock.Margin = '16'
 
     $top = New-Object System.Windows.Controls.StackPanel
-    [System.Windows.Controls.DockPanel]::SetDock($top, 'Top')
     [void]$top.Children.Add((New-GuiText -Value 'Batches' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
     [void]$top.Children.Add((New-GuiText -Value 'Run a migration in stages. Choose a batch and check it: the app loads its accounts with the same domains and options, and shows the list. You then apply it as usual, with the same backup and confirmation. Nothing here changes an account.' -Brush 'B.Muted' -Space '0,0,0,10'))
     $setBox = New-Object System.Windows.Controls.ComboBox
@@ -2240,7 +2279,7 @@ function Show-BatchManager {
     $more = New-Object System.Windows.Controls.WrapPanel
     $more.Margin = '0,10,0,0'
     $main = New-Object System.Windows.Controls.StackPanel
-    $main.Orientation = 'Horizontal'; $main.HorizontalAlignment = 'Right'; $main.Margin = '0,12,0,0'
+    $main.Orientation = 'Horizontal'
 
     $grid = New-Object System.Windows.Controls.DataGrid
     $grid.Name = 'BatchGrid'
@@ -2267,7 +2306,7 @@ function Show-BatchManager {
     foreach ($b in @($retryButton, $doneButton, $skipButton, $clearButton, $runButton, $fileButton, $folderButton, $deleteButton)) { [void]$more.Children.Add($b) }
     $close = New-DialogButton 'Close'
     foreach ($b in @($nextButton, $checkButton, $close)) { $b.Margin = '8,0,0,0'; [void]$main.Children.Add($b) }
-    [void]$bottom.Children.Add($more); [void]$bottom.Children.Add($note); [void]$bottom.Children.Add($main)
+    [void]$bottom.Children.Add($more)
 
     $view = @{ SetPath = ''; Rows = @(); Grid = $grid; SetBox = $setBox; Progress = $progress; Bar = $bar; Note = $note
         Check = $checkButton; Next = $nextButton; Retry = $retryButton; Done = $doneButton; Skip = $skipButton; Clear = $clearButton; Run = $runButton; File = $fileButton; Delete = $deleteButton }
@@ -2344,10 +2383,10 @@ function Show-BatchManager {
     $deleteButton.Add_Click({ $row = $view.Grid.SelectedItem; if ($row -and (Remove-BatchFile -SetPath $view.SetPath -Batch $row -Owner $d)) { & $refresh '' } })
     $close.Add_Click({ $d.Close() })
 
-    [void]$dock.Children.Add($top)
+    # The list and the buttons that act on the selected batch share a card; the main buttons are in the footer.
     [void]$dock.Children.Add($bottom)
     [void]$dock.Children.Add($grid)
-    $d.Content = $dock
+    Set-DialogFrame -Dialog $d -Top $top -Body $dock -Footer $main -FooterLeft $note
 
     $first = 0
     for ($i = 0; $i -lt $sets.Count; $i++) { if ($SetPath -and [string]$sets[$i].SetPath -eq $SetPath) { $first = $i } }
@@ -2381,24 +2420,14 @@ function Show-NamesEditor {
     param([string]$Text, [switch]$NoShow)
     $d = New-DialogWindow -Title 'Accounts to change' -Width 900 -Height 640
     $d.ResizeMode = 'CanResizeWithGrip'
-    $dock = New-Object System.Windows.Controls.DockPanel
-    $dock.Margin = '16'
-    $top = New-Object System.Windows.Controls.StackPanel
-    [System.Windows.Controls.DockPanel]::SetDock($top, 'Top')
-    [void]$top.Children.Add((New-GuiText -Value 'Accounts to change' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
-    [void]$top.Children.Add((New-GuiText -Value 'One per line: logon name, display name, group name or email address. Lines starting with # are notes and are ignored. Paste from Excel or a text file.' -Brush 'B.Muted' -Space '0,0,0,10'))
-    $bottom = New-Object System.Windows.Controls.DockPanel
-    $bottom.Margin = '0,12,0,0'
-    [System.Windows.Controls.DockPanel]::SetDock($bottom, 'Bottom')
+    $top = New-DialogHeading -Title 'Accounts to change' -Intro 'One per line: logon name, display name, group name or email address. Lines starting with # are notes and are ignored. Paste from Excel or a text file.'
     $buttons = New-Object System.Windows.Controls.StackPanel
     $buttons.Orientation = 'Horizontal'
-    [System.Windows.Controls.DockPanel]::SetDock($buttons, 'Right')
     $cancel = New-DialogButton 'Cancel'
     $done = New-DialogButton 'Done' -Primary
     [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($done)
     $count = New-GuiText -Value (Get-NamesSummary $Text) -Weight 'SemiBold'
     $count.VerticalAlignment = 'Center'
-    [void]$bottom.Children.Add($buttons); [void]$bottom.Children.Add($count)
 
     $body = New-Object System.Windows.Controls.DockPanel
     $numbers = New-Object System.Windows.Controls.TextBox
@@ -2431,10 +2460,7 @@ function Show-NamesEditor {
     $done.Add_Click({ $d.Tag.Result = [string]$d.Tag.Box.Text; $d.Close() })
     $cancel.Add_Click({ $d.Close() })
 
-    [void]$dock.Children.Add($top)
-    [void]$dock.Children.Add($bottom)
-    [void]$dock.Children.Add($body)
-    $d.Content = $dock
+    Set-DialogFrame -Dialog $d -Top $top -Body $body -Footer $buttons -FooterLeft $count
     if ($NoShow) { return $d }
     $d.Add_ContentRendered({ [void]$d.Tag.Box.Focus(); $d.Tag.Box.CaretIndex = $d.Tag.Box.Text.Length })
     [void]$d.ShowDialog()

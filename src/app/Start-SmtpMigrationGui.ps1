@@ -1652,11 +1652,11 @@ function New-DialogButton {
 
 function Show-TypedConfirm {
     # A clear "type WORD to continue" dialog. Returns $true only if the word was typed exactly.
-    param([string]$Title, [string]$Text, [string]$Word, [string]$ActionText)
+    # -NoShow returns the window without opening it (window test).
+    param([string]$Title, [string]$Text, [string]$Word, [string]$ActionText, [switch]$NoShow)
     $d = New-DialogWindow -Title $Title -Width 520 -Height 300
     $d.SizeToContent = 'Height'
     $root = New-Object System.Windows.Controls.StackPanel
-    $root.Margin = '20'
     $t = New-Object System.Windows.Controls.TextBlock
     $t.Text = $Text; $t.TextWrapping = 'Wrap'; $t.Margin = '0,0,0,12'
     [void]$root.Children.Add($t)
@@ -1675,26 +1675,26 @@ function Show-TypedConfirm {
         [void]$root.Children.Add($tick)
     }
     $buttons = New-Object System.Windows.Controls.StackPanel
-    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,16,0,0'
+    $buttons.Orientation = 'Horizontal'
     $cancel = New-DialogButton 'Cancel'
     $ok = New-DialogButton $ActionText -Primary
     $ok.IsEnabled = $false
     [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($ok)
-    [void]$root.Children.Add($buttons)
-    $d.Content = $root
+    Set-DialogFrame -Dialog $d -Top (New-DialogHeading -Title $Title) -Body $root -Footer $buttons
     $box.Add_TextChanged({ $ok.IsEnabled = ($box.Text -ceq $Word) })
     $cancel.Add_Click({ $d.DialogResult = $false })
     $ok.Add_Click({ $d.DialogResult = $true })
     $d.Add_ContentRendered({ [void]$box.Focus() })
+    if ($NoShow) { return $d }
     return [bool]$d.ShowDialog()
 }
 
 function Show-OuPicker {
     # Browse the domain's OUs as a tree, or search them by name. Returns a DN or $null.
-    param([object[]]$Ous, [string]$Current)
+    # -NoShow returns the window without opening it (window test).
+    param([object[]]$Ous, [string]$Current, [switch]$NoShow)
     $d = New-DialogWindow -Title 'Choose an OU' -Width 620 -Height 600
     $grid = New-Object System.Windows.Controls.Grid
-    $grid.Margin = '16'
     foreach ($h in @('Auto', '*', 'Auto', 'Auto')) { $r = New-Object System.Windows.Controls.RowDefinition; $r.Height = $h; [void]$grid.RowDefinitions.Add($r) }
     $search = New-Object System.Windows.Controls.TextBox
     $search.ToolTip = 'Type part of an OU name to search'
@@ -1714,13 +1714,12 @@ function Show-OuPicker {
     [System.Windows.Controls.Grid]::SetRow($pathText, 2); [void]$grid.Children.Add($pathText)
 
     $buttons = New-Object System.Windows.Controls.StackPanel
-    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,12,0,0'
+    $buttons.Orientation = 'Horizontal'
     $cancel = New-DialogButton 'Cancel'
     $ok = New-DialogButton 'Use this OU' -Primary
     $ok.IsEnabled = $false
     [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($ok)
-    [System.Windows.Controls.Grid]::SetRow($buttons, 3); [void]$grid.Children.Add($buttons)
-    $d.Content = $grid
+    Set-DialogFrame -Dialog $d -Top (New-DialogHeading -Title 'Choose an OU' -Intro 'Open the tree, or type part of a name in the box to search. Accounts in the OUs under the one you choose are included.') -Body $grid -Footer $buttons
 
     # Build the tree: parents first (the list is sorted by path).
     $items = @{}
@@ -1755,16 +1754,17 @@ function Show-OuPicker {
     $tree.Add_MouseDoubleClick({ if ($pick.DN) { $d.DialogResult = $true } })
     $list.Add_MouseDoubleClick({ if ($pick.DN) { $d.DialogResult = $true } })
     $d.Add_ContentRendered({ [void]$search.Focus() })
+    if ($NoShow) { return $d }
     if ($d.ShowDialog()) { return $pick.DN }
     return $null
 }
 
 function Show-GroupPicker {
     # Search the directory's groups by name, logon name or email. Returns the chosen group (name or DN) or $null.
-    param([string]$Initial)
+    # -NoShow returns the window, already searched, without opening it (window test).
+    param([string]$Initial, [switch]$NoShow)
     $d = New-DialogWindow -Title 'Choose a group' -Width 720 -Height 600
     $grid = New-Object System.Windows.Controls.Grid
-    $grid.Margin = '16'
     foreach ($h in @('Auto', 'Auto', '*', 'Auto')) { $r = New-Object System.Windows.Controls.RowDefinition; $r.Height = $h; [void]$grid.RowDefinitions.Add($r) }
     $top = New-Object System.Windows.Controls.DockPanel
     $go = New-DialogButton 'Search' -Primary
@@ -1788,13 +1788,12 @@ function Show-GroupPicker {
     }
     [System.Windows.Controls.Grid]::SetRow($dg, 2); [void]$grid.Children.Add($dg)
     $buttons = New-Object System.Windows.Controls.StackPanel
-    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,12,0,0'
+    $buttons.Orientation = 'Horizontal'
     $cancel = New-DialogButton 'Cancel'
     $ok = New-DialogButton 'Use this group' -Primary
     $ok.IsEnabled = $false
     [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($ok)
-    [System.Windows.Controls.Grid]::SetRow($buttons, 3); [void]$grid.Children.Add($buttons)
-    $d.Content = $grid
+    Set-DialogFrame -Dialog $d -Top (New-DialogHeading -Title 'Choose a group' -Intro 'Search by part of the name, logon name or email address. Members of groups inside the one you choose are included.') -Body $grid -Footer $buttons
 
     $found = @{ Rows = @() }
     $runSearch = {
@@ -1815,6 +1814,7 @@ function Show-GroupPicker {
     $ok.Add_Click({ $d.DialogResult = $true })
     $dg.Add_MouseDoubleClick({ if ($dg.SelectedItem) { $d.DialogResult = $true } })
     $d.Add_ContentRendered({ & $runSearch; [void]$search.Focus() })
+    if ($NoShow) { & $runSearch; return $d }
     if ($d.ShowDialog() -and $dg.SelectedItem) {
         $g = $dg.SelectedItem
         # A name is easier to read; use the full DN only if the name is not unique.
@@ -3308,6 +3308,32 @@ function Invoke-SmokeAndScreenshots {
                 if ($confirmWindow) { $c = $confirmWindow.Content; $confirmWindow.Content = $null; $shot = New-Object System.Windows.Controls.Border; $shot.Child = $c; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'confirm-changes.png') -Element $shot -Width 760 -Height 570 }
             }
             catch { $ok = $false; $log.Add("Dialog screenshots failed: $($_.Exception.Message)") }
+            # Every other window too, so each can be looked at after a change (one look for every window).
+            $shots = @(
+                @('notice-options.png', 700, 820, { Show-NoticeOptions -Rows $state.Preflight.Plan -NoShow }),
+                @('announcement-options.png', 700, 860, { Show-NoticeOptions -Rows $state.Preflight.Plan -Announcement (Get-AnnouncementDomains) -NoShow }),
+                @('send-notices.png', 720, 760, { Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -NoShow }),
+                @('names-editor.png', 900, 640, { Show-NamesEditor -Text "jsmith`r`nalice.doe@old.example.com`r`n# a note`r`nSales Team" -NoShow }),
+                @('rows-window.png', 980, 600, { Show-RowsDialog -Heading 'Microsoft 365 comparison' -Intro 'Rows marked WARN usually mean the directory sync has not run yet. Nothing was changed.' -Rows @($state.Preflight.Plan | Select-Object -First 8) -ReportName 'Check: every account' -NoShow }),
+                @('ou-picker.png', 620, 600, { Show-OuPicker -Ous @(Get-SmtpMigrationOrganizationalUnits) -NoShow }),
+                @('group-picker.png', 720, 600, { Show-GroupPicker -Initial '' -NoShow }),
+                @('typed-confirm.png', 520, 300, { Show-TypedConfirm -Title 'Add a sign-in suffix' -Word 'ADD' -ActionText 'Add suffix' -Text "Add 'new.example.gov' as a sign-in (UPN) suffix for the whole forest?" -NoShow })
+            )
+            $framed = New-Object System.Collections.Generic.List[string]
+            foreach ($one in $shots) {
+                try {
+                    $w = & $one[3]
+                    if ($null -eq $w) { $log.Add("No window for $($one[0])"); continue }
+                    $c = $w.Content; $w.Content = $null
+                    if (($c -is [System.Windows.Controls.DockPanel]) -and ([string]$c.Children[0].Name -eq 'DialogFooter')) { $framed.Add([string]$one[0]) }
+                    $shot = New-Object System.Windows.Controls.Border; $shot.Background = Get-Brush 'B.Bg'; $shot.Child = $c
+                    Save-DetachedImage -Path (Join-Path $ScreenshotDir $one[0]) -Element $shot -Width $one[1] -Height $one[2]
+                    try { if ($w.Tag -is [hashtable] -and $w.Tag.ContainsKey('Sending')) { $w.Tag.Sending = $false }; $w.Close() } catch { }
+                }
+                catch { $ok = $false; $log.Add("Window screenshot $($one[0]) failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
+            }
+            $log.Add("Window frames: $($framed.Count) of $($shots.Count) windows drawn with the shared frame and footer: $($framed -join ', ')")
+            foreach ($must in @('names-editor.png', 'rows-window.png', 'ou-picker.png', 'group-picker.png', 'typed-confirm.png', 'send-notices.png')) { if ($framed -notcontains $must) { $ok = $false; $log.Add("$must is not drawn with the shared frame.") } }
             try { if ($guideWindow) { $guideWindow.Close() }; if ($fixWindow) { $fixWindow.Close() }; if ($confirmWindow) { $confirmWindow.Close() } } catch { }
             Save-WindowImage (Join-Path $ScreenshotDir 'hero.png')
             $ui.Tabs.SelectedIndex = 0
@@ -3511,9 +3537,15 @@ function Invoke-SmokeAndScreenshots {
             $setPath = Join-Path $bFolder 'Batches.json'
             $setListed = (@(Get-SmtpMigrationBatchSets -Root $ui.OutputBox.Text.Trim() | Where-Object { [string]$_.SetPath -eq $setPath }).Count -eq 1)
             $bWindow = Show-BatchManager -SetPath $setPath -NoShow
+            $bFramed = (($bWindow.Content -is [System.Windows.Controls.DockPanel]) -and ([string]$bWindow.Content.Children[0].Name -eq 'DialogFooter'))
+            if (-not $bFramed) { $ok = $false; $log.Add('The Batches window is not drawn with the shared frame.') }
             $bRows = @($bWindow.Tag.Grid.ItemsSource).Count
             $bProgress = [string]$bWindow.Tag.Progress.Text
             $bPicked = [string]$bWindow.Tag.SetPath
+            if ($ScreenshotDir) {
+                try { $c = $bWindow.Content; $bWindow.Content = $null; $shot = New-Object System.Windows.Controls.Border; $shot.Background = Get-Brush 'B.Bg'; $shot.Child = $c; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'batches.png') -Element $shot -Width 1000 -Height 660 }
+                catch { $log.Add("Batches screenshot failed: $($_.Exception.Message)") }
+            }
             $bWindow.Close()
             $bRan = Start-BatchCheck -SetPath $setPath -Name 'Batch-01'
             $bNow = @(Get-SmtpMigrationBatches -SetPath $setPath)
