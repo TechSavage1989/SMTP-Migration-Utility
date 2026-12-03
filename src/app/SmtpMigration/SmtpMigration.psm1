@@ -1917,6 +1917,49 @@ function Invoke-SmtpMigrationDeltaSync {
     return [pscustomobject]@{ Server = $(if ($local) { $env:COMPUTERNAME } else { $SyncServer }); Result = [string]$result }
 }
 
+# -----------------------------------------------------------------------------
+# Past runs: delete the folders of runs that are no longer needed (files only)
+# -----------------------------------------------------------------------------
+
+function Remove-SmtpMigrationRun {
+    <#
+    .SYNOPSIS
+        Deletes past runs: folders directly under the reports folder that hold a
+        PreChange-Backup.json. Nothing in a directory is touched, but a deleted run can no
+        longer be undone, because its backup goes with it. The folder goes to the Windows
+        Recycle Bin unless -Permanent is given. Anything that is not such a folder is refused.
+    .OUTPUTS
+        One row per name: Folder, Removed, Error.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Folder,
+        [switch]$Permanent
+    )
+    $rootFull = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
+    foreach ($name in @($Folder)) {
+        $row = [pscustomobject]@{ Folder = [string]$name; Removed = $false; Error = '' }
+        try {
+            if (-not $name -or $name -match '[\\/:*?"<>|]' -or $name -match '^\.+$') { throw 'This is not the name of a run folder.' }
+            $path = Join-Path $rootFull $name
+            $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+            if (-not $item.PSIsContainer) { throw 'This is not a folder.' }
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'This folder is a link to somewhere else, so it was left alone.' }
+            if (-not (Test-Path -LiteralPath (Join-Path $path 'PreChange-Backup.json'))) { throw 'There is no backup file in this folder, so it is not a run.' }
+            if ($Permanent) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop }
+            else {
+                Add-Type -AssemblyName Microsoft.VisualBasic
+                [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($path, [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)
+            }
+            if (Test-Path -LiteralPath $path) { throw 'The folder is still there.' }
+            $row.Removed = $true
+        }
+        catch { $row.Error = $_.Exception.Message }
+        $row
+    }
+}
+
 Export-ModuleMember -Function @(
     'ConvertTo-SmtpMigrationDomain',
     'Connect-SmtpMigrationDirectory',
@@ -1951,7 +1994,7 @@ Export-ModuleMember -Function @(
     'New-SmtpMigrationOutlookDrafts',
     'Get-SmtpMigrationMailSender', 'Install-SmtpMigrationMailModule', 'Connect-SmtpMigrationMailSender', 'Disconnect-SmtpMigrationMailSender',
     'Get-SmtpMigrationFakeSentMail', 'Get-SmtpMigrationNoticeSendLog', 'Send-SmtpMigrationNoticeTest', 'Send-SmtpMigrationUserNotices',
-    'Get-SmtpMigrationUserNoticeText', 'Format-SmtpMigrationNoticeDate', 'Get-SmtpMigrationRunHistory',
+    'Get-SmtpMigrationUserNoticeText', 'Format-SmtpMigrationNoticeDate', 'Get-SmtpMigrationRunHistory', 'Remove-SmtpMigrationRun',
     'Get-SmtpMigrationDomainSignIn', 'Get-SmtpMigrationSignInWarnings', 'Test-SmtpMigrationCloudSync',
     'Invoke-SmtpMigrationDeltaSync',
     'Connect-SmtpMigrationExchangeServer',

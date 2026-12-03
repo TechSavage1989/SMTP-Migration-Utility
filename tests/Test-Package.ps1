@@ -92,7 +92,7 @@ try {
     Check (@(Get-ChildItem (Join-Path $dataRoot 'app') -Directory | Where-Object { $_.Name -like "$Version-*" }).Count -eq 1) 'the app was unpacked once into the per-user folder'
     Check (Test-Path (Join-Path $dataRoot "update\healthy-$Version.txt")) 'the window reported healthy'
     if ($ScreenshotDir) {
-        foreach ($png in @('hero.png', 'connect.png', 'update-notice.png', 'settings-dark.png', 'settings-light.png', 'migrate-dark.png', 'narrow.png', 'help-guide.png', 'how-to-fix.png', 'confirm-changes.png')) {
+        foreach ($png in @('hero.png', 'connect.png', 'update-notice.png', 'settings-dark.png', 'settings-light.png', 'migrate-dark.png', 'narrow.png', 'help-guide.png', 'how-to-fix.png', 'confirm-changes.png', 'fit-1280x768.png', 'fit-1280x768-settings.png')) {
             $p = Join-Path $ScreenshotDir $png
             Check ((Test-Path $p) -and (Get-Item $p).Length -gt 10KB) "screenshot $png was rendered"
         }

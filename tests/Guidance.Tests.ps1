@@ -462,3 +462,47 @@ Describe 'Sign-in safety (federated and unverified domains)' {
         }
     }
 }
+
+Describe 'Deleting past runs' {
+    BeforeEach {
+        $script:runRoot = Join-Path $TestDrive ("del-" + [guid]::NewGuid().ToString('N'))
+        foreach ($n in @('AD-1', 'AD-2', 'AD-3')) {
+            New-Item -ItemType Directory -Path (Join-Path $script:runRoot $n) -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $script:runRoot "$n\PreChange-Backup.json") -Value '{ "Kind": "Addresses", "Objects": [] }' -Encoding UTF8
+            Set-Content -LiteralPath (Join-Path $script:runRoot "$n\Plan.csv") -Value 'Name'
+        }
+        New-Item -ItemType Directory -Path (Join-Path $script:runRoot 'Not-A-Run') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:runRoot 'Not-A-Run\notes.txt') -Value 'keep me'
+    }
+
+    It 'deletes one run and leaves the others' {
+        $r = @(Remove-SmtpMigrationRun -Root $script:runRoot -Folder 'AD-2' -Permanent)
+        $r[0].Removed | Should -BeTrue
+        Test-Path (Join-Path $script:runRoot 'AD-2') | Should -BeFalse
+        @(Get-SmtpMigrationRunHistory -Root $script:runRoot).Count | Should -Be 2
+    }
+    It 'deletes several runs, or all of them' {
+        $all = @(Get-SmtpMigrationRunHistory -Root $script:runRoot | ForEach-Object { $_.Folder })
+        $r = @(Remove-SmtpMigrationRun -Root $script:runRoot -Folder $all -Permanent)
+        @($r | Where-Object { $_.Removed }).Count | Should -Be 3
+        @(Get-SmtpMigrationRunHistory -Root $script:runRoot).Count | Should -Be 0
+        Test-Path (Join-Path $script:runRoot 'Not-A-Run\notes.txt') | Should -BeTrue
+    }
+    It 'sends the folder to the Recycle Bin by default' {
+        $r = @(Remove-SmtpMigrationRun -Root $script:runRoot -Folder 'AD-1')
+        $r[0].Error | Should -Be ''
+        $r[0].Removed | Should -BeTrue
+        Test-Path (Join-Path $script:runRoot 'AD-1') | Should -BeFalse
+    }
+    It 'refuses anything that is not a run folder directly under the reports folder' {
+        $outside = Join-Path $TestDrive 'outside'
+        New-Item -ItemType Directory -Path $outside -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $outside 'PreChange-Backup.json') -Value '{}'
+        $r = @(Remove-SmtpMigrationRun -Root $script:runRoot -Folder @('Not-A-Run', '..\outside', '..', 'Missing', (Join-Path $outside '')) -Permanent)
+        @($r | Where-Object { $_.Removed }).Count | Should -Be 0
+        @($r | Where-Object { $_.Error }).Count | Should -Be 5
+        Test-Path (Join-Path $script:runRoot 'Not-A-Run\notes.txt') | Should -BeTrue
+        Test-Path (Join-Path $outside 'PreChange-Backup.json') | Should -BeTrue
+        Test-Path $script:runRoot | Should -BeTrue
+    }
+}

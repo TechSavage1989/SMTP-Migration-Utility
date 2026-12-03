@@ -228,3 +228,33 @@ Describe 'Download verification' {
         Test-AppStagedUpdate -Path $notepad -ExpectedSha256 $sha -Version '1.2.0' | Should -Match 'not SMTP Migration Utility'
     }
 }
+
+Describe 'Section sizes' {
+    It 'remembers the sizes of resizable sections and keeps them when other settings are saved' {
+        $dir = Join-Path $TestDrive 'layout'
+        $s = Get-AppSettings -DataRoot $dir
+        $s.Layout.Count | Should -Be 0
+        $s.Layout['SetupHeight'] = '260'
+        $s.Layout['LogHeight'] = '220'
+        Save-AppSettings -DataRoot $dir -Settings $s
+        $again = Get-AppSettings -DataRoot $dir
+        $again.Layout['SetupHeight'] | Should -Be '260'
+        $again.Layout['LogHeight'] | Should -Be '220'
+        $again.Theme = 'Dark'
+        Save-AppSettings -DataRoot $dir -Settings $again
+        (Get-AppSettings -DataRoot $dir).Layout['SetupHeight'] | Should -Be '260'
+    }
+}
+
+Describe 'Confirmation before deleting past runs' {
+    It 'asks by default, remembers the choice and ignores a value it does not know' {
+        $dir = Join-Path $TestDrive 'rundelete'
+        (Get-AppSettings -DataRoot $dir).RunDeleteConfirm | Should -Be 'Always'
+        $s = Get-AppSettings -DataRoot $dir; $s.RunDeleteConfirm = 'Multiple'
+        Save-AppSettings -DataRoot $dir -Settings $s
+        (Get-AppSettings -DataRoot $dir).RunDeleteConfirm | Should -Be 'Multiple'
+        $s.RunDeleteConfirm = 'Whatever'
+        Save-AppSettings -DataRoot $dir -Settings $s
+        (Get-AppSettings -DataRoot $dir).RunDeleteConfirm | Should -Be 'Always'
+    }
+}
