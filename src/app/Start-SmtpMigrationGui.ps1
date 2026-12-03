@@ -2376,15 +2376,15 @@ function Invoke-SmokeAndScreenshots {
             $wasNow = @($ui.PlanGrid.SelectedItems)
             Select-PlanRows { $wasNow -notcontains $_ }
             $inv = $ui.PlanGrid.SelectedItems.Count
-            $log.Add("Summary chips: $($ui.SummaryChips.Children.Count); preview: $(@((Get-ChangePreviewText) -split "`n").Count) line(s)")
-            if ($ui.SummaryChips.Children.Count -ne 5 -or (Get-ChangePreviewText) -notmatch '->') { $ok = $false; $log.Add('The summary chips or the change preview are missing.') }
+            $log.Add("Summary chips: $($ui.SummaryChips.Children.Count); preview: $(@(Get-ChangePreviewRows).Count) row(s)")
+            if ($ui.SummaryChips.Children.Count -ne 5 -or @(Get-ChangePreviewRows | Where-Object { $_.Name -and $_.Before -and $_.After }).Count -lt 1) { $ok = $false; $log.Add('The summary chips or the change preview are missing.') }
             $log.Add("Selection: ready $readySel, left out $left, put back $back, all $all, inverted $inv")
             if ($readySel -lt 1 -or $left -ne $readySel -or $back -ne $readySel -or $all -ne $ui.PlanGrid.Items.Count -or $inv -ne ($all - 1)) { $ok = $false; $log.Add('Selection buttons did not work as expected.') }
             $ui.PlanGrid.UnselectAll()
         }
         catch { $ok = $false; $log.Add("Selection check failed: $($_.Exception.Message)") }
         # 1.1.0: guide, How to fix, reports, sync server detection, comparison, tick-box confirmations.
-        $fixWindow = $null; $guideWindow = $null
+        $fixWindow = $null; $guideWindow = $null; $confirmWindow = $null
         try {
             $topics = @(Get-HelpGuideTopics)
             $drawn = 0
@@ -2480,6 +2480,15 @@ function Invoke-SmokeAndScreenshots {
             if ($whenCalendar -ne ([datetime]::Today.AddDays(3).ToString('dddd d MMMM yyyy') + " at $slot, after hours")) { $ok = $false; $log.Add('Choosing a date in the calendar did not change the notice.') }
             if ($noticeHtml -notmatch '<table' -or -not $noticeHtml.Contains("at $slot, after hours") -or $noticeHtml -match '\{\{' -or -not $noticePlain.Contains("at $slot, after hours")) { $ok = $false; $log.Add('The notice preview did not follow the chosen date.') }
 
+            # The confirmation window in the app's own style.
+            $confirmRows = @(Get-ChangePreviewRows)
+            $confirmWindow = Show-AppDialog -Title "Change $($confirmRows.Count) account(s)?" -Text 'These accounts will be changed in the DEMO data.' -Kind 'Warning' -OkText "Change $($confirmRows.Count) account(s)" -CancelText 'Cancel' -Rows $confirmRows -Path 'C:\Users\Public\Documents\SMTP-Migration\AD-demo\PreChange-Backup.json' -Badge 'DEMO' -NoShow
+            $confirmTexts = @(Get-LogicalText $confirmWindow.Content)
+            $confirmButtons = @(Get-LogicalButtons $confirmWindow.Content)
+            $confirmOk = ($confirmRows.Count -ge 3 -and $confirmTexts -contains 'DEMO' -and $confirmTexts -contains 'Backup saved to' -and $confirmTexts -contains [string]$confirmRows[0].Name -and $confirmTexts -contains [string]$confirmRows[0].After -and $confirmButtons -contains "Change $($confirmRows.Count) account(s)" -and $confirmButtons -contains 'Cancel' -and $confirmButtons -contains 'Copy' -and $confirmButtons -contains 'Open folder')
+            $log.Add("Confirmation window: $($confirmRows.Count) row(s), $($confirmTexts.Count) text(s), complete $confirmOk")
+            if (-not $confirmOk) { $ok = $false; $log.Add("The confirmation window is missing something. Texts: $((@($confirmTexts) | Select-Object -First 14) -join ' | ')") }
+
             $sendWindow = Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -NoShow
             $sendTexts = @(Get-LogicalText $sendWindow.Content)
             $sendWindow.Close()
@@ -2574,9 +2583,10 @@ function Invoke-SmokeAndScreenshots {
             try {
                 if ($guideWindow) { $c = $guideWindow.Content; $guideWindow.Content = $null; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'help-guide.png') -Element $c -Width 940 -Height 700 }
                 if ($fixWindow) { $c = $fixWindow.Content; $fixWindow.Content = $null; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'how-to-fix.png') -Element $c -Width 760 -Height 640 }
+                if ($confirmWindow) { $c = $confirmWindow.Content; $confirmWindow.Content = $null; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'confirm-changes.png') -Element $c -Width 760 -Height 520 }
             }
             catch { $ok = $false; $log.Add("Dialog screenshots failed: $($_.Exception.Message)") }
-            try { if ($guideWindow) { $guideWindow.Close() }; if ($fixWindow) { $fixWindow.Close() } } catch { }
+            try { if ($guideWindow) { $guideWindow.Close() }; if ($fixWindow) { $fixWindow.Close() }; if ($confirmWindow) { $confirmWindow.Close() } } catch { }
             Save-WindowImage (Join-Path $ScreenshotDir 'hero.png')
             $ui.Tabs.SelectedIndex = 0
             Save-WindowImage (Join-Path $ScreenshotDir 'connect.png')
@@ -2676,6 +2686,14 @@ function Get-LogicalText {
     foreach ($c in [System.Windows.LogicalTreeHelper]::GetChildren($Root)) { Get-LogicalText $c -Images:$Images }
 }
 
+function Get-LogicalButtons {
+    # The caption of every button under an element.
+    param($Root)
+    if ($null -eq $Root -or -not ($Root -is [System.Windows.DependencyObject])) { return }
+    if ($Root -is [System.Windows.Controls.Button]) { [string]$Root.Content; return }
+    foreach ($c in [System.Windows.LogicalTreeHelper]::GetChildren($Root)) { Get-LogicalButtons $c }
+}
+
 function Get-AllText {
     param($Root)
     if ($null -eq $Root) { return }
@@ -2711,6 +2729,10 @@ function Set-Status {
 function Show-Message {
     param([string]$Text, [string]$Title = 'SMTP Migration Utility', [string]$Icon = 'Information')
     if ($SmokeTest) { Write-Log "[message] $Text"; return }
+    $kind = $(if (@('Information', 'Warning', 'Error', 'Question') -contains $Icon) { $Icon } else { 'Information' })
+    if ($Title -eq 'SMTP Migration Utility') { $Title = @{ Information = 'Done'; Warning = 'Please check'; Error = 'Something went wrong'; Question = 'Question' }[$kind] }
+    # The app's own window; the plain Windows box only if that cannot be shown.
+    try { if ($window.IsVisible) { [void](Show-AppDialog -Title $Title -Text $Text -Kind $kind); return } } catch { Write-Log "Message window: $($_.Exception.Message)" }
     [void][System.Windows.MessageBox]::Show($window, $Text, $Title, 'OK', $Icon)
 }
 
@@ -2723,8 +2745,14 @@ function Show-Error {
 $script:SmokeConfirm = $false
 
 function Confirm-Action {
-    param([string]$Text, [string]$Title)
+    # A question in the app's own window. -OkText names the action ("Change 7 accounts").
+    param([string]$Text, [string]$Title, [string]$OkText = 'Yes', [string]$CancelText = 'Cancel', [string]$Kind = 'Warning',
+        [switch]$Danger, [object[]]$Rows, [string]$Path, [string]$PathLabel = 'Backup saved to', [string]$Badge, $Owner)
     if ($SmokeTest) { return [bool]$script:SmokeConfirm }    # the window test answers the pop-up itself
+    try {
+        return [bool](Show-AppDialog -Title $Title -Text $Text -Kind $Kind -OkText $OkText -CancelText $CancelText -Danger:$Danger -Rows $Rows -Path $Path -PathLabel $PathLabel -Badge $Badge -Owner $Owner)
+    }
+    catch { Write-Log "Confirmation window: $($_.Exception.Message)" }
     return ([System.Windows.MessageBox]::Show($window, $Text, $Title, 'YesNo', 'Warning') -eq 'Yes')
 }
 
@@ -3144,7 +3172,7 @@ $ui.SampleCsvButton.Add_Click({
             $ui.UseCsvRadio.IsChecked = $true
             $ui.CsvBox.Text = $dialog.FileName
             Write-Log "Sample CSV saved: $($dialog.FileName). Replace the example rows with your accounts (the Notes column is ignored)."
-            if (Confirm-Action -Title 'Sample CSV saved' -Text "Saved:`n$($dialog.FileName)`n`nIt has an example row for each way to pick an account. Open it now (Excel or Notepad) to fill it in?") {
+            if (Confirm-Action -Title 'Sample CSV saved' -Text 'It has an example row for each way to pick an account. Open it now (Excel or Notepad) to fill it in?' -OkText 'Open it' -CancelText 'Close' -Kind 'Information' -Path $dialog.FileName -PathLabel 'Saved to') {
                 Start-Process -FilePath $dialog.FileName
             }
         }
@@ -3241,7 +3269,7 @@ $ui.CloudCheckButton.Add_Click({
 
 $ui.CloudInstallButton.Add_Click({
         Invoke-Guarded 'Could not install the Exchange Online module.' {
-            if (-not (Confirm-Action 'Download and install Microsoft''s Exchange Online PowerShell module for your account? This needs internet access.' 'Install module')) { return }
+            if (-not (Confirm-Action 'Download and install Microsoft''s Exchange Online PowerShell module for your account? This needs internet access.' 'Install module' -OkText 'Download and install' -Kind 'Question')) { return }
             Set-Status 'Installing the Exchange Online module (this can take a minute)...'
             Install-SmtpMigrationExchangeModule
             Write-Log 'Exchange Online module installed.'
@@ -3463,7 +3491,7 @@ $ui.NoticeButton.Add_Click({
         $state.NoticeOptions = $opts
         Update-ApplyState
         $text = "Saved a filled-in notice for each of $($notice.Count) account(s). To send them, choose 'Send notices...' (through Microsoft 365, best for many people) or 'Create Outlook drafts...' (review and send yourself).`n`nAll in one file:`n$($notice.Filled)`n`nOne .txt and one .eml (opens as an email draft) per person:`n$($notice.Folder)`n`nList for a mail merge and the template:`n$($notice.ListCsv)`n$($notice.Template)`n`nOpen the filled-in notices now?"
-        if ([System.Windows.MessageBox]::Show($window, $text, 'SMTP Migration Utility', 'YesNo', 'Information') -eq 'Yes') { Open-NoticeFile }
+        if (Confirm-Action -Text $text -Title 'Notices saved' -OkText 'Open the notices' -CancelText 'Close' -Kind 'Information') { Open-NoticeFile }
     })
 
 $ui.OutlookDraftsButton.Add_Click({
@@ -3472,7 +3500,7 @@ $ui.OutlookDraftsButton.Add_Click({
         $count = @(Get-SmtpMigrationUserNoticeList -Rows $rows).Count
         if ($count -eq 0) { Show-Message 'No account is marked to change, so there is nobody to notify.'; return }
         if ($state.Demo) { Write-Log "Demo mode: $count Outlook draft(s) would be created now."; Show-Message "Demo mode: no drafts were created. With real accounts this puts $count notice(s) in your Outlook Drafts folder."; return }
-        if (-not (Confirm-Action "Create $count draft(s) in the Drafts folder of Outlook on this computer?`n`nNothing is sent. You review the drafts in Outlook and send them yourself." 'Create Outlook drafts')) { return }
+        if (-not (Confirm-Action "Create $count draft(s) in the Drafts folder of Outlook on this computer?`n`nNothing is sent. You review the drafts in Outlook and send them yourself." 'Create Outlook drafts' -OkText "Create $count draft(s)" -Kind 'Question')) { return }
         Invoke-Guarded 'Could not create the Outlook drafts.' {
             $o = $state.NoticeOptions
             $made = @(New-SmtpMigrationOutlookDrafts -Rows $rows -ChangeDate $o.ChangeDate -Organization $o.Organization -Contact $o.Contact -OnProgress $progressCallback)
@@ -3495,22 +3523,19 @@ function Open-NoticeFile {
 
 $ui.OpenNoticeButton.Add_Click({ Open-NoticeFile })
 
-function Get-ChangePreviewText {
-    # The first accounts that Apply will change, as "name: before -> after", for the confirmation.
-    param([int]$Max = 12)
+function Get-ChangePreviewRows {
+    # The accounts that Apply will change, as Name / Before / After rows for the confirmation.
     $ready = @($state.Preflight.Plan | Where-Object { $_.Status -eq 'READY' })
-    $lines = New-Object System.Collections.Generic.List[string]
-    foreach ($r in @($ready | Select-Object -First $Max)) {
-        $parts = @()
+    foreach ($r in $ready) {
+        $before = @(); $after = @()
         $from = [string]$r.CurrentPrimarySMTP; $to = [string]$r.ProposedPrimarySMTP
-        if ($to -and $to -ne $from) { $parts += "$from -> $to" }
-        if ([string]$r.ProposedUPN) { $parts += "sign-in -> $($r.ProposedUPN)" }
-        if ($r.PSObject.Properties['ProposedTargetAddress'] -and [string]$r.ProposedTargetAddress) { $parts += "targetAddress -> $($r.ProposedTargetAddress)" }
-        if (-not $parts.Count) { $parts += 'see the list' }
-        $lines.Add("  $($r.Name): $($parts -join '; ')")
+        if ($to -and $to -ne $from) { $before += $from; $after += $to }
+        if ([string]$r.ProposedUPN) { $after += "sign-in: $($r.ProposedUPN)" }
+        if ($r.PSObject.Properties['ProposedTargetAddress'] -and [string]$r.ProposedTargetAddress) { $after += "targetAddress: $($r.ProposedTargetAddress)" }
+        if (-not $after.Count) { $after += 'see the list' }
+        if (-not $before.Count) { $before += $from }
+        [pscustomobject]@{ Name = [string]$r.Name; Before = ($before -join '; '); After = ($after -join '; ') }
     }
-    if ($ready.Count -gt $Max) { $lines.Add("  ...and $($ready.Count - $Max) more (all marked 'Will change' in the list).") }
-    return ($lines -join "`n")
 }
 
 $ui.ApplyButton.Add_Click({
@@ -3519,8 +3544,8 @@ $ui.ApplyButton.Add_Click({
         $confirmWord = [string]$ui.ApplyConfirmBox.Text
         $readyCount = @($state.Preflight.Plan | Where-Object { $_.Status -eq 'READY' }).Count
         $where = if ($state.Demo) { 'the DEMO data' } elseif ((Get-Directory) -eq 'EXO') { "Exchange Online ($((Get-SmtpMigrationConnection).Organization))" } else { "Active Directory ($((Get-SmtpMigrationConnection).AdServer))" }
-        $preview = Get-ChangePreviewText
-        if (-not (Confirm-Action "Change $readyCount account(s) in $where now?`n`n$preview`n`nA backup was saved to:`n$($state.Paths.BackupJson)" 'Confirm changes')) {
+        $ask = "These $readyCount account(s) will be changed in $where. Each one is checked again just before it is changed and verified afterwards. You can undo the run from the backup."
+        if (-not (Confirm-Action -Text $ask -Title "Change $readyCount account(s)?" -OkText "Change $readyCount account(s)" -Rows @(Get-ChangePreviewRows) -Path $state.Paths.BackupJson -Badge $(if ($state.Demo) { 'DEMO' } else { '' }))) {
             Write-Log 'Apply cancelled. Nothing was changed.'
             return
         }
@@ -3599,7 +3624,7 @@ $ui.RollbackButton.Add_Click({
         # Read the word now: while the work runs the box is disabled.
         $confirmWord = [string]$ui.RollbackConfirmBox.Text
         $count = @($state.RollbackPlan | Where-Object { $_.Status -eq 'RESTORE' }).Count
-        if (-not (Confirm-Action "Put $count account(s) back exactly as they were in the backup?" 'Confirm undo')) { Write-Log 'Undo cancelled.'; return }
+        if (-not (Confirm-Action "Put $count account(s) back exactly as they were in the backup?" 'Undo this run?' -OkText "Put $count account(s) back" -Badge $(if ($state.Demo) { 'DEMO' } else { '' }))) { Write-Log 'Undo cancelled.'; return }
 
         Invoke-Guarded 'Undo failed.' {
             $results = @(Invoke-SmtpMigrationRollback -RollbackPlan $state.RollbackPlan -Confirmation $confirmWord -OnProgress $progressCallback)
@@ -3690,7 +3715,7 @@ $ui.MbxApplyButton.Add_Click({
         # Read the word now: while the work runs the box is disabled.
         $confirmWord = [string]$ui.MbxConfirmBox.Text
         $ready = @($state.MbxPlan | Where-Object { $_.Status -eq 'READY' }).Count
-        if (-not (Confirm-Action "Convert $ready mailbox(es) now? A backup is saved first so you can undo it on the 'Undo a run' tab." 'Confirm conversion')) { return }
+        if (-not (Confirm-Action "Convert $ready mailbox(es) now? A backup is saved first so you can undo it on the 'Undo a run' tab." 'Convert the mailboxes?' -OkText "Convert $ready mailbox(es)")) { return }
         Invoke-Guarded 'Conversion failed.' {
             $out = Invoke-SmtpMigrationMailboxTypeChange -Plan $state.MbxPlan -Confirmation $confirmWord -OutputRoot $ui.OutputBox.Text.Trim() -OnProgress $progressCallback
             $state.MbxDone = $true
@@ -3720,7 +3745,7 @@ $ui.ApproveButton.Add_Click({
         # Read the word now: while the work runs the box is disabled.
         $confirmWord = [string]$ui.ApproveConfirmBox.Text
         $count = @($state.Moves | Where-Object { $_.Status -eq 'READY' }).Count
-        if (-not (Confirm-Action "Approve the skipped items of $count mailbox move(s)? Those items will not be copied. This cannot be undone." 'Confirm approval')) { return }
+        if (-not (Confirm-Action "Approve the skipped items of $count mailbox move(s)? Those items will not be copied. This cannot be undone." 'Approve the skipped items?' -OkText 'Approve' -Danger)) { return }
         Invoke-Guarded 'Approval failed.' {
             $results = @(Approve-SmtpMigrationSkippedItems -Moves $state.Moves -Confirmation $confirmWord)
             $state.Moves = $null

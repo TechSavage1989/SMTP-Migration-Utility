@@ -64,6 +64,179 @@ function Save-DetachedImage {
 }
 
 # -----------------------------------------------------------------------------
+# Messages and confirmations in the app's own style (instead of Windows message boxes)
+# -----------------------------------------------------------------------------
+
+function Show-AppDialog {
+    # One window for every message and question. Returns $true when the main button was used.
+    #   -Kind        Information, Warning, Error or Question (the coloured mark beside the title)
+    #   -CancelText  adds a second button; without it there is only the main button
+    #   -Danger      the main button is red (something that cannot be undone)
+    #   -Rows        changes to list: objects with Name, Before and After
+    #   -Path        a file to show with Copy and Open folder (for example the backup)
+    #   -Badge       a small label beside the title (for example DEMO)
+    #   -Owner       the window it belongs to (default: the main window)
+    #   -NoShow      returns the window without opening it (window test)
+    param(
+        [string]$Title = 'SMTP Migration Utility', [string]$Text,
+        [ValidateSet('Information', 'Warning', 'Error', 'Question')][string]$Kind = 'Information',
+        [string]$OkText = 'OK', [string]$CancelText, [switch]$Danger,
+        [object[]]$Rows, [string]$RowsTitle, [string]$Path, [string]$PathLabel = 'Backup saved to', [string]$Badge,
+        $Owner, [switch]$NoShow
+    )
+    $list = @($Rows | Where-Object { $null -ne $_ })
+    $d = New-DialogWindow -Title $Title -Width $(if ($list.Count) { 760 } else { 520 }) -Height 300
+    if ($Owner) { $d.Owner = $Owner }
+    $d.SizeToContent = 'Height'
+    $d.MaxHeight = [Math]::Max(360, [System.Windows.SystemParameters]::WorkArea.Height - 40)
+    $d.ResizeMode = 'NoResize'
+    $layout = New-Object System.Windows.Controls.DockPanel
+    $layout.Margin = '24,22,24,20'
+
+    # Buttons along the bottom.
+    $buttons = New-Object System.Windows.Controls.StackPanel
+    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,20,0,0'
+    [System.Windows.Controls.DockPanel]::SetDock($buttons, 'Bottom')
+    $cancel = $null
+    if ($CancelText) {
+        $cancel = New-DialogButton $CancelText
+        $cancel.IsCancel = $true; $cancel.MinWidth = 88
+        [void]$buttons.Children.Add($cancel)
+    }
+    $ok = New-DialogButton $OkText -Primary
+    $ok.MinWidth = 88; $ok.Tag = 'Main'
+    if (-not $CancelText) { $ok.IsCancel = $true }
+    if ($Danger) {
+        $ok.SetResourceReference([System.Windows.Controls.Control]::BackgroundProperty, 'B.Red')
+        $ok.SetResourceReference([System.Windows.Controls.Control]::BorderBrushProperty, 'B.Red')
+    }
+    else { $ok.IsDefault = $true }
+    [void]$buttons.Children.Add($ok)
+    [void]$layout.Children.Add($buttons)
+
+    # Title row: a coloured mark, the title and an optional badge.
+    $head = New-Object System.Windows.Controls.DockPanel
+    $head.Margin = '0,0,0,12'
+    [System.Windows.Controls.DockPanel]::SetDock($head, 'Top')
+    $tone = @{ Information = 'B.Accent'; Question = 'B.Accent'; Warning = 'B.Amber'; Error = 'B.Red' }[$Kind]
+    $soft = @{ Information = 'B.AccentSoft'; Question = 'B.AccentSoft'; Warning = 'B.AmberSoft'; Error = 'B.RedSoft' }[$Kind]
+    $mark = New-Object System.Windows.Controls.Border
+    $mark.Width = 36; $mark.Height = 36; $mark.CornerRadius = New-Object System.Windows.CornerRadius 18
+    $mark.Margin = '0,0,14,0'; $mark.VerticalAlignment = 'Top'
+    $mark.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, $soft)
+    $glyph = New-GuiText -Value (@{ Information = 'i'; Question = '?'; Warning = '!'; Error = '!' }[$Kind]) -Brush $tone -Size 19 -Weight 'Bold'
+    $glyph.HorizontalAlignment = 'Center'; $glyph.VerticalAlignment = 'Center'
+    $mark.Child = $glyph
+    [System.Windows.Controls.DockPanel]::SetDock($mark, 'Left')
+    [void]$head.Children.Add($mark)
+    if ($Badge) {
+        $chip = New-GuiPanel -Fill 'B.AmberSoft' -Edge 'B.AmberSoft' -Pad '8,2' -Space '10,4,0,0' -Radius 10
+        $chip.VerticalAlignment = 'Top'
+        $chip.Child = New-GuiText -Value $Badge -Brush 'B.Amber' -Size 11 -Weight 'SemiBold'
+        [System.Windows.Controls.DockPanel]::SetDock($chip, 'Right')
+        [void]$head.Children.Add($chip)
+    }
+    $titleText = New-GuiText -Value $Title -Size 19 -Weight 'SemiBold'
+    $titleText.VerticalAlignment = 'Center'
+    [void]$head.Children.Add($titleText)
+    [void]$layout.Children.Add($head)
+
+    # The file path with Copy and Open folder.
+    if ($Path) {
+        $box = New-GuiPanel -Fill 'B.Surface2' -Edge 'B.Line' -Pad '12,8' -Space '0,14,0,0'
+        [System.Windows.Controls.DockPanel]::SetDock($box, 'Bottom')
+        $row = New-Object System.Windows.Controls.DockPanel
+        $openFolder = New-Object System.Windows.Controls.Button
+        $openFolder.Content = 'Open folder'; $openFolder.Style = $window.Resources['Quiet']; $openFolder.Padding = '8,2'; $openFolder.Margin = '4,0,0,0'; $openFolder.Tag = $Path
+        $copy = New-Object System.Windows.Controls.Button
+        $copy.Content = 'Copy'; $copy.Style = $window.Resources['Quiet']; $copy.Padding = '8,2'; $copy.Margin = '8,0,0,0'; $copy.Tag = $Path
+        [System.Windows.Controls.DockPanel]::SetDock($openFolder, 'Right'); [System.Windows.Controls.DockPanel]::SetDock($copy, 'Right')
+        [void]$row.Children.Add($openFolder); [void]$row.Children.Add($copy)
+        $pathPanel = New-Object System.Windows.Controls.StackPanel
+        [void]$pathPanel.Children.Add((New-GuiText -Value $PathLabel -Brush 'B.Muted' -Size 11 -Weight 'SemiBold'))
+        $pathText = New-GuiText -Value $Path -Size 12
+        $pathText.TextWrapping = 'Wrap'; $pathText.ToolTip = $Path
+        [void]$pathPanel.Children.Add($pathText)
+        [void]$row.Children.Add($pathPanel)
+        $box.Child = $row
+        [void]$layout.Children.Add($box)
+        $copy.Add_Click({ param($src, $e) Copy-TextToClipboard ([string]$src.Tag) 'the path'; $src.Content = $(if ($script:LastCopyOk) { 'Copied' } else { "Couldn't copy" }) })
+        $openFolder.Add_Click({ param($src, $e)
+                try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('/select,"{0}"' -f [string]$src.Tag) } catch { }
+            })
+    }
+
+    # The message, then the list of changes (which takes the height that is left).
+    if ($Text) {
+        $body = New-GuiText -Value $Text -Size 14
+        $body.LineHeight = 21
+        if ($list.Count) { $body.Margin = '0,0,0,12' }
+        [System.Windows.Controls.DockPanel]::SetDock($body, 'Top')
+        if (-not $list.Count) {
+            $scrollText = New-Object System.Windows.Controls.ScrollViewer
+            $scrollText.VerticalScrollBarVisibility = 'Auto'; $scrollText.HorizontalScrollBarVisibility = 'Disabled'
+            $scrollText.Content = $body
+            [void]$layout.Children.Add($scrollText)
+        }
+        else { [void]$layout.Children.Add($body) }
+    }
+    if ($list.Count) {
+        $frame = New-GuiPanel -Fill 'B.Surface' -Edge 'B.Line' -Pad '0' -Space '0'
+        $inner = New-Object System.Windows.Controls.DockPanel
+        $cap = 200
+        if ($list.Count -gt $cap) {
+            $more = New-GuiText -Value "...and $($list.Count - $cap) more. All of them are marked 'Will change' in the list." -Brush 'B.Muted' -Space '14,8'
+            [System.Windows.Controls.DockPanel]::SetDock($more, 'Bottom')
+            [void]$inner.Children.Add($more)
+        }
+        $scroll = New-Object System.Windows.Controls.ScrollViewer
+        $scroll.VerticalScrollBarVisibility = 'Auto'; $scroll.HorizontalScrollBarVisibility = 'Disabled'; $scroll.MaxHeight = 320
+        $grid = New-Object System.Windows.Controls.Grid
+        $grid.Margin = '14,6,14,8'
+        foreach ($w in @('1.1*', '1.6*', 'Auto', '1.6*')) {
+            $c = New-Object System.Windows.Controls.ColumnDefinition
+            $c.Width = (New-Object System.Windows.GridLengthConverter).ConvertFromInvariantString($w)
+            [void]$grid.ColumnDefinitions.Add($c)
+        }
+        $r = 0
+        $add = {
+            param($Value, [int]$Col, [string]$Brush, [string]$Weight, [double]$Size)
+            $t = New-GuiText -Value ([string]$Value) -Brush $Brush -Size $Size -Weight $Weight -Space '0,5,12,5'
+            $t.TextWrapping = 'NoWrap'; $t.TextTrimming = 'CharacterEllipsis'; $t.ToolTip = [string]$Value
+            [System.Windows.Controls.Grid]::SetRow($t, $r); [System.Windows.Controls.Grid]::SetColumn($t, $Col)
+            [void]$grid.Children.Add($t)
+        }
+        [void]$grid.RowDefinitions.Add((New-Object System.Windows.Controls.RowDefinition))
+        & $add 'Name' 0 'B.Muted' 'SemiBold' 11
+        & $add 'Now' 1 'B.Muted' 'SemiBold' 11
+        & $add 'After' 3 'B.Muted' 'SemiBold' 11
+        foreach ($item in @($list | Select-Object -First $cap)) {
+            $r++
+            [void]$grid.RowDefinitions.Add((New-Object System.Windows.Controls.RowDefinition))
+            $line = New-Object System.Windows.Controls.Border
+            $line.BorderThickness = '0,1,0,0'
+            $line.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'B.Line')
+            [System.Windows.Controls.Grid]::SetRow($line, $r); [System.Windows.Controls.Grid]::SetColumnSpan($line, 4)
+            [void]$grid.Children.Add($line)
+            & $add $item.Name 0 'B.Text' 'SemiBold' 13
+            & $add $item.Before 1 'B.Muted' 'Normal' 13
+            & $add '->' 2 'B.Green' 'Bold' 13
+            & $add $item.After 3 'B.Text' 'Normal' 13
+        }
+        $scroll.Content = $grid
+        [void]$inner.Children.Add($scroll)
+        $frame.Child = $inner
+        [void]$layout.Children.Add($frame)
+    }
+    $d.Content = $layout
+    $ok.Add_Click({ $d.Tag = 'Yes'; $d.Close() })
+    if ($cancel) { $cancel.Add_Click({ $d.Close() }) }
+    if ($NoShow) { return $d }
+    [void]$d.ShowDialog()
+    return ([string]$d.Tag -eq 'Yes')
+}
+
+# -----------------------------------------------------------------------------
 # Built-in help guide
 # -----------------------------------------------------------------------------
 
@@ -538,7 +711,7 @@ function Show-ReportBuilder {
                     -Status (& $chosen $statusPanel) -Contains $containsBox.Text.Trim() -Title $titleBox.Text.Trim() -Organization $org -Subtitle $(if ($state.Demo) { 'Demo data' } else { '' })
                 Save-ReportOrganization $org
                 Write-Log "Report saved: $($r.Path) ($($r.Rows) row(s), $(@($r.Columns).Count) column(s))"
-                if ([System.Windows.MessageBox]::Show($d, "Saved $($r.Rows) row(s) to:`n$($r.Path)`n`nOpen it now?", 'SMTP Migration Utility', 'YesNo', 'Information') -eq 'Yes') {
+                if (Confirm-Action -Text "Saved $($r.Rows) row(s)." -Title 'Report saved' -OkText 'Open it' -CancelText 'Close' -Kind 'Information' -Path $r.Path -PathLabel 'Saved to' -Owner $d) {
                     try { Start-Process -FilePath $r.Path } catch { Show-Error "Could not open the report: $($_.Exception.Message)" }
                 }
             }
@@ -1074,7 +1247,7 @@ function Show-SendNotices {
             finally { $window.Cursor = $null; & $refresh }
         })
     $install.Add_Click({
-            if (-not (Confirm-Action "Download and install Microsoft's Microsoft.Graph.Authentication module for your account? This needs internet access." 'Install module')) { return }
+            if (-not (Confirm-Action "Download and install Microsoft's Microsoft.Graph.Authentication module for your account? This needs internet access." 'Install module' -OkText 'Download and install' -Kind 'Question' -Owner $d)) { return }
             try { $window.Cursor = [System.Windows.Input.Cursors]::Wait; $signText.Text = 'Installing (this can take a minute)...'; Update-Ui; Install-SmtpMigrationMailModule; Write-Log 'Mail: Microsoft.Graph.Authentication installed.' }
             catch { Show-Error "Could not install the module: $($_.Exception.Message)" }
             finally { $window.Cursor = $null; & $refresh }
@@ -1098,7 +1271,7 @@ function Show-SendNotices {
             $fromText = $(if ($from) { $from } else { (Get-SmtpMigrationMailSender).Account })
             $ask = "Send the notices now from ${fromText}?`n`nPeople who already got theirs (per the send log) are skipped. This cannot be undone: a sent email cannot be recalled."
             if ($state.Demo) { $ask = 'Demo mode: run through sending now? Nothing is sent.' }
-            if ([System.Windows.MessageBox]::Show($d, $ask, 'Confirm sending', 'YesNo', 'Warning') -ne 'Yes') { return }
+            if (-not (Confirm-Action -Text $ask -Title 'Send the notices?' -OkText $(if ($state.Demo) { 'Run through sending' } else { "Send $($people.Count) notice(s)" }) -Danger:(-not $state.Demo) -Badge $(if ($state.Demo) { 'DEMO' } else { '' }) -Owner $d)) { return }
             $run.Sending = $true; $run.Stop = $false
             & $refresh
             try {
