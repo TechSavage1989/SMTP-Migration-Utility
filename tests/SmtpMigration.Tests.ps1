@@ -287,6 +287,31 @@ Describe 'Apply' {
     }
 }
 
+Describe 'Pilot selection (leave out / put back)' {
+    BeforeEach {
+        New-TestDirectory @($script:John) -UpnSuffixes @('new.example.gov')
+        $script:p = Invoke-SmtpMigrationPreflight -Targets @(Import-SmtpMigrationTargets -Identity @('jsmith', 'nobody')) -OldDomain $script:Old -NewDomain $script:New
+    }
+
+    It 'leaves out and puts back a selected row' {
+        Set-SmtpMigrationPlanInclusion -Preflight $script:p -ObjectGUID @($script:JohnGuid) -Include $false | Should -Be 1
+        $script:p.Plan[0].Status | Should -Be 'EXCLUDED'
+        Set-SmtpMigrationPlanInclusion -Preflight $script:p -ObjectGUID @($script:JohnGuid) -Include $true | Should -Be 1
+        $script:p.Plan[0].Status | Should -Be 'READY'
+    }
+
+    # Regression (1.0.0): "Put back selected" with only rows that have no object (or nothing) selected
+    # passed $null, because a function's empty array unrolls, and the app stopped with
+    # "Cannot bind argument to parameter 'ObjectGUID' because it is null."
+    It 'does nothing, without an error, when the selection has no objects' -TestCases @(@{ Include = $true }, @{ Include = $false }) {
+        function Get-NoSelection { @(@() | ForEach-Object { $_ }) }
+        { Set-SmtpMigrationPlanInclusion -Preflight $script:p -ObjectGUID (Get-NoSelection) -Include $Include } | Should -Not -Throw
+        Set-SmtpMigrationPlanInclusion -Preflight $script:p -ObjectGUID $null -Include $Include | Should -Be 0
+        Set-SmtpMigrationPlanInclusion -Preflight $script:p -ObjectGUID @('') -Include $Include | Should -Be 0
+        $script:p.Plan[0].Status | Should -Be 'READY'
+    }
+}
+
 Describe 'Backup files and rollback' {
     BeforeEach {
         New-TestDirectory @($script:John) -UpnSuffixes @('new.example.gov')

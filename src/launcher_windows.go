@@ -28,6 +28,7 @@ const (
 	mbIconWarning  = 0x30
 	mbIconInfo     = 0x40
 	createNewConso = 0x00000010
+	createNoWindow = 0x08000000
 )
 
 // messageBox shows a dialog and also records the text in the launcher log.
@@ -204,8 +205,9 @@ func run(args []string) int {
 		}
 	}
 	cmd := exec.Command(ps, full...)
-	// The console is created hidden; the app shows it only if something goes wrong.
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	// No console at all: errors are shown in a message box and saved to startup-error.log.
+	// (HideWindow alone is ignored when Windows Terminal is the default console host.)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 	if err := cmd.Start(); err != nil {
 		messageBox("Could not start Windows PowerShell: "+err.Error(), mbIconError)
 		return 1

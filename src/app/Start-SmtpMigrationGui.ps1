@@ -455,9 +455,23 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
             <Border Style="{StaticResource Card}">
               <StackPanel>
                 <TextBlock Style="{StaticResource CardTitle}" Text="Domains found"/>
-                <TextBlock x:Name="DomainInfoText" Style="{StaticResource Hint}" Text="Connect to Active Directory to see the domain, its sign-in suffixes and the email domains your accounts use."/>
-                <WrapPanel Margin="0,8,0,0">
+                <TextBlock x:Name="DomainInfoText" Style="{StaticResource Hint}" TextWrapping="Wrap" Text="Connect to Active Directory to see the domain, its sign-in suffixes and the email domains your accounts use."/>
+                <Grid x:Name="DomainInfoGrid" Visibility="Collapsed" Margin="0,2,0,0">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" MinWidth="150"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                </Grid>
+                <Border x:Name="SuffixStatus" Visibility="Collapsed" HorizontalAlignment="Left" CornerRadius="12" Padding="10,4" Margin="0,10,0,0" Background="{DynamicResource B.GreenSoft}">
+                  <StackPanel Orientation="Horizontal">
+                    <Ellipse x:Name="SuffixStatusDot" Width="8" Height="8" Margin="0,0,8,0" VerticalAlignment="Center" Fill="{DynamicResource B.Green}"/>
+                    <TextBlock x:Name="SuffixStatusText" VerticalAlignment="Center" Foreground="{DynamicResource B.Text}"/>
+                  </StackPanel>
+                </Border>
+                <WrapPanel Margin="0,10,0,0">
                   <Button x:Name="RefreshDomainsButton" Content="Refresh" IsEnabled="False"/>
+                  <Button x:Name="CopyDomainsButton" Content="Copy all" IsEnabled="False" ToolTip="Copy everything in this card as text"/>
                   <Button x:Name="GoMigrateButton" Content="Next: choose what to change" Style="{StaticResource Primary}"/>
                 </WrapPanel>
               </StackPanel>
@@ -608,6 +622,15 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
           </DataGrid>
 
           <WrapPanel Grid.Row="3" Margin="0,8,0,0">
+            <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
+              <TextBlock Style="{StaticResource Label}" Text="Select" FontWeight="SemiBold"/>
+              <Button x:Name="SelectAllButton" Content="All" Margin="0,0,6,0" ToolTip="Select every row shown (Ctrl+A)"/>
+              <Button x:Name="SelectNoneButton" Content="None" Margin="0,0,6,0" ToolTip="Clear the selection"/>
+              <Button x:Name="SelectReadyButton" Content="Ready" Margin="0,0,6,0" ToolTip="Select only READY rows"/>
+              <Button x:Name="SelectExcludedButton" Content="Left out" Margin="0,0,6,0" ToolTip="Select only rows you left out"/>
+              <Button x:Name="SelectInvertButton" Content="Invert" Margin="0,0,8,0" ToolTip="Select the rows that are not selected"/>
+              <TextBlock x:Name="SelectionText" Style="{StaticResource Hint}" VerticalAlignment="Center" Text="0 selected"/>
+            </StackPanel>
             <TextBlock Style="{StaticResource Label}" Text="Pilot and batches" FontWeight="SemiBold"/>
             <Button x:Name="ExcludeButton" Content="Leave out selected" Margin="0,0,8,6"/>
             <Button x:Name="IncludeButton" Content="Put back selected" Margin="0,0,8,6"/>
@@ -622,6 +645,7 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
               <Button x:Name="BatchButton" Content="Save batches" Margin="6,0,0,0"/>
             </StackPanel>
             <Button x:Name="NoticeButton" Content="Save user notice" Margin="0,0,8,6"/>
+            <Button x:Name="OpenNoticeButton" Content="Open notice" Margin="0,0,8,6" IsEnabled="False" ToolTip="Open the saved notice text in its default app"/>
             <Button x:Name="OpenFolderButton" Content="Open reports folder" Margin="0,0,8,6"/>
           </WrapPanel>
 
@@ -880,6 +904,7 @@ $state = @{
     MbxDone      = $false
     Moves        = $null
     DomainInfo   = $null
+    NoticePath   = $null
     ThemeName    = 'Light'
     Closing      = $false
 }
@@ -1175,20 +1200,157 @@ function Set-PickItems {
     $Combo.IsEnabled = $Items.Count -gt 0
 }
 
+# -----------------------------------------------------------------------------
+# Domains found card: labelled rows of selectable domain chips, copy buttons
+# -----------------------------------------------------------------------------
+
+$script:DomainCopyText = ''
+
+function Copy-TextToClipboard([string]$Text, [string]$What) {
+    try {
+        [System.Windows.Clipboard]::SetText($Text)
+        Set-Status "Copied $What." 100
+    }
+    catch { Set-Status "Could not copy $What`: $($_.Exception.Message)" 0 }
+}
+
+function New-DomainChip([string]$Text, [string]$Badge) {
+    $chip = New-Object System.Windows.Controls.Border
+    $chip.CornerRadius = New-Object System.Windows.CornerRadius 12
+    $chip.BorderThickness = New-Object System.Windows.Thickness 1
+    $chip.Padding = New-Object System.Windows.Thickness 10, 3, $(if ($Badge) { 4 } else { 10 }), 3
+    $chip.Margin = New-Object System.Windows.Thickness 0, 0, 6, 6
+    $chip.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'B.Surface2')
+    $chip.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'B.Line')
+    $panel = New-Object System.Windows.Controls.StackPanel
+    $panel.Orientation = 'Horizontal'
+    # A read-only TextBox so the text can be selected and copied (right-click > Copy works too).
+    $box = New-Object System.Windows.Controls.TextBox
+    $box.Style = New-Object System.Windows.Style ([System.Windows.Controls.TextBox])
+    $box.Text = $Text
+    $box.IsReadOnly = $true
+    $box.BorderThickness = New-Object System.Windows.Thickness 0
+    $box.Background = [System.Windows.Media.Brushes]::Transparent
+    $box.Padding = New-Object System.Windows.Thickness 0
+    $box.VerticalAlignment = 'Center'
+    $box.FontFamily = New-Object System.Windows.Media.FontFamily 'Consolas, Segoe UI'
+    $box.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'B.Text')
+    $box.SetResourceReference([System.Windows.Controls.TextBox]::CaretBrushProperty, 'B.Text')
+    [void]$panel.Children.Add($box)
+    if ($Badge) {
+        $b = New-Object System.Windows.Controls.Border
+        $b.CornerRadius = New-Object System.Windows.CornerRadius 9
+        $b.Padding = New-Object System.Windows.Thickness 7, 0, 7, 1
+        $b.Margin = New-Object System.Windows.Thickness 8, 0, 0, 0
+        $b.VerticalAlignment = 'Center'
+        $b.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'B.AccentSoft')
+        $t = New-Object System.Windows.Controls.TextBlock
+        $t.Text = $Badge
+        $t.FontSize = 11
+        $t.FontWeight = 'SemiBold'
+        $t.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'B.AccentText')
+        $b.Child = $t
+        $b.ToolTip = "$Badge account(s) use this domain"
+        [void]$panel.Children.Add($b)
+    }
+    $chip.Child = $panel
+    return $chip
+}
+
+function Add-DomainInfoRow([string]$Label, [object[]]$Chips, [string]$CopyText, [string]$Empty = 'none found') {
+    $grid = $ui.DomainInfoGrid
+    $row = $grid.RowDefinitions.Count
+    $def = New-Object System.Windows.Controls.RowDefinition
+    $def.Height = [System.Windows.GridLength]::Auto
+    $grid.RowDefinitions.Add($def)
+
+    $label = New-Object System.Windows.Controls.TextBlock
+    $label.Text = $Label
+    $label.FontWeight = 'SemiBold'
+    $label.Margin = New-Object System.Windows.Thickness 0, 5, 16, 6
+    $label.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'B.Muted')
+    [System.Windows.Controls.Grid]::SetRow($label, $row)
+    [void]$grid.Children.Add($label)
+
+    $wrap = New-Object System.Windows.Controls.WrapPanel
+    if (@($Chips).Count) { foreach ($c in $Chips) { [void]$wrap.Children.Add($c) } }
+    else {
+        $none = New-Object System.Windows.Controls.TextBlock
+        $none.Text = $Empty
+        $none.FontStyle = 'Italic'
+        $none.Margin = New-Object System.Windows.Thickness 0, 5, 0, 6
+        $none.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'B.Muted')
+        [void]$wrap.Children.Add($none)
+    }
+    [System.Windows.Controls.Grid]::SetRow($wrap, $row)
+    [System.Windows.Controls.Grid]::SetColumn($wrap, 1)
+    [void]$grid.Children.Add($wrap)
+
+    if ($CopyText) {
+        $btn = New-Object System.Windows.Controls.Button
+        $btn.Content = 'Copy'
+        $btn.Style = $window.FindResource('Quiet')
+        $btn.Margin = New-Object System.Windows.Thickness 8, 0, 0, 6
+        $btn.VerticalAlignment = 'Top'
+        $btn.ToolTip = "Copy $($Label.ToLowerInvariant())"
+        $btn.Tag = @{ Text = $CopyText; What = $Label.ToLowerInvariant() }
+        $btn.Add_Click({ Copy-TextToClipboard $this.Tag.Text $this.Tag.What })
+        [System.Windows.Controls.Grid]::SetRow($btn, $row)
+        [System.Windows.Controls.Grid]::SetColumn($btn, 2)
+        [void]$grid.Children.Add($btn)
+    }
+}
+
+function Clear-DomainInfoCard([string]$Message) {
+    $ui.DomainInfoGrid.Children.Clear()
+    $ui.DomainInfoGrid.RowDefinitions.Clear()
+    $ui.DomainInfoGrid.Visibility = 'Collapsed'
+    $ui.SuffixStatus.Visibility = 'Collapsed'
+    $ui.DomainInfoText.Text = $Message
+    $ui.DomainInfoText.Visibility = 'Visible'
+    $ui.CopyDomainsButton.IsEnabled = $false
+    $script:DomainCopyText = ''
+}
+
+function Get-DomainInfoLines($Info) {
+    $mail = @($Info.MailDomains | ForEach-Object { "$($_.Domain) ($($_.Accounts))" })
+    $lines = @(
+        "Domain: $($Info.DomainName)",
+        "Sign-in (UPN) suffixes: $(@($Info.UpnSuffixes) -join ', ')",
+        "Email domains on accounts: $(if ($mail.Count) { $mail -join ', ' } else { 'none found' })"
+    )
+    if (@($Info.AcceptedDomains).Count -gt 0) { $lines += "Exchange accepted domains: $(@($Info.AcceptedDomains) -join ', ')" }
+    $lines += $(if ($Info.CanAddUpnSuffix) { 'This account can add sign-in suffixes.' } else { 'This account cannot add sign-in suffixes (needs Enterprise Admins).' })
+    return $lines
+}
+
+function Show-DomainInfoCard($Info) {
+    Clear-DomainInfoCard ''
+    $ui.DomainInfoText.Visibility = 'Collapsed'
+    $ui.DomainInfoGrid.Visibility = 'Visible'
+    Add-DomainInfoRow 'Active Directory domain' @(New-DomainChip ([string]$Info.DomainName) '') ([string]$Info.DomainName)
+    $suffixes = @($Info.UpnSuffixes | Where-Object { $_ })
+    Add-DomainInfoRow 'Sign-in (UPN) suffixes' @($suffixes | ForEach-Object { New-DomainChip $_ '' }) ($suffixes -join "`r`n")
+    $mail = @($Info.MailDomains | Where-Object { $_ })
+    Add-DomainInfoRow 'Email domains in use' @($mail | ForEach-Object { New-DomainChip ([string]$_.Domain) ([string]$_.Accounts) }) (@($mail | ForEach-Object { "$($_.Domain)`t$($_.Accounts)" }) -join "`r`n")
+    $accepted = @($Info.AcceptedDomains | Where-Object { $_ })
+    if ($accepted.Count) { Add-DomainInfoRow 'Exchange accepted domains' @($accepted | ForEach-Object { New-DomainChip $_ '' }) ($accepted -join "`r`n") }
+
+    $ok = [bool]$Info.CanAddUpnSuffix
+    $ui.SuffixStatus.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, $(if ($ok) { 'B.GreenSoft' } else { 'B.AmberSoft' }))
+    $ui.SuffixStatusDot.SetResourceReference([System.Windows.Shapes.Shape]::FillProperty, $(if ($ok) { 'B.Green' } else { 'B.Amber' }))
+    $ui.SuffixStatusText.Text = $(if ($ok) { 'This account can add sign-in suffixes' } else { 'This account cannot add sign-in suffixes (needs an Enterprise Admin)' })
+    $ui.SuffixStatus.Visibility = 'Visible'
+    $script:DomainCopyText = (Get-DomainInfoLines $Info) -join "`r`n"
+    $ui.CopyDomainsButton.IsEnabled = $true
+}
+
 function Update-DomainInfo {
     $state.DomainInfo = $null
     try { $state.DomainInfo = Get-SmtpMigrationDomainInfo }
-    catch { $ui.DomainInfoText.Text = "Could not read the domains: $($_.Exception.Message)"; Update-UpnSuffixNote; return }
+    catch { Clear-DomainInfoCard "Could not read the domains: $($_.Exception.Message)"; Update-UpnSuffixNote; return }
     $i = $state.DomainInfo
-    $mail = @($i.MailDomains | Select-Object -First 8 | ForEach-Object { "$($_.Domain) ($($_.Accounts))" }) -join ', '
-    $lines = @(
-        "Domain: $($i.DomainName)",
-        "Sign-in (UPN) suffixes: $(@($i.UpnSuffixes) -join ', ')",
-        "Email domains on accounts: $(if ($mail) { $mail } else { 'none found' })"
-    )
-    if (@($i.AcceptedDomains).Count -gt 0) { $lines += "Exchange accepted domains: $(@($i.AcceptedDomains) -join ', ')" }
-    $lines += $(if ($i.CanAddUpnSuffix) { 'This account can add sign-in suffixes.' } else { 'This account cannot add sign-in suffixes (needs Enterprise Admins).' })
-    $ui.DomainInfoText.Text = $lines -join "`r`n"
+    Show-DomainInfoCard $i
     Set-PickItems $ui.OldDomainPick ([string[]]@($i.MailDomains | ForEach-Object { $_.Domain }))
     $newChoices = New-Object System.Collections.Generic.List[string]
     foreach ($d in @($i.UpnSuffixes) + @($i.AcceptedDomains)) { if ($d -and -not $newChoices.Contains($d) -and $d -notlike '*.local') { $newChoices.Add($d) } }
@@ -1848,6 +2010,33 @@ function Invoke-SmokeAndScreenshots {
         if ($ous.Count -lt 2) { $ok = $false }
         $info = Get-SmtpMigrationDomainInfo
         $log.Add("Demo suffixes: $(@($info.UpnSuffixes) -join ',')")
+        # Domains found card: rows of chips and the copy text.
+        Update-DomainInfo
+        $log.Add("Domains card: $($ui.DomainInfoGrid.Children.Count) element(s), $($ui.DomainInfoGrid.RowDefinitions.Count) row(s)")
+        if ($ui.DomainInfoGrid.RowDefinitions.Count -lt 3 -or $script:DomainCopyText -notmatch 'demo\.local' -or -not $ui.CopyDomainsButton.IsEnabled) { $ok = $false; $log.Add('The Domains found card is incomplete.') }
+        # Regression (1.0.0 crash): leave out / put back with nothing usable selected.
+        try {
+            $ui.PlanGrid.UnselectAll()
+            Set-SelectedInclusion $true
+            Set-SelectedInclusion $false
+            Select-PlanRows { $_.Status -eq 'READY' }
+            $readySel = $ui.PlanGrid.SelectedItems.Count
+            Set-SelectedInclusion $false
+            $left = @($state.Preflight.Plan | Where-Object { $_.Status -eq 'EXCLUDED' -and $_.Reason -eq 'Excluded by the operator for this run.' }).Count
+            Select-PlanRows { $_.Status -eq 'EXCLUDED' }
+            Set-SelectedInclusion $true
+            $back = @($state.Preflight.Plan | Where-Object { $_.Status -eq 'READY' }).Count
+            $ui.PlanGrid.SelectAll(); $all = $ui.PlanGrid.SelectedItems.Count
+            $first = @($ui.PlanGrid.Items)[0]
+            $ui.PlanGrid.UnselectAll(); [void]$ui.PlanGrid.SelectedItems.Add($first)
+            $wasNow = @($ui.PlanGrid.SelectedItems)
+            Select-PlanRows { $wasNow -notcontains $_ }
+            $inv = $ui.PlanGrid.SelectedItems.Count
+            $log.Add("Selection: ready $readySel, left out $left, put back $back, all $all, inverted $inv")
+            if ($readySel -lt 1 -or $left -ne $readySel -or $back -ne $readySel -or $all -ne $ui.PlanGrid.Items.Count -or $inv -ne ($all - 1)) { $ok = $false; $log.Add('Selection buttons did not work as expected.') }
+            $ui.PlanGrid.UnselectAll()
+        }
+        catch { $ok = $false; $log.Add("Selection check failed: $($_.Exception.Message)") }
         if ($ScreenshotDir) {
             if (-not (Test-Path -LiteralPath $ScreenshotDir)) { New-Item -ItemType Directory -Path $ScreenshotDir -Force | Out-Null }
             Set-AppTheme 'Light'
@@ -2031,6 +2220,8 @@ function Update-ApplyState {
 
     $ui.ApplyConfirmBox.IsEnabled = [bool]$canConfirm
     $ui.ApplyButton.IsEnabled = [bool]($canConfirm -and $ui.ApplyConfirmBox.Text -ceq 'APPLY')
+    foreach ($n in @('SelectAllButton', 'SelectNoneButton', 'SelectReadyButton', 'SelectExcludedButton', 'SelectInvertButton')) { $ui[$n].IsEnabled = [bool]$state.Preflight }
+    $ui.OpenNoticeButton.IsEnabled = [bool]($state.NoticePath -and (Test-Path -LiteralPath $state.NoticePath))
     foreach ($n in @('ExcludeButton', 'IncludeButton', 'FirstNButton', 'BatchButton', 'NoticeButton')) {
         $ui[$n].IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight -and (-not $applied))
     }
@@ -2103,6 +2294,7 @@ function Show-Plan {
     $ui.PlanGrid.ItemsSource = $rows
     $s = Get-SmtpMigrationSummary -Preflight $state.Preflight
     $ui.SummaryText.Text = "Ready: $($s.Ready)   Left out: $($s.Excluded)   Skipped: $($s.Skip)   Errors: $($s.Errors)   (of $($s.Total))"
+    Update-SelectionText
 }
 
 function Clear-Plan {
@@ -2201,7 +2393,7 @@ function Set-DemoMode {
         $ui.RoutingDomainBox.Text = ''
         $ui.ToolsListBox.Text = ''
         $state.DomainInfo = $null
-        $ui.DomainInfoText.Text = 'Connect to Active Directory to see the domain, its sign-in suffixes and the email domains your accounts use.'
+        Clear-DomainInfoCard 'Connect to Active Directory to see the domain, its sign-in suffixes and the email domains your accounts use.'
         Set-PickItems $ui.OldDomainPick @(); Set-PickItems $ui.NewDomainPick @()
         Update-UpnSuffixNote
         Write-Log 'Demo mode OFF. Connect to Active Directory to work with real accounts.'
@@ -2574,26 +2766,58 @@ $ui.PreflightButton.Add_Click({
     })
 
 function Get-SelectedGuids {
+    # Note: a function's empty array reaches the caller as $null. Callers wrap it in @().
     @($ui.PlanGrid.SelectedItems | ForEach-Object { if ($_.PSObject.Properties['ObjectGUID'] -and $_.ObjectGUID) { [string]$_.ObjectGUID } })
+}
+
+function Update-SelectionText {
+    $n = $ui.PlanGrid.SelectedItems.Count
+    $total = $ui.PlanGrid.Items.Count
+    $ui.SelectionText.Text = "$n of $total selected"
+}
+
+function Select-PlanRows([scriptblock]$Where) {
+    # Selects the shown rows for which $Where returns true ($_ is the row).
+    $grid = $ui.PlanGrid
+    $grid.UnselectAll()
+    foreach ($row in @($grid.Items | Where-Object $Where)) { [void]$grid.SelectedItems.Add($row) }
+    Update-SelectionText
+}
+
+function Set-SelectedInclusion([bool]$Include) {
+    if (-not $state.Preflight) { return }
+    $guids = @(Get-SelectedGuids)
+    if (-not $guids.Count) {
+        $what = $(if ($Include) { 'rows you left out' } else { 'READY rows' })
+        Set-Status "Select one or more $what first (use Select > $(if ($Include) { 'Left out' } else { 'Ready' }))." 0
+        return
+    }
+    $n = Set-SmtpMigrationPlanInclusion -Preflight $state.Preflight -ObjectGUID $guids -Include $Include
+    Save-PlanCsv; Show-Plan; Update-ApplyState
+    # Keep the same rows selected after the list is redrawn.
+    Select-PlanRows { $_.PSObject.Properties['ObjectGUID'] -and $guids -contains [string]$_.ObjectGUID }
+    if ($Include) { Write-Log "Put back $n account(s)." } else { Write-Log "Left out $n account(s) from this run." }
+    if ($n -eq 0) {
+        Set-Status $(if ($Include) { 'None of the selected rows were left out, so nothing was put back.' } else { 'None of the selected rows were READY, so nothing was left out.' }) 0
+    }
 }
 
 function Save-PlanCsv {
     Save-SmtpMigrationPreflight -Preflight $state.Preflight -OutputFolder $state.Paths.Folder | Out-Null
 }
 
-$ui.ExcludeButton.Add_Click({
-        if (-not $state.Preflight) { return }
-        $n = Set-SmtpMigrationPlanInclusion -Preflight $state.Preflight -ObjectGUID (Get-SelectedGuids) -Include $false
-        Save-PlanCsv; Show-Plan; Update-ApplyState
-        Write-Log "Left out $n account(s) from this run."
+$ui.ExcludeButton.Add_Click({ Invoke-Guarded 'Could not leave out the selected rows.' { Set-SelectedInclusion $false } })
+$ui.IncludeButton.Add_Click({ Invoke-Guarded 'Could not put back the selected rows.' { Set-SelectedInclusion $true } })
+$ui.SelectAllButton.Add_Click({ $ui.PlanGrid.SelectAll(); Update-SelectionText })
+$ui.SelectNoneButton.Add_Click({ $ui.PlanGrid.UnselectAll(); Update-SelectionText })
+$ui.SelectReadyButton.Add_Click({ Select-PlanRows { $_.Status -eq 'READY' } })
+$ui.SelectExcludedButton.Add_Click({ Select-PlanRows { $_.Status -eq 'EXCLUDED' } })
+$ui.SelectInvertButton.Add_Click({
+        $was = @($ui.PlanGrid.SelectedItems)
+        Select-PlanRows { $was -notcontains $_ }
     })
-
-$ui.IncludeButton.Add_Click({
-        if (-not $state.Preflight) { return }
-        $n = Set-SmtpMigrationPlanInclusion -Preflight $state.Preflight -ObjectGUID (Get-SelectedGuids) -Include $true
-        Save-PlanCsv; Show-Plan; Update-ApplyState
-        Write-Log "Put back $n account(s)."
-    })
+$ui.PlanGrid.Add_SelectionChanged({ Update-SelectionText })
+$ui.CopyDomainsButton.Add_Click({ if ($script:DomainCopyText) { Copy-TextToClipboard $script:DomainCopyText 'the domain details' } })
 
 $ui.FirstNButton.Add_Click({
         if (-not $state.Preflight) { return }
@@ -2619,8 +2843,22 @@ $ui.NoticeButton.Add_Click({
         $rows = if ($state.Results) { $state.Results } else { $state.Preflight.Plan }
         $notice = Export-SmtpMigrationUserNotice -Rows $rows -OutputFolder $state.Paths.Folder
         Write-Log "User notice: $($notice.Count) person/people. List: $($notice.ListCsv)  Template: $($notice.Template)"
-        Show-Message "Saved a list of $($notice.Count) affected account(s) and a ready-to-edit notice:`n`n$($notice.ListCsv)`n$($notice.Template)"
+        $state.NoticePath = [string]$notice.Template
+        Update-ApplyState
+        $text = "Saved a list of $($notice.Count) affected account(s) and a ready-to-edit notice:`n`n$($notice.ListCsv)`n$($notice.Template)`n`nOpen the notice now?"
+        if ([System.Windows.MessageBox]::Show($window, $text, 'SMTP Migration Utility', 'YesNo', 'Information') -eq 'Yes') { Open-NoticeFile }
     })
+
+function Open-NoticeFile {
+    if (-not $state.NoticePath -or -not (Test-Path -LiteralPath $state.NoticePath)) { Set-Status 'Save the user notice first.' 0; return }
+    try { Start-Process -FilePath $state.NoticePath }
+    catch {
+        # No app is associated with .txt files: fall back to Notepad.
+        try { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"{0}"' -f $state.NoticePath) } catch { Show-Error "Could not open the notice: $($_.Exception.Message)" }
+    }
+}
+
+$ui.OpenNoticeButton.Add_Click({ Open-NoticeFile })
 
 $ui.ApplyButton.Add_Click({
         if ($state.Busy -or -not $state.Preflight -or $ui.ApplyConfirmBox.Text -cne 'APPLY') { return }
@@ -2939,17 +3177,25 @@ if ($SmokeTest) {
         })
 }
 
+# A failing button handler must not close the whole app: log it, tell the user, carry on.
+$window.Dispatcher.Add_UnhandledException({
+        param($source, $e)
+        $e.Handled = $true
+        $message = $e.Exception.Message
+        if ($e.Exception.InnerException) { $message = $e.Exception.InnerException.Message }
+        try { Add-Content -LiteralPath $startupLog -Value ("[{0}] Handled: {1}`r`n{2}" -f (Get-Date), $message, $e.Exception.ToString()) } catch { }
+        try { Write-Log "ERROR: $message" } catch { }
+        try { Set-Busy $false } catch { }
+        if ($SmokeTest -or $env:SMTPMIGRATION_NO_DIALOGS -eq '1') { return }
+        try { Show-Error "Something went wrong, but your work is still open:`n`n$message`n`nDetails: $startupLog" } catch { }
+    })
+
 [void]$window.ShowDialog()
 
 }
 catch {
     $message = $_.Exception.Message
     try { Add-Content -LiteralPath $startupLog -Value ("[{0}] {1}`r`n{2}" -f (Get-Date), $message, $_.ScriptStackTrace) } catch { }
-    Set-ConsoleVisible $true
-    Write-Host ''
-    Write-Host "The SMTP Migration Utility stopped because of an error:" -ForegroundColor Red
-    Write-Host "  $message" -ForegroundColor Red
-    Write-Host "Details were saved to $startupLog" -ForegroundColor Yellow
     if ($SmokeTest) {
         try { [IO.File]::WriteAllText($SmokeTest, "SMOKE FAIL`r`nStartup error: $message`r`n$($_.ScriptStackTrace)") } catch { }
         exit 1

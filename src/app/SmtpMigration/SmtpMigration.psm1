@@ -1441,10 +1441,12 @@ function Set-SmtpMigrationPlanInclusion {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]$Preflight,
-        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$ObjectGUID,
+        [Parameter(Mandatory = $true)][AllowNull()][AllowEmptyCollection()][string[]]$ObjectGUID,
         [Parameter(Mandatory = $true)][bool]$Include
     )
 
+    # A selection with no usable rows arrives as $null (an empty array unrolls when a function returns it).
+    $ObjectGUID = @($ObjectGUID | Where-Object { $_ })
     $changed = 0
     foreach ($item in @($Preflight.Plan)) {
         if (-not $item.ObjectGUID -or -not ($ObjectGUID -contains $item.ObjectGUID)) { continue }
