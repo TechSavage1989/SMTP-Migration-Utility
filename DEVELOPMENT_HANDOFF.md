@@ -4,7 +4,7 @@ Current state for whoever continues this app. Read [AGENTS.md](AGENTS.md) first.
 
 ## Current version
 
-- `VERSION`: **1.0.0**, published 2026-12-03 as a signed release: https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/v1.0.0
+- `VERSION`: **1.1.0** (this pull request). Published so far, both signed, 2026-12-03: [1.0.0](https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/v1.0.0) and [1.0.1](https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/v1.0.1).
 - Repository: https://github.com/TechSavage1989/SMTP-Migration-Utility (public; source and releases in the same repository).
 - Update feed: GitHub `releases/latest` of that repository, asset `SmtpMigrationUtility.exe` plus `SmtpMigrationUtility.exe.sha256`.
 - The PowerShell module inside is `SmtpMigration` 3.1.0 (the earlier folder-based v3 tool, now embedded).
@@ -32,6 +32,8 @@ python scripts/check_layout.py; python scripts/check_layout.py --self-test
 | `src/update_windows.go` | `--install-update` helper: verify, swap, health wait, restore |
 | `src/app/Start-SmtpMigrationGui.ps1` | WPF window: theme, responsive layout, pages, pickers, update UI, smoke test and screenshots |
 | `src/app/AppUpdates.ps1` | Update check/download jobs and pure helpers |
+| `src/app/HelpGuide.ps1`, `src/app/GuiExtras.ps1` | Built-in guide text; the guide, How to fix, report builder, Microsoft 365 comparison, sync server detection and tick-box confirmations (dot-sourced by the window) |
+| `src/app/SmtpMigration/SmtpMigration.Guidance.ps1` | Read-only: fix guidance per skip reason, candidate lookups, AD vs Exchange Online comparison, custom CSV/HTML reports, Entra Connect server detection |
 | `src/app/SmtpMigration/` | The migration module (`Domains.ps1` = domain detection, OU/group listing, UPN suffix add/undo) |
 | `scripts/build.ps1`, `scripts/build_resources.py` | Build; Windows version resource (.syso) without third-party tools |
 | `tests/` | Pester tests and `Test-Package.ps1` (the built exe end to end) |
@@ -52,6 +54,8 @@ python scripts/check_layout.py; python scripts/check_layout.py --self-test
 | Pester, self-test, build, `Test-Package.ps1` (real window, screenshots, update install and rollback) | Hosted CI `windows-latest` | See the first pull request's CI run |
 | Signed release | `release.yml` | Passed 2026-12-03, run 47099911422 at ca1667f: tests skipped via fingerprint, signed via OIDC, `Test-Package.ps1 -Signed` passed, asset SHA-256 `ba3f1877...1b73` matches the published digest |
 | Independent safety audit: fixes in the engine and `tests/SafetyAudit.Tests.ps1` (17 tests; 14 fail on `main` `ad2b272`) | Linux container, PowerShell 7.4.6 with Pester 5.7.1 (5.6.1 was not downloadable there) | Passed, together with the existing Pester tests and the 22 self-test checks. `Download verification.rejects a real Windows program` needs Windows and was not run. Windows PowerShell 5.1 is covered by the pull request's CI. See [docs/SAFETY_AUDIT.md](docs/SAFETY_AUDIT.md) |
+| Signed release 1.0.1 | `release.yml` | Passed 2026-12-03, run 47105867893 at f15ecb6: signed via OIDC, asset SHA-256 `cf9e6398...a6ff` matches the published digest |
+| 1.1.0 (guide, How to fix, Microsoft 365 comparison, report builder, sync server detection, tick-box confirmations): `tests/Guidance.Tests.ps1` and the new window checks | Hosted CI `windows-latest` | Passed 2026-12-03 at fb976a1 (pull request 7): 141 Pester tests, self-test, package test and every real-window check. Sending through Microsoft 365 and Outlook drafts are covered with simulated sending only; neither has run against a real tenant or a real Outlook |
 
 Never re-run a row above on unchanged files; add a row when something new is verified.
 

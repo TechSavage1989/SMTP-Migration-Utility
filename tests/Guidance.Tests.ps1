@@ -1,0 +1,335 @@
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
+<#
+    Fix guidance, candidate lookups, reconciliation, custom reports and sync server detection.
+    Everything runs against the in-memory demo directory.
+#>
+
+BeforeAll {
+    $root = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\app'
+    Get-Module SmtpMigration | Remove-Module -Force
+    Import-Module (Join-Path $root 'SmtpMigration\SmtpMigration.psd1') -Force
+    . (Join-Path $root 'Samples\DemoDirectory.ps1')
+
+    function Get-DemoPlan {
+        Connect-SmtpMigrationDemo | Out-Null
+        Connect-SmtpMigrationDemoCloud | Out-Null
+        $targets = @(Import-SmtpMigrationTargets -Identity @($SmtpMigrationDemoIdentifiers -split "`r?`n"))
+        Invoke-SmtpMigrationPreflight -Targets $targets -OldDomain 'old.example.com' -NewDomain 'new.example.gov'
+    }
+    function Get-PlanRow($Plan, [string]$Who) { @($Plan.Plan | Where-Object { $_.InputIdentifier -eq $Who })[0] }
+}
+
+Describe 'Fix guidance' {
+    BeforeAll { $script:plan = Get-DemoPlan }
+
+    It 'explains every row of the demo check with a title and at least one step' {
+        foreach ($row in @($script:plan.Plan)) {
+            $g = Get-SmtpMigrationFixGuidance -Row $row
+            $g.Title | Should -Not -BeNullOrEmpty
+            @($g.Steps).Count | Should -BeGreaterThan 0
+            $g.Key | Should -Not -Be 'Other' -Because "the reason '$($row.Reason)' should have its own guidance"
+        }
+    }
+
+    It 'recognises <Who> as <Key> with action "<Action>"' -TestCases @(
+        @{ Who = 'bwalker'; Key = 'AddressInUse'; Action = 'ShowOwner' }
+        @{ Who = 'mjones'; Key = 'AddressInUse'; Action = 'ShowOwner' }
+        @{ Who = 'ckerr'; Key = 'AlreadyDone'; Action = '' }
+        @{ Who = 'dprice'; Key = 'PrimaryCount'; Action = '' }
+        @{ Who = 'legacy'; Key = 'OtherDomain'; Action = '' }
+        @{ Who = 'Jane Smith'; Key = 'Ambiguous'; Action = 'PickAccount' }
+        @{ Who = 'nobody'; Key = 'NotFound'; Action = 'CloseMatches' }
+        @{ Who = 'jsmith'; Key = 'Ready'; Action = '' }
+    ) {
+        $g = Get-SmtpMigrationFixGuidance -Row (Get-PlanRow $script:plan $Who)
+        $g.Key | Should -Be $Key
+        $g.Action | Should -Be $Action
+    }
+
+    It 'keeps the full reason text' {
+        $row = Get-PlanRow $script:plan 'bwalker'
+        (Get-SmtpMigrationFixGuidance -Row $row).Reason | Should -Be $row.Reason
+    }
+
+    It 'copes with no row, a failed result and a successful result' {
+        (Get-SmtpMigrationFixGuidance -Row $null).Key | Should -Be 'None'
+        (Get-SmtpMigrationFixGuidance -Row ([pscustomobject]@{ Result = 'FAILED'; Error = 'Access is denied.' })).Key | Should -Be 'ApplyFailed'
+        (Get-SmtpMigrationFixGuidance -Row ([pscustomobject]@{ Result = 'SUCCESS' })).Key | Should -Be 'Changed'
+    }
+}
+
+Describe 'Fix candidates (read-only lookups)' {
+    BeforeAll { $script:plan = Get-DemoPlan }
+
+    It 'shows the contact that already has the wanted address' {
+        $c = @(Get-SmtpMigrationFixCandidates -Row (Get-PlanRow $script:plan 'bwalker') -Action ShowOwner)
+        $c.Count | Should -BeGreaterThan 0
+        @($c | Where-Object { $_.Name -eq 'External Ben' }).Count | Should -Be 1
+    }
+
+    It 'shows a cloud-only owner when Exchange Online is connected' {
+        $c = @(Get-SmtpMigrationFixCandidates -Row (Get-PlanRow $script:plan 'mjones') -Action ShowOwner)
+        @($c | Where-Object { $_.Name -eq 'Mary Jones (shared)' }).Count | Should -Be 1
+    }
+
+    It 'lists both accounts for an ambiguous name' {
+        $c = @(Get-SmtpMigrationFixCandidates -Row (Get-PlanRow $script:plan 'Jane Smith') -Action PickAccount)
+        @($c | ForEach-Object { $_.SamAccountName } | Sort-Object) | Should -Be @('jsmith2', 'jsmith3')
+    }
+
+    It 'finds close matches from the words of a name that was not found' {
+        $row = [pscustomobject]@{ Directory = 'AD'; InputIdentifier = 'jon smith'; Status = 'SKIP'; Reason = 'No matching user or group in Active Directory.' }
+        $c = @(Get-SmtpMigrationFixCandidates -Row $row -Action CloseMatches)
+        @($c | Where-Object { $_.SamAccountName -eq 'jsmith' }).Count | Should -Be 1
+    }
+
+    It 'returns nothing, without an error, when there is no match at all' {
+        { Get-SmtpMigrationFixCandidates -Row (Get-PlanRow $script:plan 'nobody') -Action CloseMatches } | Should -Not -Throw
+    }
+
+    It 'never writes to the directory' {
+        $before = (Get-SmtpMigrationFakeObject | ConvertTo-Json -Depth 4)
+        Get-SmtpMigrationFixCandidates -Row (Get-PlanRow $script:plan 'bwalker') -Action ShowOwner | Out-Null
+        Get-SmtpMigrationFixCandidates -Row (Get-PlanRow $script:plan 'Jane Smith') -Action PickAccount | Out-Null
+        (Get-SmtpMigrationFakeObject | ConvertTo-Json -Depth 4) | Should -Be $before
+    }
+}
+
+Describe 'Reconciliation (Active Directory compared with Exchange Online)' {
+    BeforeEach {
+        $script:plan = Get-DemoPlan
+        $script:john = Get-PlanRow $script:plan 'jsmith'
+    }
+
+    It 'needs Exchange Online to be connected' {
+        Connect-SmtpMigrationDemo | Out-Null
+        { Get-SmtpMigrationReconciliation -Rows @($script:john) } | Should -Throw
+    }
+
+    It 'reports a match when Microsoft 365 shows the same addresses' {
+        $r = @(Get-SmtpMigrationReconciliation -Rows @($script:john))
+        $r.Count | Should -Be 1
+        $r[0].Status | Should -Be 'OK'
+        $r[0].AdPrimary | Should -Be 'john.smith@old.example.com'
+    }
+
+    It 'flags an account whose new address has not reached Microsoft 365' {
+        $old = @(Get-SmtpMigrationFakeObject -ObjectGUID $script:john.ObjectGUID)[0]
+        Set-SmtpMigrationFakeCloudView -ObjectGUID $script:john.ObjectGUID -Object $old
+        Invoke-SmtpMigrationApply -Preflight $script:plan -Confirmation 'APPLY' | Out-Null
+        $r = @(Get-SmtpMigrationReconciliation -Rows @($script:john))[0]
+        $r.Status | Should -Be 'WARN'
+        $r.AdPrimary | Should -Be $script:john.ProposedPrimarySMTP
+        $r.CloudPrimary | Should -Be 'john.smith@old.example.com'
+        $r.MissingInCloud | Should -Match ([regex]::Escape($script:john.ProposedPrimarySMTP))
+    }
+
+    It 'reports an account that Microsoft 365 does not have' {
+        Set-SmtpMigrationFakeCloudView -ObjectGUID $script:john.ObjectGUID -Object $null
+        @(Get-SmtpMigrationReconciliation -Rows @($script:john))[0].Status | Should -Be 'NOT FOUND'
+    }
+
+    It 'does not count onmicrosoft.com addresses as differences and skips rows without an object' {
+        $rows = @($script:plan.Plan)
+        $r = @(Get-SmtpMigrationReconciliation -Rows $rows)
+        $r.Count | Should -Be @($rows | Where-Object { $_.ObjectGUID } | ForEach-Object { $_.ObjectGUID } | Select-Object -Unique).Count
+        @($r | Where-Object { $_.Status -ne 'OK' }).Count | Should -Be 0
+    }
+}
+
+Describe 'Custom reports' {
+    BeforeAll {
+        $script:plan = Get-DemoPlan
+        $script:rows = @($script:plan.Plan)
+        $script:out = Join-Path ([IO.Path]::GetTempPath()) ("smtpmig-report-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $script:out | Out-Null
+    }
+    AfterAll { Remove-Item -LiteralPath $script:out -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'lists the available columns' {
+        $cols = @(Get-SmtpMigrationReportColumns -Rows $script:rows)
+        $cols | Should -Contain 'Status'
+        $cols | Should -Contain 'ProposedPrimarySMTP'
+    }
+
+    It 'filters by status and by text' {
+        @(Select-SmtpMigrationReportRows -Rows $script:rows -Status @('READY') | Where-Object { $_.Status -ne 'READY' }).Count | Should -Be 0
+        $hits = @(Select-SmtpMigrationReportRows -Rows $script:rows -Contains 'ben walker')
+        $hits.Count | Should -Be 1
+        $hits[0].InputIdentifier | Should -Be 'bwalker'
+        @(Select-SmtpMigrationReportRows -Rows $script:rows -Status @() -Contains '').Count | Should -Be $script:rows.Count
+    }
+
+    It 'writes a CSV with only the chosen columns and rows' {
+        $path = Join-Path $script:out 'ready.csv'
+        $r = Export-SmtpMigrationCustomReport -Rows $script:rows -Path $path -Format Csv -Columns @('Name', 'ProposedPrimarySMTP', 'NoSuchColumn') -Status @('READY')
+        $csv = @(Import-Csv -LiteralPath $path)
+        $csv.Count | Should -Be $r.Rows
+        $csv.Count | Should -Be @($script:rows | Where-Object { $_.Status -eq 'READY' }).Count
+        @($csv[0].PSObject.Properties | ForEach-Object { $_.Name }) | Should -Be @('Name', 'ProposedPrimarySMTP')
+    }
+
+    It 'writes a header-only CSV when nothing matches' {
+        $path = Join-Path $script:out 'none.csv'
+        (Export-SmtpMigrationCustomReport -Rows $script:rows -Path $path -Columns @('Name') -Contains 'zzz-no-such-text').Rows | Should -Be 0
+        (Get-Content -LiteralPath $path -Raw) | Should -Match '"Name"'
+    }
+
+    It 'writes a self-contained HTML page with the title, organization and escaped values' {
+        $path = Join-Path $script:out 'plan.html'
+        $evil = [pscustomobject]@{ Status = 'SKIP'; Name = '<script>alert(1)</script>'; Reason = 'a & b "quoted"' }
+        Export-SmtpMigrationCustomReport -Rows (@($script:rows) + $evil) -Path $path -Format Html -Columns @('Status', 'Name', 'Reason') -Title 'Check <plan>' -Organization 'Example & Co' | Out-Null
+        $html = Get-Content -LiteralPath $path -Raw
+        $html | Should -Match 'Check &lt;plan&gt;'
+        $html | Should -Match 'Example &amp; Co'
+        $html | Should -Not -Match '<script'
+        $html | Should -Match '&lt;script&gt;alert\(1\)&lt;/script&gt;'
+        $html | Should -Not -Match 'https?://'
+        $html | Should -Match 'SKIP: \d+'
+    }
+
+    It 'joins lists instead of printing System.Object[]' {
+        $path = Join-Path $script:out 'list.csv'
+        Export-SmtpMigrationCustomReport -Rows @([pscustomobject]@{ Name = 'x'; Addresses = @('a@example.com', 'b@example.com') }) -Path $path | Out-Null
+        (Get-Content -LiteralPath $path -Raw) | Should -Match 'a@example\.com; b@example\.com'
+    }
+}
+
+Describe 'Entra Connect server detection' {
+    It 'reads the server name from the sync account description' -TestCases @(
+        @{ Text = 'Account created by Microsoft Azure Active Directory Connect with installation identifier 0a1b2c running on computer SYNC01 configured to synchronize to tenant example.onmicrosoft.com. This account must have directory replication permissions.'; Expected = 'SYNC01' }
+        @{ Text = 'Account created by the Windows Azure Active Directory Synchronization tool with installation identifier x running on computer aadc-02.demo.local.'; Expected = 'aadc-02.demo.local' }
+        @{ Text = 'Some other service account'; Expected = '' }
+        @{ Text = ''; Expected = '' }
+    ) {
+        Get-MigSyncServerFromDescription -Description $Text | Should -Be $Expected
+    }
+
+    It 'returns the demo server in demo mode and needs a connection otherwise' {
+        Connect-SmtpMigrationDemo | Out-Null
+        $found = @(Find-SmtpMigrationSyncServer)
+        $found.Count | Should -Be 1
+        $found[0].Server | Should -Be 'demo-sync01'
+    }
+}
+
+Describe 'User notice' {
+    It 'writes a filled-in notice for every account that will change' {
+        $plan = Get-DemoPlan
+        $ready = @($plan.Plan | Where-Object { $_.Status -eq 'READY' })
+        $folder = Join-Path $TestDrive 'notice'
+        $n = Export-SmtpMigrationUserNotice -Rows $plan.Plan -OutputFolder $folder -ChangeDate 'Monday 14 December' -Organization 'Example Org' -Contact 'the help desk at helpdesk@example.com'
+        $n.Count | Should -Be $ready.Count
+        $text = [IO.File]::ReadAllText($n.Filled)
+        $text | Should -Not -Match '\{(Name|CurrentAddress|NewAddress|SignInChange)\}'
+        foreach ($r in $ready) {
+            $text.Contains("To: $($r.CurrentPrimarySMTP)") | Should -BeTrue
+            $text.Contains("from $($r.CurrentPrimarySMTP) to $($r.ProposedPrimarySMTP) on Monday 14 December") | Should -BeTrue
+            $text.Contains("Hello $($r.Name),") | Should -BeTrue
+        }
+        $text | Should -Match 'contact the help desk at helpdesk@example\.com'
+        $text | Should -Match 'Example Org'
+        [IO.File]::ReadAllText($n.Template) | Should -Match '\{NewAddress\}'
+        @(Get-ChildItem -LiteralPath $n.Folder -Filter *.txt).Count | Should -Be $ready.Count
+        $emls = @(Get-ChildItem -LiteralPath $n.Folder -Filter *.eml)
+        $emls.Count | Should -Be $ready.Count
+        $eml = [IO.File]::ReadAllText($emls[0].FullName)
+        $eml | Should -Match '(?m)^X-Unsent: 1'
+        $eml | Should -Match '(?m)^To: \S+@old\.example\.com'
+        $body = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((($eml -split "`r`n`r`n", 2)[1] -replace '\s', '')))
+        $body | Should -Match 'Monday 14 December'
+        $body | Should -Not -Match '\{'
+    }
+
+    It 'says so in a real sentence when the sign-in name does not change' {
+        $plan = Get-DemoPlan
+        $list = @(Get-SmtpMigrationUserNoticeList -Rows $plan.Plan)
+        foreach ($p in $list) { $p.SignInChange | Should -Match '^Your sign-in name ' }
+        (Get-SmtpMigrationUserNoticeText).Body | Should -Match '\{SignInChange\}'
+    }
+
+    It 'keeps general wording when no date or contact is given' {
+        $plan = Get-DemoPlan
+        $n = Export-SmtpMigrationUserNotice -Rows $plan.Plan -OutputFolder (Join-Path $TestDrive 'notice2')
+        $text = [IO.File]::ReadAllText($n.Filled)
+        $text | Should -Match 'is changing soon'
+        $text | Should -Match 'contact the IT help desk'
+    }
+}
+
+Describe 'Outlook drafts' {
+    It 'explains what to do when Outlook is not on this computer' {
+        $outlookHere = $false
+        try { $outlookHere = [bool][Type]::GetTypeFromProgID('Outlook.Application') } catch { }
+        if ($outlookHere) { Set-ItResult -Skipped -Because 'Outlook is installed here, and this test must not create drafts'; return }
+        $plan = Get-DemoPlan
+        { New-SmtpMigrationOutlookDrafts -Rows $plan.Plan } | Should -Throw '*classic Outlook*'
+    }
+
+    It 'does nothing when nobody is marked to change' {
+        @(New-SmtpMigrationOutlookDrafts -Rows @()).Count | Should -Be 0
+    }
+}
+
+Describe 'Sending notices' {
+    BeforeEach {
+        $script:plan = Get-DemoPlan
+        $script:ready = @($script:plan.Plan | Where-Object { $_.Status -eq 'READY' })
+        $script:log = Join-Path $TestDrive ("send-{0}.csv" -f [Guid]::NewGuid().ToString('N'))
+        Connect-SmtpMigrationMailSender | Out-Null
+    }
+
+    It 'refuses without the exact word SEND and sends nothing' {
+        { Send-SmtpMigrationUserNotices -Rows $plan.Plan -Confirmation 'send' -LogPath $log } | Should -Throw '*not confirmed*'
+        @(Get-SmtpMigrationFakeSentMail).Count | Should -Be 0
+        Test-Path -LiteralPath $log | Should -BeFalse
+    }
+
+    It 'refuses when not signed in' {
+        Disconnect-SmtpMigrationMailSender
+        { Send-SmtpMigrationUserNotices -Rows $plan.Plan -Confirmation 'SEND' -LogPath $log } | Should -Throw '*Sign in*'
+    }
+
+    It 'sends one filled-in notice per person and logs each' {
+        $r = @(Send-SmtpMigrationUserNotices -Rows $plan.Plan -Confirmation 'SEND' -LogPath $log -ChangeDate 'Monday 14 December')
+        $r.Count | Should -Be $ready.Count
+        @($r | Where-Object { $_.Result -ne 'DEMO' }).Count | Should -Be 0
+        $sent = @(Get-SmtpMigrationFakeSentMail)
+        $sent.Count | Should -Be $ready.Count
+        foreach ($m in $sent) { $m.Body | Should -Not -Match '\{'; $m.Body | Should -Match 'Monday 14 December' }
+        @($sent | ForEach-Object { $_.To } | Sort-Object -Unique).Count | Should -Be $ready.Count
+        @(Get-SmtpMigrationNoticeSendLog -LogPath $log).Count | Should -Be $ready.Count
+    }
+
+    It 'never mails anyone twice: a second run skips everyone already sent' {
+        Send-SmtpMigrationUserNotices -Rows $plan.Plan -Confirmation 'SEND' -LogPath $log | Out-Null
+        $again = @(Send-SmtpMigrationUserNotices -Rows $plan.Plan -Confirmation 'SEND' -LogPath $log)
+        @($again | Where-Object { $_.Result -ne 'ALREADY SENT' }).Count | Should -Be 0
+        @(Get-SmtpMigrationFakeSentMail).Count | Should -Be $ready.Count
+    }
+
+    It 'stops when asked and continues where it left off' {
+        $first = @(Send-SmtpMigrationUserNotices -Rows $plan.Plan -Confirmation 'SEND' -LogPath $log -MaxCount 2)
+        @($first | Where-Object { $_.Result -eq 'DEMO' }).Count | Should -Be 2
+        @($first | Where-Object { $_.Result -eq 'NOT SENT' }).Count | Should -Be ($ready.Count - 2)
+        $rest = @(Send-SmtpMigrationUserNotices -Rows $plan.Plan -Confirmation 'SEND' -LogPath $log)
+        @($rest | Where-Object { $_.Result -eq 'ALREADY SENT' }).Count | Should -Be 2
+        @($rest | Where-Object { $_.Result -eq 'DEMO' }).Count | Should -Be ($ready.Count - 2)
+        @(Get-SmtpMigrationFakeSentMail).Count | Should -Be $ready.Count
+    }
+
+    It 'sends to the new address or to both when asked' {
+        $both = @(Send-SmtpMigrationUserNotices -Rows $plan.Plan -Confirmation 'SEND' -LogPath $log -SendTo Both)
+        $both[0].To | Should -Match 'old\.example\.com; .+new\.example\.gov'
+    }
+
+    It 'sends a test only to the address given, marked as a test' {
+        $t = Send-SmtpMigrationNoticeTest -Rows $plan.Plan -TestTo 'admin@example.com'
+        $t.To | Should -Be 'admin@example.com'
+        $sent = @(Get-SmtpMigrationFakeSentMail)
+        $sent.Count | Should -Be 1
+        $sent[0].To | Should -Be 'admin@example.com'
+        $sent[0].Subject | Should -Match '^\[TEST\]'
+        { Send-SmtpMigrationNoticeTest -Rows $plan.Plan -TestTo 'not an address' } | Should -Throw '*not an email address*'
+    }
+}

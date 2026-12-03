@@ -44,6 +44,14 @@ For IT staff who need to change an organization's email domain without scripting
 
 <img src="docs/images/migrate-dark.png" width="900" alt="Migrate page in the dark theme">
 
+**How to fix: the reason a row was skipped, in plain words, with the steps**
+
+<img src="docs/images/how-to-fix.png" width="760" alt="How to fix window for a skipped account">
+
+**Built-in guide (works offline)**
+
+<img src="docs/images/help-guide.png" width="900" alt="Built-in guide showing the Check step">
+
 **Settings and app updates**
 
 <img src="docs/images/settings-light.png" width="900" alt="Settings page with the App updates section">
@@ -83,11 +91,16 @@ The **Check this PC** button tells you what is missing. Automated tests run on W
    - **Type or paste names**, one per line.
    - **Find all on the old domain**, optionally limited to an OU (**Browse OUs...** opens the OU tree with search) or a group's members (**Search groups...** finds groups by name).
 4. **Check (no changes).** Every account shows as READY, SKIP (with the reason) or ERROR. A backup and the plan are saved to `Documents\SMTP-Migration\...`. For a pilot, keep only the first few, or leave out selected rows. Each row says **Will change**, **Left out** or **No change**, and the coloured counts above the list filter it. **Save batch files...** saves the accounts that will change as separate CSV files you can load and apply one at a time; **Save user notice** writes who is affected and a message for them.
-5. **Apply.** Type `APPLY`, click **Apply changes** and confirm. For AD changes, click **Run delta sync now** or wait for the next sync.
+   A row that says **No change**? Select it and click **How to fix...** (or double-click it) for the full reason, what it means and the steps to fix it. **Build a report...** saves any list as CSV or a printable page with the columns and filters you choose.
+5. **Apply.** Type `APPLY` (or tick the box, if you chose tick-box confirmations in Settings), click **Apply changes** and confirm. For AD changes, click **Detect** to find your Entra Connect server, then **Run delta sync now**, or wait for the next sync. **Compare with Microsoft 365** then checks that every account matches in Exchange Online.
+
+**Telling people:** **Save user notice...** writes a filled-in notice for every person. Then choose **Send notices...** (signs in to Microsoft 365 and sends each one from the app, after a test message and a SEND confirmation; best for many people) or **Create Outlook drafts...** (review and send yourself; good for a pilot). **Copy log**, **Save log...** and **Copy rows** let you take any log or list with you.
+
+**Help** opens the built-in guide (it works offline); the small **?** buttons open the part for that area of the window.
 
 > ⚠️ Run a check and a small pilot first. Keep each run's `PreChange-Backup.json`: it is what **Undo a run** uses.
 
-**To undo:** on **Undo a run**, pick the run's `PreChange-Backup.json`, click **Preview**, type `ROLLBACK` and click **Undo changes**. This covers address changes, routing changes, mailbox conversions and an added sign-in suffix (a suffix still used by accounts is not removed).
+**To undo:** on **Undo a run**, pick the run's `PreChange-Backup.json`, click **Preview**, type `ROLLBACK` (or tick the box) and click **Undo changes**. This covers address changes, routing changes, mailbox conversions and an added sign-in suffix (a suffix still used by accounts is not removed).
 
 ### What it does to each account
 
