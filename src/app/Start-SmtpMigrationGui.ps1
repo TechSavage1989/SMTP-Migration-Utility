@@ -691,7 +691,9 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
             </StackPanel>
             <Button x:Name="NoticeButton" Content="Save user notice..." Margin="0,0,8,6" ToolTip="Writes a filled-in notice for each person (name, old and new address, sign-in change, the date and who to contact), plus a list for a mail merge"/>
             <Button x:Name="OutlookDraftsButton" Content="Create Outlook drafts..." Margin="0,0,8,6" IsEnabled="False" ToolTip="After Save user notice: puts each person's filled-in notice in the Drafts folder of Outlook on this computer, so you can review and send them. Nothing is sent by the app."/>
+            <Button x:Name="SendNoticesButton" Content="Send notices..." Margin="0,0,8,6" IsEnabled="False" ToolTip="After Save user notice: sign in to Microsoft 365 and send each person their notice from the app, with a test message first, a typed confirmation and a send log. Best for hundreds or thousands of people."/>
             <Button x:Name="OpenNoticeButton" Content="Open notice" Margin="0,0,8,6" IsEnabled="False" ToolTip="Open the saved, filled-in notices in their default app"/>
+            <Button x:Name="CopyRowsButton" Content="Copy rows" Margin="0,0,8,6" ToolTip="Copies the selected rows, or every row when none is selected, so you can paste them into Excel or an email"/>
             <Button x:Name="ReportButton" Content="Build a report..." Margin="0,0,8,6" ToolTip="Save any list from this run (the plan, skipped rows, results, the Microsoft 365 comparison and more) as CSV or a printable page, with the columns and filters you choose"/>
             <Button x:Name="OpenFolderButton" Content="Open reports folder" Margin="0,0,8,6"/>
             <Button x:Name="HelpTipPilot" Tag="pilot" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="0,0,8,6" FontWeight="SemiBold" ToolTip="Show the guide for pilots, batches and reports"/>
@@ -857,6 +859,7 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
             </StackPanel>
             <CheckBox x:Name="RollbackTick" Content="I have reviewed the preview and want to undo this run" Visibility="Collapsed" IsEnabled="False" Margin="0,4,18,4" VerticalAlignment="Center"/>
             <Button x:Name="RollbackButton" Content="Undo changes" Style="{StaticResource Primary}" Margin="0,4,12,4" IsEnabled="False"/>
+            <Button x:Name="UndoCopyButton" Content="Copy rows" Margin="0,4,12,4" ToolTip="Copies the selected rows, or every row when none is selected"/>
             <Button x:Name="UndoReportButton" Content="Build a report..." Margin="0,4,12,4" ToolTip="Save the undo preview or the undo results as CSV or a printable page"/>
             <Button x:Name="HelpTipUndo" Tag="undo" Content="?" Style="{StaticResource Quiet}" Padding="9,1" MinHeight="24" Margin="0,4,12,4" FontWeight="SemiBold" ToolTip="Show the guide for undoing a run"/>
             <TextBlock x:Name="RollbackHint" Style="{StaticResource Hint}" Text="Preview a backup first."/>
@@ -944,8 +947,12 @@ Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Forc
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <TextBlock x:Name="StatusText" Grid.Column="0" Text="Ready." VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-          <ProgressBar x:Name="Progress" Grid.Column="1" Width="220" Minimum="0" Maximum="100" Margin="12,0" VerticalAlignment="Center"/>
-          <Button x:Name="LogToggle" Grid.Column="2" Content="Show activity log" Margin="0" MinHeight="28" Padding="10,3"/>
+          <ProgressBar x:Name="Progress" Grid.Column="1" Width="180" Minimum="0" Maximum="100" Margin="12,0" VerticalAlignment="Center"/>
+          <StackPanel Grid.Column="2" Orientation="Horizontal">
+            <Button x:Name="CopyLogButton" Content="Copy log" Style="{StaticResource Quiet}" Margin="0,0,4,0" MinHeight="28" Padding="8,3" ToolTip="Copies the whole activity log. You can also select lines in the log and press Ctrl+C."/>
+            <Button x:Name="SaveLogButton" Content="Save log..." Style="{StaticResource Quiet}" Margin="0,0,8,0" MinHeight="28" Padding="8,3" ToolTip="Saves the activity log as a text file"/>
+            <Button x:Name="LogToggle" Content="Show activity log" Margin="0" MinHeight="28" Padding="10,3"/>
+          </StackPanel>
         </Grid>
         <TextBox x:Name="LogBox" IsReadOnly="True" FontFamily="Consolas" FontSize="12" Height="140" Margin="0,8,0,0" Visibility="Collapsed"
                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap" VerticalContentAlignment="Top"/>
@@ -2231,6 +2238,24 @@ function Invoke-SmokeAndScreenshots {
             $log.Add("Heading tick box: none $boxNone, all $boxAll, some $boxSome, cleared $boxCleared")
             if (-not ($boxNone -and $boxAll -and $boxSome -and $boxCleared)) { $ok = $false; $log.Add('The select-all tick box did not work as expected.') }
 
+            $sendWindow = Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -NoShow
+            $sendTexts = @(Get-LogicalText $sendWindow.Content)
+            $sendWindow.Close()
+            $demoLog = Join-Path ([IO.Path]::GetTempPath()) ("smoke-sendlog-{0}.csv" -f [Guid]::NewGuid().ToString('N'))
+            [void](Connect-SmtpMigrationMailSender)
+            $refused = $false
+            try { [void]@(Send-SmtpMigrationUserNotices -Rows $state.Preflight.Plan -Confirmation 'send' -LogPath $demoLog) } catch { $refused = $true }
+            $mailed = @(Send-SmtpMigrationUserNotices -Rows $state.Preflight.Plan -Confirmation 'SEND' -LogPath $demoLog)
+            $mailedAgain = @(Send-SmtpMigrationUserNotices -Rows $state.Preflight.Plan -Confirmation 'SEND' -LogPath $demoLog)
+            Remove-Item -LiteralPath $demoLog -Force -ErrorAction SilentlyContinue
+            $logFile = Join-Path ([IO.Path]::GetTempPath()) ("smoke-activity-{0}.txt" -f [Guid]::NewGuid().ToString('N'))
+            Save-ActivityLog -Path $logFile
+            $savedLog = [IO.File]::ReadAllText($logFile)
+            Remove-Item -LiteralPath $logFile -Force -ErrorAction SilentlyContinue
+            $tabText = ConvertTo-TabText @($state.Preflight.Plan)
+            $log.Add("Send notices: $($sendTexts.Count) text(s); unconfirmed refused $refused; demo run $(@($mailed | Where-Object { $_.Result -eq 'DEMO' }).Count) of $($mailed.Count); second run already sent $(@($mailedAgain | Where-Object { $_.Result -eq 'ALREADY SENT' }).Count). Log saved: $($savedLog.Length) char(s); rows as text: $(@($tabText -split "`r`n").Count) line(s)")
+            if ($sendTexts -notcontains '4.  Confirm and send' -or -not $refused -or $mailed.Count -lt 3 -or @($mailed | Where-Object { $_.Result -ne 'DEMO' }).Count -or @($mailedAgain | Where-Object { $_.Result -ne 'ALREADY SENT' }).Count -or $savedLog -notmatch 'Ready\.' -or @($tabText -split "`r`n").Count -ne (@($state.Preflight.Plan).Count + 1)) { $ok = $false; $log.Add('Sending notices, saving the log or copying rows did not work as expected.') }
+
             $chipNow = New-DomainChip 'old.example.com' '3'
             Invoke-DomainChipCopy $chipNow
             $chipText = [string]$chipNow.Child.Children[0].Text
@@ -2443,6 +2468,7 @@ function Update-ApplyState {
     foreach ($n in @('SelectAllBox', 'SelectReadyButton', 'SelectExcludedButton', 'SelectInvertButton')) { $ui[$n].IsEnabled = [bool]$state.Preflight }
     $ui.OpenNoticeButton.IsEnabled = [bool]($state.NoticePath -and (Test-Path -LiteralPath $state.NoticePath))
     $ui.OutlookDraftsButton.IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight -and $state.NoticeOptions)
+    $ui.SendNoticesButton.IsEnabled = $ui.OutlookDraftsButton.IsEnabled
     foreach ($n in @('ExcludeButton', 'IncludeButton', 'FirstNButton', 'BatchButton', 'NoticeButton')) {
         $ui[$n].IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight -and (-not $applied))
     }
@@ -3113,7 +3139,7 @@ $ui.NoticeButton.Add_Click({
         $state.NoticePath = [string]$notice.Filled
         $state.NoticeOptions = $opts
         Update-ApplyState
-        $text = "Saved a filled-in notice for each of $($notice.Count) account(s).`n`nAll in one file:`n$($notice.Filled)`n`nOne .txt and one .eml (opens as an email draft) per person:`n$($notice.Folder)`n`nList for a mail merge and the template:`n$($notice.ListCsv)`n$($notice.Template)`n`nOpen the filled-in notices now?"
+        $text = "Saved a filled-in notice for each of $($notice.Count) account(s). To send them, choose 'Send notices...' (through Microsoft 365, best for many people) or 'Create Outlook drafts...' (review and send yourself).`n`nAll in one file:`n$($notice.Filled)`n`nOne .txt and one .eml (opens as an email draft) per person:`n$($notice.Folder)`n`nList for a mail merge and the template:`n$($notice.ListCsv)`n$($notice.Template)`n`nOpen the filled-in notices now?"
         if ([System.Windows.MessageBox]::Show($window, $text, 'SMTP Migration Utility', 'YesNo', 'Information') -eq 'Yes') { Open-NoticeFile }
     })
 

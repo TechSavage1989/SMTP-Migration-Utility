@@ -76,6 +76,7 @@ function Get-HelpGuideTopics {
                 @{ Click = 'Only the first [5] > Keep'; Text = 'Keeps only the first few accounts for a pilot and leaves out the rest.' },
                 @{ Click = 'Split into batches of [100] accounts > Save batch files...'; Text = 'Saves the "Will change" accounts as separate CSV files. Nothing is changed. Later, load one file at a time in Step 3, check it and apply it.' },
                 @{ Click = 'Save user notice'; Text = 'Asks for the change date and who to contact, then saves a filled-in notice for every affected person, plus a list for a mail merge. "Open notice" opens the notices.' },
+                @{ Click = 'Send notices...'; Text = 'After saving the notices: sign in to Microsoft 365, send yourself a test, then confirm with SEND. Each person gets their own notice. It keeps a send log and never mails anyone twice. Best for many people.' },
                 @{ Click = 'Create Outlook drafts...'; Text = 'After saving the notices: puts each person''s notice in the Drafts folder of Outlook on this computer. Nothing is sent until you send it from Outlook.' },
                 @{ Click = 'Build a report...'; Text = 'Saves any list (the plan, skipped rows, results and more) as CSV or a printable page, with the columns and filters you choose.' }
             )
@@ -120,7 +121,7 @@ function Get-HelpGuideTopics {
             Intro = 'Most surprises are explained by the row itself.'
             Steps = @(
                 @{ Click = 'How to fix...'; Text = 'On the Migrate page, select the row and click this. It covers every reason a row can be skipped.' },
-                @{ Click = 'Show activity log'; Text = 'Bottom right. Everything the app did, with times. Send this to whoever supports the tool.' },
+                @{ Click = 'Show activity log'; Text = 'Bottom right. Everything the app did, with times. "Copy log" copies it and "Save log..." saves it as a file to send to whoever supports the tool.' },
                 @{ Click = 'Run self-test'; Text = 'Top right. Checks the app itself against sample data.' },
                 @{ Click = 'Undo a run'; Text = 'If a run went wrong, undo it with its backup file, then check again.' }
             )

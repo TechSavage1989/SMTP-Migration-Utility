@@ -245,6 +245,7 @@ function Get-MigProposedUpn {
 . (Join-Path $PSScriptRoot 'SmtpMigration.Reports.ps1')
 . (Join-Path $PSScriptRoot 'SmtpMigration.Domains.ps1')
 . (Join-Path $PSScriptRoot 'SmtpMigration.Guidance.ps1')
+. (Join-Path $PSScriptRoot 'SmtpMigration.Notify.ps1')
 
 # =============================================================================
 # Input
@@ -1829,6 +1830,8 @@ Export-ModuleMember -Function @(
     'Export-SmtpMigrationUserNotice',
     'Get-SmtpMigrationUserNoticeList',
     'New-SmtpMigrationOutlookDrafts',
+    'Get-SmtpMigrationMailSender', 'Install-SmtpMigrationMailModule', 'Connect-SmtpMigrationMailSender', 'Disconnect-SmtpMigrationMailSender',
+    'Get-SmtpMigrationFakeSentMail', 'Get-SmtpMigrationNoticeSendLog', 'Send-SmtpMigrationNoticeTest', 'Send-SmtpMigrationUserNotices',
     'Get-SmtpMigrationUserNoticeText',
     'Invoke-SmtpMigrationDeltaSync',
     'Connect-SmtpMigrationExchangeServer',

@@ -270,3 +270,66 @@ Describe 'Outlook drafts' {
         @(New-SmtpMigrationOutlookDrafts -Rows @()).Count | Should -Be 0
     }
 }
+
+Describe 'Sending notices' {
+    BeforeEach {
+        $script:plan = Get-DemoPlan
+        $script:ready = @($script:plan.Plan | Where-Object { $_.Status -eq 'READY' })
+        $script:log = Join-Path $TestDrive ("send-{0}.csv" -f [Guid]::NewGuid().ToString('N'))
+        Connect-SmtpMigrationMailSender | Out-Null
+    }
+
+    It 'refuses without the exact word SEND and sends nothing' {
+        { Send-SmtpMigrationUserNotices -Rows $plan.Plan -Confirmation 'send' -LogPath $log } | Should -Throw '*not confirmed*'
+        @(Get-SmtpMigrationFakeSentMail).Count | Should -Be 0
+        Test-Path -LiteralPath $log | Should -BeFalse
+    }
+
+    It 'refuses when not signed in' {
+        Disconnect-SmtpMigrationMailSender
+        { Send-SmtpMigrationUserNotices -Rows $plan.Plan -Confirmation 'SEND' -LogPath $log } | Should -Throw '*Sign in*'
+    }
+
+    It 'sends one filled-in notice per person and logs each' {
+        $r = @(Send-SmtpMigrationUserNotices -Rows $plan.Plan -Confirmation 'SEND' -LogPath $log -ChangeDate 'Monday 14 December')
+        $r.Count | Should -Be $ready.Count
+        @($r | Where-Object { $_.Result -ne 'DEMO' }).Count | Should -Be 0
+        $sent = @(Get-SmtpMigrationFakeSentMail)
+        $sent.Count | Should -Be $ready.Count
+        foreach ($m in $sent) { $m.Body | Should -Not -Match '\{'; $m.Body | Should -Match 'Monday 14 December' }
+        @($sent | ForEach-Object { $_.To } | Sort-Object -Unique).Count | Should -Be $ready.Count
+        @(Get-SmtpMigrationNoticeSendLog -LogPath $log).Count | Should -Be $ready.Count
+    }
+
+    It 'never mails anyone twice: a second run skips everyone already sent' {
+        Send-SmtpMigrationUserNotices -Rows $plan.Plan -Confirmation 'SEND' -LogPath $log | Out-Null
+        $again = @(Send-SmtpMigrationUserNotices -Rows $plan.Plan -Confirmation 'SEND' -LogPath $log)
+        @($again | Where-Object { $_.Result -ne 'ALREADY SENT' }).Count | Should -Be 0
+        @(Get-SmtpMigrationFakeSentMail).Count | Should -Be $ready.Count
+    }
+
+    It 'stops when asked and continues where it left off' {
+        $first = @(Send-SmtpMigrationUserNotices -Rows $plan.Plan -Confirmation 'SEND' -LogPath $log -MaxCount 2)
+        @($first | Where-Object { $_.Result -eq 'DEMO' }).Count | Should -Be 2
+        @($first | Where-Object { $_.Result -eq 'NOT SENT' }).Count | Should -Be ($ready.Count - 2)
+        $rest = @(Send-SmtpMigrationUserNotices -Rows $plan.Plan -Confirmation 'SEND' -LogPath $log)
+        @($rest | Where-Object { $_.Result -eq 'ALREADY SENT' }).Count | Should -Be 2
+        @($rest | Where-Object { $_.Result -eq 'DEMO' }).Count | Should -Be ($ready.Count - 2)
+        @(Get-SmtpMigrationFakeSentMail).Count | Should -Be $ready.Count
+    }
+
+    It 'sends to the new address or to both when asked' {
+        $both = @(Send-SmtpMigrationUserNotices -Rows $plan.Plan -Confirmation 'SEND' -LogPath $log -SendTo Both)
+        $both[0].To | Should -Match 'old\.example\.com; .+new\.example\.gov'
+    }
+
+    It 'sends a test only to the address given, marked as a test' {
+        $t = Send-SmtpMigrationNoticeTest -Rows $plan.Plan -TestTo 'admin@example.com'
+        $t.To | Should -Be 'admin@example.com'
+        $sent = @(Get-SmtpMigrationFakeSentMail)
+        $sent.Count | Should -Be 1
+        $sent[0].To | Should -Be 'admin@example.com'
+        $sent[0].Subject | Should -Match '^\[TEST\]'
+        { Send-SmtpMigrationNoticeTest -Rows $plan.Plan -TestTo 'not an address' } | Should -Throw '*not an email address*'
+    }
+}

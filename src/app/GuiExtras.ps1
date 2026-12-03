@@ -386,6 +386,8 @@ function Get-ReportDataSets {
         foreach ($a in @($i.AcceptedDomains)) { if ($a) { $rows.Add((New-Object PSObject -Property ([ordered]@{ Kind = 'Exchange accepted domain'; Value = [string]$a; Accounts = '' }))) } }
         & $add 'Domains and sign-in suffixes' $rows 'Domains-And-Suffixes'
     }
+    $sendLog = @(Get-SmtpMigrationNoticeSendLog -LogPath (Get-NoticeSendLogPath))
+    if ($sendLog.Count) { & $add 'Notices: send log' $sendLog 'Notices-Send-Log' }
     if ($state.SyncServers) { & $add 'Entra Connect servers found' @($state.SyncServers) 'Entra-Connect-Servers' }
     $logLines = @($ui.LogBox.Text -split "`r?`n" | Where-Object { $_ } | ForEach-Object { New-Object PSObject -Property @{ Line = $_ } })
     & $add 'Activity log (includes sync)' $logLines 'Activity-Log'
@@ -565,6 +567,10 @@ function Show-RowsDialog {
         $rep.Add_Click({ Show-ReportBuilder -Preferred ([string]$this.Tag) })
         [void]$buttons.Children.Add($rep)
     }
+    $copyAll = New-DialogButton 'Copy all'
+    $copyAll.ToolTip = 'Copies every row (paste into Excel or an email). To copy some rows, select them and press Ctrl+C.'
+    $copyAll.Add_Click({ Copy-TextToClipboard (ConvertTo-TabText $Rows) 'every row' })
+    [void]$buttons.Children.Add($copyAll)
     $close = New-DialogButton 'Close' -Primary
     $close.Add_Click({ $d.Close() })
     [void]$buttons.Children.Add($close)
@@ -736,6 +742,218 @@ function Show-NoticeOptions {
 }
 
 # -----------------------------------------------------------------------------
+# Copy and save: lists and logs
+# -----------------------------------------------------------------------------
+
+function ConvertTo-TabText {
+    # Rows as tab-separated text with a heading line (pastes into Excel as columns).
+    param($Rows)
+    $list = @($Rows | Where-Object { $null -ne $_ })
+    if ($list.Count -eq 0) { return '' }
+    $cols = @($list[0].PSObject.Properties | ForEach-Object { $_.Name })
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add(($cols -join "`t"))
+    foreach ($r in $list) {
+        $lines.Add((@($cols | ForEach-Object { ([string](Get-RowValue $r $_)) -replace '[\t\r\n]+', ' ' }) -join "`t"))
+    }
+    return ($lines -join "`r`n")
+}
+
+function Save-ActivityLog {
+    # Save the activity log as a text file. -Path skips the file dialog (window test).
+    param([string]$Path)
+    if (-not $Path) {
+        $dialog = New-Object Microsoft.Win32.SaveFileDialog
+        $dialog.Title = 'Save the activity log'
+        $dialog.Filter = 'Text file (*.txt)|*.txt|Log file (*.log)|*.log'
+        $dialog.FileName = "SMTP-Migration-Activity-$(Get-Date -Format 'yyyyMMdd-HHmm').txt"
+        $folder = $(if ($state.Paths) { [string]$state.Paths.Folder } else { $ui.OutputBox.Text.Trim() })
+        try { if ($folder -and (Test-Path -LiteralPath $folder)) { $dialog.InitialDirectory = $folder } } catch { }
+        if (-not $dialog.ShowDialog($window)) { return }
+        $Path = $dialog.FileName
+    }
+    [System.IO.File]::WriteAllText($Path, [string]$ui.LogBox.Text, (New-Object System.Text.UTF8Encoding($true)))
+    Write-Log "Activity log saved: $Path"
+    Set-Status 'Activity log saved.' 100
+}
+
+# -----------------------------------------------------------------------------
+# Send the notices through Microsoft 365
+# -----------------------------------------------------------------------------
+
+function Get-NoticeSendLogPath {
+    if ($state.Paths) { return (Join-Path ([string]$state.Paths.Folder) 'User-Notices-SendLog.csv') }
+    return $null
+}
+
+function Show-SendNotices {
+    # Sign in, choose the From mailbox and who gets it, send a test, then confirm and send.
+    # -NoShow returns the window without opening it (window test).
+    param($Rows, [hashtable]$Options, [switch]$NoShow)
+    $people = @(Get-SmtpMigrationUserNoticeList -Rows @($Rows))
+    $logPath = Get-NoticeSendLogPath
+    $d = New-DialogWindow -Title 'Send the notices' -Width 720 -Height 760
+    $scroll = New-Object System.Windows.Controls.ScrollViewer
+    $scroll.VerticalScrollBarVisibility = 'Auto'; $scroll.HorizontalScrollBarVisibility = 'Disabled'
+    $root = New-Object System.Windows.Controls.StackPanel
+    $root.Margin = '20'
+    $scroll.Content = $root
+    [void]$root.Children.Add((New-GuiText -Value 'Send the notices through Microsoft 365' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
+    $intro = "Each of the $($people.Count) people gets their own filled-in notice from the mailbox you choose. Nothing is sent until you confirm at the bottom."
+    if ($state.Demo) { $intro = "Demo mode: this walks through sending $($people.Count) notices, but nothing is ever sent." }
+    [void]$root.Children.Add((New-GuiText -Value $intro -Brush 'B.Muted' -Space '0,0,0,12'))
+
+    # 1. Sign in
+    [void]$root.Children.Add((New-GuiText -Value '1.  Sign in' -Weight 'SemiBold' -Space '0,0,0,4'))
+    $signRow = New-Object System.Windows.Controls.WrapPanel
+    $signIn = New-Object System.Windows.Controls.Button; $signIn.Content = 'Sign in to Microsoft 365'; $signIn.Margin = '0,0,8,4'
+    $install = New-Object System.Windows.Controls.Button; $install.Content = 'Install module'; $install.Margin = '0,0,8,4'
+    $install.ToolTip = "Downloads Microsoft's Microsoft.Graph.Authentication module for your account. Needs internet access."
+    [void]$signRow.Children.Add($signIn); [void]$signRow.Children.Add($install)
+    [void]$root.Children.Add($signRow)
+    $signText = New-GuiText -Value '' -Brush 'B.Muted' -Space '0,0,0,10'
+    [void]$root.Children.Add($signText)
+
+    # 2. From and to
+    [void]$root.Children.Add((New-GuiText -Value '2.  From and to' -Weight 'SemiBold' -Space '0,4,0,4'))
+    [void]$root.Children.Add((New-GuiText -Value 'Send from (leave blank for your own mailbox, or type a shared mailbox you are allowed to send as)' -Brush 'B.Muted' -Space '0,0,0,4'))
+    $fromBox = New-Object System.Windows.Controls.TextBox
+    [void]$root.Children.Add($fromBox)
+    [void]$root.Children.Add((New-GuiText -Value 'Send each notice to' -Brush 'B.Muted' -Space '0,8,0,4'))
+    $toPick = New-Object System.Windows.Controls.ComboBox
+    $toPick.Width = 420; $toPick.HorizontalAlignment = 'Left'
+    foreach ($t in @('The current (old) address - works before and after the change', 'The new address - only after the change has been applied and synced', 'Both addresses')) { [void]$toPick.Items.Add($t) }
+    $toPick.SelectedIndex = 0
+    [void]$root.Children.Add($toPick)
+
+    # 3. Test
+    [void]$root.Children.Add((New-GuiText -Value '3.  Send yourself a test' -Weight 'SemiBold' -Space '0,14,0,4'))
+    $testRow = New-Object System.Windows.Controls.DockPanel
+    $testButton = New-Object System.Windows.Controls.Button; $testButton.Content = 'Send test'; $testButton.Margin = '8,0,0,0'
+    [System.Windows.Controls.DockPanel]::SetDock($testButton, 'Right')
+    $testBox = New-Object System.Windows.Controls.TextBox
+    $testBox.ToolTip = 'Your own address. You get the notice of the first person, marked [TEST].'
+    [void]$testRow.Children.Add($testButton); [void]$testRow.Children.Add($testBox)
+    [void]$root.Children.Add($testRow)
+
+    # 4. Confirm and send
+    [void]$root.Children.Add((New-GuiText -Value '4.  Confirm and send' -Weight 'SemiBold' -Space '0,14,0,4'))
+    $summary = New-GuiText -Value '' -Space '0,0,0,8'
+    [void]$root.Children.Add($summary)
+    $confirmRow = New-Object System.Windows.Controls.WrapPanel
+    $confirmLabel = New-GuiText -Value 'Type SEND to confirm' -Space '0,0,8,0'
+    $confirmLabel.VerticalAlignment = 'Center'
+    $confirmBox = New-Object System.Windows.Controls.TextBox; $confirmBox.Width = 110; $confirmBox.Margin = '0,0,12,0'
+    $confirmTick = New-Object System.Windows.Controls.CheckBox
+    $confirmTick.Content = 'I have checked the test message and want to send these notices'; $confirmTick.Margin = '0,0,12,0'; $confirmTick.VerticalAlignment = 'Center'
+    if (Test-TickConfirm) { $confirmLabel.Visibility = 'Collapsed'; $confirmBox.Visibility = 'Collapsed' } else { $confirmTick.Visibility = 'Collapsed' }
+    $send = New-Object System.Windows.Controls.Button
+    $send.Style = $window.FindResource('Primary'); $send.Content = 'Send notices'; $send.IsEnabled = $false; $send.Margin = '0,0,8,0'
+    $stop = New-Object System.Windows.Controls.Button; $stop.Content = 'Stop'; $stop.IsEnabled = $false
+    foreach ($c in @($confirmLabel, $confirmBox, $confirmTick, $send, $stop)) { [void]$confirmRow.Children.Add($c) }
+    [void]$root.Children.Add($confirmRow)
+    $progressText = New-GuiText -Value '' -Brush 'B.Muted' -Space '0,8,0,0'
+    [void]$root.Children.Add($progressText)
+
+    $results = New-Object System.Windows.Controls.DataGrid
+    $results.AutoGenerateColumns = $true; $results.IsReadOnly = $true; $results.MaxHeight = 200; $results.Margin = '0,10,0,0'
+    $results.RowStyle = $window.FindResource('StatusRows')
+    $results.Visibility = 'Collapsed'
+    [void]$root.Children.Add($results)
+
+    $bottom = New-Object System.Windows.Controls.StackPanel
+    $bottom.Orientation = 'Horizontal'; $bottom.HorizontalAlignment = 'Right'; $bottom.Margin = '0,14,0,0'
+    $copy = New-DialogButton 'Copy results'; $copy.IsEnabled = $false
+    $openLog = New-DialogButton 'Open send log'
+    $close = New-DialogButton 'Close'
+    foreach ($c in @($copy, $openLog, $close)) { [void]$bottom.Children.Add($c) }
+    [void]$root.Children.Add($bottom)
+
+    $run = @{ Sending = $false; Stop = $false; Rows = @() }
+    $refresh = {
+        $who = Get-SmtpMigrationMailSender
+        $install.Visibility = $(if ($who.ModuleInstalled) { 'Collapsed' } else { 'Visible' })
+        if ($who.Connected) { $signText.Text = "Signed in as $($who.Account)$(if ($who.Demo) { ' (demo: nothing is sent)' })."; if (-not $testBox.Text) { $testBox.Text = [string]$who.Account } }
+        elseif (-not $who.ModuleInstalled) { $signText.Text = "Microsoft's Microsoft.Graph.Authentication module is not installed. Click 'Install module', or close this and use Outlook drafts or the .eml files." }
+        else { $signText.Text = 'Not signed in yet. The sign-in is Microsoft''s own window; this app never sees or stores your password.' }
+        $already = @(Get-SmtpMigrationNoticeSendLog -LogPath $logPath | Where-Object { $_ -and @('SENT', 'DEMO') -contains [string]$_.Result }).Count
+        $left = [Math]::Max(0, $people.Count - $already)
+        $minutes = [Math]::Ceiling(($left * 2.1) / 60.0)
+        $summary.Text = "$($people.Count) notice(s) in this run; $already already sent according to the send log, about $left to send (roughly $minutes minute(s), paced to stay under 30 a minute)." + $(if ($left -gt 9000) { ' That is close to the 10,000 recipients a day one mailbox may send to: send in batches over several days.' } else { '' })
+        $ready = ($who.Connected -and -not $run.Sending -and $people.Count -gt 0 -and $null -ne $logPath)
+        $signIn.IsEnabled = (-not $run.Sending)
+        $testButton.IsEnabled = ($who.Connected -and -not $run.Sending -and $people.Count -gt 0)
+        $confirmBox.IsEnabled = $ready; $confirmTick.IsEnabled = $ready
+        $send.IsEnabled = ($ready -and $confirmBox.Text -ceq 'SEND')
+        $stop.IsEnabled = [bool]$run.Sending
+        $close.IsEnabled = (-not $run.Sending)
+        $openLog.IsEnabled = [bool]($logPath -and (Test-Path -LiteralPath $logPath))
+    }
+    $sendToName = { @('Old', 'New', 'Both')[[Math]::Max(0, $toPick.SelectedIndex)] }
+
+    $signIn.Add_Click({
+            try { $window.Cursor = [System.Windows.Input.Cursors]::Wait; [void](Connect-SmtpMigrationMailSender); Write-Log "Mail: signed in as $((Get-SmtpMigrationMailSender).Account)." }
+            catch { Show-Error "Could not sign in: $($_.Exception.Message)" }
+            finally { $window.Cursor = $null; & $refresh }
+        })
+    $install.Add_Click({
+            if (-not (Confirm-Action "Download and install Microsoft's Microsoft.Graph.Authentication module for your account? This needs internet access." 'Install module')) { return }
+            try { $window.Cursor = [System.Windows.Input.Cursors]::Wait; $signText.Text = 'Installing (this can take a minute)...'; Update-Ui; Install-SmtpMigrationMailModule; Write-Log 'Mail: Microsoft.Graph.Authentication installed.' }
+            catch { Show-Error "Could not install the module: $($_.Exception.Message)" }
+            finally { $window.Cursor = $null; & $refresh }
+        })
+    $testButton.Add_Click({
+            try {
+                $window.Cursor = [System.Windows.Input.Cursors]::Wait
+                $t = Send-SmtpMigrationNoticeTest -Rows @($Rows) -TestTo $testBox.Text.Trim() -From $fromBox.Text.Trim() -ChangeDate $Options.ChangeDate -Organization $Options.Organization -Contact $Options.Contact
+                $progressText.Text = $(if ($t.Result -eq 'DEMO') { "Demo mode: a test for $($t.For) would go to $($t.To). Nothing was sent." } else { "Test sent to $($t.To) (the notice of $($t.For)). Check it before you send the rest." })
+                Write-Log "Mail: test $($t.Result) to $($t.To)."
+            }
+            catch { Show-Error "The test was not sent: $($_.Exception.Message)" }
+            finally { $window.Cursor = $null }
+        })
+    $confirmBox.Add_TextChanged({ & $refresh })
+    $confirmTick.Add_Click({ $confirmBox.Text = $(if ($confirmTick.IsChecked) { 'SEND' } else { '' }) })
+    $stop.Add_Click({ $run.Stop = $true; $progressText.Text = 'Stopping after the current message...' })
+    $send.Add_Click({
+            if ($run.Sending -or $confirmBox.Text -cne 'SEND') { return }
+            $from = $fromBox.Text.Trim()
+            $fromText = $(if ($from) { $from } else { (Get-SmtpMigrationMailSender).Account })
+            $ask = "Send the notices now from $fromText?`n`nPeople who already got theirs (per the send log) are skipped. This cannot be undone: a sent email cannot be recalled."
+            if ($state.Demo) { $ask = 'Demo mode: run through sending now? Nothing is sent.' }
+            if ([System.Windows.MessageBox]::Show($d, $ask, 'Confirm sending', 'YesNo', 'Warning') -ne 'Yes') { return }
+            $run.Sending = $true; $run.Stop = $false
+            & $refresh
+            try {
+                $word = $confirmBox.Text
+                $made = @(Send-SmtpMigrationUserNotices -Rows @($Rows) -Confirmation $word -LogPath $logPath -SendTo (& $sendToName) -From $from `
+                        -ChangeDate $Options.ChangeDate -Organization $Options.Organization -Contact $Options.Contact `
+                        -OnProgress { param($i, $total, $text) $progressText.Text = "$i of $total  $text"; Update-Ui } -OnIdle { Update-Ui } -ShouldStop { [bool]$run.Stop })
+                $run.Rows = $made
+                $sent = @($made | Where-Object { @('SENT', 'DEMO') -contains $_.Result }).Count
+                $failed = @($made | Where-Object { $_.Result -eq 'FAILED' }).Count
+                $skipped = @($made | Where-Object { $_.Result -eq 'ALREADY SENT' }).Count
+                $waiting = @($made | Where-Object { $_.Result -eq 'NOT SENT' }).Count
+                $progressText.Text = "$(if ($state.Demo) { 'Demo, nothing sent: ' })$sent sent, $failed failed, $skipped already sent earlier, $waiting not sent yet.$(if ($failed -or $waiting) { ' Confirm and send again to retry: nobody is mailed twice.' })"
+                Write-Log "Mail: $sent sent, $failed failed, $skipped already sent, $waiting not sent. Send log: $logPath"
+                foreach ($m in @($made | Where-Object { $_.Result -eq 'FAILED' })) { Write-Log "  FAILED notice to $($m.To): $($m.Error)" }
+                $results.ItemsSource = $made; $results.Visibility = 'Visible'; $copy.IsEnabled = $true
+            }
+            catch { Show-Error "Sending stopped: $($_.Exception.Message)" }
+            finally { $run.Sending = $false; $confirmBox.Text = ''; $confirmTick.IsChecked = $false; & $refresh }
+        })
+    $copy.Add_Click({ Copy-TextToClipboard (ConvertTo-TabText $run.Rows) 'the results' })
+    $openLog.Add_Click({ try { Start-Process -FilePath $logPath } catch { Show-Error "Could not open the send log: $($_.Exception.Message)" } })
+    $close.Add_Click({ $d.Close() })
+    $d.Add_Closing({ param($from, $e) if ($run.Sending) { $e.Cancel = $true } })
+
+    $d.Content = $scroll
+    & $refresh
+    if ($NoShow) { return $d }
+    [void]$d.ShowDialog()
+}
+
+# -----------------------------------------------------------------------------
 # Lists: clicking a row that is already selected deselects it
 # -----------------------------------------------------------------------------
 
@@ -793,6 +1011,30 @@ function Initialize-GuiExtras {
 
     # Click a selected row again to deselect it.
     foreach ($name in @('PlanGrid', 'RollbackGrid', 'ToolsGrid')) { Enable-RowToggle $ui[$name] }
+
+    # Logs and lists: copy and save.
+    $ui.CopyLogButton.Add_Click({ Copy-TextToClipboard ([string]$ui.LogBox.Text) 'the activity log' })
+    $ui.SaveLogButton.Add_Click({ try { Save-ActivityLog } catch { Show-Error "Could not save the log: $($_.Exception.Message)" } })
+    $ui.CopyRowsButton.Add_Click({
+            $picked = @($ui.PlanGrid.SelectedItems)
+            if ($picked.Count -eq 0) { $picked = @($ui.PlanGrid.Items) }
+            if ($picked.Count -eq 0) { Set-Status 'There are no rows to copy yet.' 0; return }
+            Copy-TextToClipboard (ConvertTo-TabText $picked) "$($picked.Count) row(s)"
+        })
+    $ui.UndoCopyButton.Add_Click({
+            $picked = @($ui.RollbackGrid.SelectedItems)
+            if ($picked.Count -eq 0) { $picked = @($ui.RollbackGrid.Items) }
+            if ($picked.Count -eq 0) { Set-Status 'There are no rows to copy yet.' 0; return }
+            Copy-TextToClipboard (ConvertTo-TabText $picked) "$($picked.Count) row(s)"
+        })
+
+    # Notices: send through Microsoft 365.
+    $ui.SendNoticesButton.Add_Click({
+            if (-not $state.Preflight -or -not $state.NoticeOptions) { return }
+            $rows = $(if ($state.Results) { $state.Results } else { $state.Preflight.Plan })
+            if (@(Get-SmtpMigrationUserNoticeList -Rows @($rows)).Count -eq 0) { Show-Message 'No account is marked to change, so there is nobody to notify.'; return }
+            Show-SendNotices -Rows $rows -Options $state.NoticeOptions
+        })
 
     # Reports.
     $ui.ReportButton.Add_Click({ Show-ReportBuilder -Preferred $(if ($state.Results) { 'Apply: results' } else { 'Check: every account' }) })
