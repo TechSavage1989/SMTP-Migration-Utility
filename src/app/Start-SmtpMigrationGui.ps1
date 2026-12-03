@@ -3075,6 +3075,10 @@ function Invoke-SmokeAndScreenshots {
 
             $sendWindow = Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -NoShow
             $sendTexts = @(Get-LogicalText $sendWindow.Content)
+            # The main buttons of a window that scrolls sit in a footer outside the scrolling part.
+            $footed = @($fixWindow, $sendWindow, $annSend | ForEach-Object { ($_.Content -is [System.Windows.Controls.DockPanel]) -and ([string]$_.Content.Children[0].Name -eq 'DialogFooter') -and (@(Get-LogicalButtons $_.Content.Children[0]) -contains 'Close') })
+            $log.Add("Dialog footers: How to fix, send notices and send announcement keep their buttons outside the scrolling part: $($footed -join ', ')")
+            if ($footed -contains $false) { $ok = $false; $log.Add('A window lost its fixed footer.') }
             # Direct send: the window says to stay open, refuses to close mid-send and says why,
             # and the computer is kept awake only while sending.
             $staysOpenSaid = (@($sendTexts | Where-Object { $_ -match 'Keep this window open and the computer on' }).Count -eq 1)

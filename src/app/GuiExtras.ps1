@@ -512,10 +512,9 @@ function Show-FixDialog {
     $close.Add_Click({ $d.Close() })
     [void]$buttons.Children.Add($close)
 
-    [void]$root.Children.Add($buttons)
     [void]$root.Children.Add($found)
     [void]$root.Children.Add($results)
-    $d.Content = $scroll
+    Set-DialogFooter -Dialog $d -Scroll $scroll -Footer @($buttons)
     if ($NoShow) { return $d }
     [void]$d.ShowDialog()
 }
@@ -818,6 +817,24 @@ function New-GuiSegment {
     $r.Content = $Text; $r.GroupName = $Group; $r.Tag = $Tag; $r.IsChecked = $On
     if ($Tip) { $r.ToolTip = $Tip }
     return $r
+}
+
+function Set-DialogFooter {
+    # The one layout for a dialog that scrolls: the main buttons sit in a footer docked to the
+    # bottom of the window, outside the part that scrolls, so they are never out of sight.
+    param($Dialog, $Scroll, [object[]]$Footer)
+    $dock = New-Object System.Windows.Controls.DockPanel
+    $dock.LastChildFill = $true
+    $bar = New-Object System.Windows.Controls.Border
+    $bar.BorderBrush = Get-Brush 'B.Line'; $bar.BorderThickness = '0,1,0,0'; $bar.Padding = '20,12,20,14'
+    $stack = New-Object System.Windows.Controls.StackPanel
+    foreach ($f in $Footer) { if ($null -ne $f) { $f.Margin = $(if ($stack.Children.Count) { '0,10,0,0' } else { '0,0,0,0' }); [void]$stack.Children.Add($f) } }
+    $bar.Child = $stack
+    [System.Windows.Controls.DockPanel]::SetDock($bar, 'Bottom')
+    [void]$dock.Children.Add($bar)
+    [void]$dock.Children.Add($Scroll)
+    $bar.Name = 'DialogFooter'
+    $Dialog.Content = $dock
 }
 
 function New-GuiCard {
@@ -1825,7 +1842,6 @@ function Show-SendNotices {
     $send.Style = $window.FindResource('Primary'); $send.Content = $(if ($Announcement) { 'Send announcement' } else { 'Send notices' }); $send.IsEnabled = $false; $send.Margin = '0,0,8,0'
     $stop = New-Object System.Windows.Controls.Button; $stop.Content = 'Stop'; $stop.IsEnabled = $false
     foreach ($c in @($confirmLabel, $confirmBox, $confirmTick, $send, $stop)) { [void]$confirmRow.Children.Add($c) }
-    [void]$root.Children.Add($confirmRow)
     $stayOpen = New-GuiText -Value 'Keep this window open and the computer on until sending has finished: the app sends each message itself, one at a time. It keeps the computer awake while it sends. If sending is interrupted, confirm and send again; the send log makes sure nobody is mailed twice.' -Brush 'B.Amber' -Space '0,10,0,0'
     $stayOpen.Name = 'SendStayOpen'
     [void]$root.Children.Add($stayOpen)
@@ -1847,7 +1863,6 @@ function Show-SendNotices {
     $openLog = New-DialogButton 'Open send log'
     $close = New-DialogButton 'Close'
     foreach ($c in @($copy, $openLog, $close)) { [void]$bottom.Children.Add($c) }
-    [void]$root.Children.Add($bottom)
 
     $run = @{ Sending = $false; Stop = $false; Rows = @(); To = @(); WhoBox = $whoBox }
     # How many messages this window is about: the people of the run, or the announcement's list.
@@ -2006,7 +2021,7 @@ function Show-SendNotices {
             }
         })
 
-    $d.Content = $scroll
+    Set-DialogFooter -Dialog $d -Scroll $scroll -Footer @($confirmRow, $bottom)
     & $refresh
     if ($NoShow) { return $d }
     [void]$d.ShowDialog()
