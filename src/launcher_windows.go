@@ -20,6 +20,7 @@ var (
 	procAttachConsol = kernel32.NewProc("AttachConsole")
 	procAllocConsole = kernel32.NewProc("AllocConsole")
 	procMessageBoxW  = user32.NewProc("MessageBoxW")
+	procAllowSetFore = user32.NewProc("AllowSetForegroundWindow")
 )
 
 const (
@@ -212,6 +213,9 @@ func run(args []string) int {
 		messageBox("Could not start Windows PowerShell: "+err.Error(), mbIconError)
 		return 1
 	}
+	// The launcher is the program the user started, so Windows lets it choose the foreground
+	// window. Pass that right on, or the app's window can open behind other windows.
+	procAllowSetFore.Call(uintptr(cmd.Process.Pid))
 	err = cmd.Wait()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) && ee.ExitCode() != 1 {
