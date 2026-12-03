@@ -3401,8 +3401,8 @@ function Invoke-SmokeAndScreenshots {
             catch { $ok = $false; $log.Add("Dialog screenshots failed: $($_.Exception.Message)") }
             # Every other window too, so each can be looked at after a change (one look for every window).
             $shots = @(
-                @('notice-options.png', 1120, 760, { Show-NoticeOptions -Rows $state.Preflight.Plan -NoShow }),
-                @('announcement-options.png', 1120, 760, { Show-NoticeOptions -Rows $state.Preflight.Plan -Announcement (Get-AnnouncementDomains) -NoShow }),
+                @('notice-options.png', 1200, 760, { Show-NoticeOptions -Rows $state.Preflight.Plan -NoShow }),
+                @('announcement-options.png', 1200, 760, { Show-NoticeOptions -Rows $state.Preflight.Plan -Announcement (Get-AnnouncementDomains) -NoShow }),
                 @('send-notices.png', 720, 760, { Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -NoShow }),
                 @('names-editor.png', 900, 640, { Show-NamesEditor -Text "jsmith`r`nalice.doe@old.example.com`r`n# a note`r`nSales Team" -NoShow }),
                 @('rows-window.png', 980, 600, { Show-RowsDialog -Heading 'Microsoft 365 comparison' -Intro 'Rows marked WARN usually mean the directory sync has not run yet. Nothing was changed.' -Rows @($state.Preflight.Plan | Select-Object -First 8) -ReportName 'Check: every account' -NoShow }),

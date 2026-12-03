@@ -1609,7 +1609,7 @@ function Show-NoticeOptions {
     $st = @{ Date = $null; Time = $null; CustomTime = $null; Busy = $false; Html = ''; Browser = $null; Timer = $null; BrowserFrame = $null; Announcement = $Announcement }
     $st.Sample = @(Get-SmtpMigrationUserNoticeList -Rows @($Rows)) | Select-Object -First 1
     # The preview takes whatever height is left, so the window never needs to scroll.
-    $d = New-DialogWindow -Title $(if ($Announcement) { 'Announcement' } else { 'User notice' }) -Width 1120 -Height ([Math]::Max(520, [Math]::Min(880, [System.Windows.SystemParameters]::WorkArea.Height - 40)))
+    $d = New-DialogWindow -Title $(if ($Announcement) { 'Announcement' } else { 'User notice' }) -Width 1200 -Height ([Math]::Max(520, [Math]::Min(880, [System.Windows.SystemParameters]::WorkArea.Height - 40)))
     $d.Tag = $st
     # Two columns, as in Build a report: what you fill in on the left, the message on the right.
     $root = New-Object System.Windows.Controls.StackPanel
@@ -1660,10 +1660,11 @@ function Show-NoticeOptions {
     $st.WhenText = New-GuiText -Value '' -Weight 'SemiBold' -Space '0,6,0,0'
     [void]$root.Children.Add($st.WhenText)
 
-    [void]$root.Children.Add((New-GuiText -Value 'Who to contact with questions (for example: the help desk at helpdesk@example.com or 555-0100)' -Space '0,12,0,4'))
+    [void]$root.Children.Add((New-GuiText -Value 'Who to contact with questions' -Space '0,12,0,4'))
     $contactBox = New-Object System.Windows.Controls.TextBox
     $contactBox.Text = [string]$script:AppSettings.NoticeContact
     $contactBox.Tag = $st; $st.ContactBox = $contactBox
+    $contactBox.ToolTip = 'For example: the help desk at helpdesk@example.com or 555-0100'
     [void]$root.Children.Add($contactBox)
     [void]$root.Children.Add((New-GuiText -Value 'Organization name (heads and signs the notice)' -Space '0,10,0,4'))
     $orgBox = New-Object System.Windows.Controls.TextBox
@@ -1792,7 +1793,7 @@ function Show-NoticeOptions {
     $previewCard.Background = Get-Brush 'B.Surface'; $previewCard.BorderBrush = Get-Brush 'B.Line'; $previewCard.BorderThickness = '1'; $previewCard.CornerRadius = '10'; $previewCard.Padding = '16,14'; $previewCard.Margin = '14,0,0,0'
     $previewCard.Child = $previewDock
     $cols = New-Object System.Windows.Controls.Grid
-    $colA = New-Object System.Windows.Controls.ColumnDefinition; $colA.Width = New-Object System.Windows.GridLength 500
+    $colA = New-Object System.Windows.Controls.ColumnDefinition; $colA.Width = New-Object System.Windows.GridLength 570
     $colB = New-Object System.Windows.Controls.ColumnDefinition; $colB.Width = (New-Object System.Windows.GridLengthConverter).ConvertFromInvariantString('*')
     [void]$cols.ColumnDefinitions.Add($colA); [void]$cols.ColumnDefinitions.Add($colB)
     [System.Windows.Controls.Grid]::SetColumn($previewCard, 1)
