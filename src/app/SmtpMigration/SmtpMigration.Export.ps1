@@ -70,7 +70,9 @@ function Write-MigXlsxFile {
     $cellText = {
         param([string]$Ref, [string]$Text, [int]$Style)
         if ($Text.Length -gt 32000) { $Text = $Text.Substring(0, 32000) }
-        return "<c r=`"$Ref`" t=`"inlineStr`"$(if ($Style) { " s=`"$Style`"" })><is><t xml:space=`"preserve`">$(ConvertTo-MigXmlText $Text)</t></is></c>"
+        $styleAttr = ''
+        if ($Style) { $styleAttr = ' s="' + $Style + '"' }
+        return '<c r="' + $Ref + '" t="inlineStr"' + $styleAttr + '><is><t xml:space="preserve">' + (ConvertTo-MigXmlText $Text) + '</t></is></c>'
     }
     $count = @($Headings).Count
     $widths = New-Object 'System.Collections.Generic.List[int]'
@@ -103,7 +105,9 @@ function Write-MigXlsxFile {
     foreach ($pair in @(@('Report', $Title), @('Organization', $Organization), @('Details', $Meta), @('Made with', 'SMTP Migration Utility'))) {
         if (-not [string]$pair[1]) { continue }
         $line++
-        [void]$about.Append("<row r=`"$line`">$(& $cellText "A$line" ([string]$pair[0]) 1)$(& $cellText "B$line" ([string]$pair[1]) 0)</row>")
+        $labelCell = & $cellText ('A' + $line) ([string]$pair[0]) 1
+        $valueCell = & $cellText ('B' + $line) ([string]$pair[1]) 0
+        [void]$about.Append('<row r="' + $line + '">' + $labelCell + $valueCell + '</row>')
     }
     $sheet2 = $x + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="16" customWidth="1"/><col min="2" max="2" width="90" customWidth="1"/></cols>' +
         "<sheetData>$($about.ToString())</sheetData></worksheet>"
@@ -139,11 +143,18 @@ function Write-MigDocxFile {
     $fills = @{ good = 'E3F4EA'; bad = 'FCE6E5'; warn = 'FFF3DC'; muted = 'EEF1F6' }
     $para = {
         param([string]$Text, [int]$Size, [switch]$Bold, [string]$Color)
-        return "<w:p><w:pPr><w:spacing w:after=`"60`"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii=`"Segoe UI`" w:hAnsi=`"Segoe UI`" w:cs=`"Segoe UI`"/>$(if ($Bold) { '<w:b/>' })$(if ($Color) { "<w:color w:val=`"$Color`"/>" })<w:sz w:val=`"$Size`"/></w:rPr><w:t xml:space=`"preserve`">$(ConvertTo-MigXmlText $Text)</w:t></w:r></w:p>"
+        $look = ''
+        if ($Bold) { $look += '<w:b/>' }
+        if ($Color) { $look += '<w:color w:val="' + $Color + '"/>' }
+        return '<w:p><w:pPr><w:spacing w:after="60"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI" w:cs="Segoe UI"/>' + $look + '<w:sz w:val="' + $Size + '"/></w:rPr><w:t xml:space="preserve">' + (ConvertTo-MigXmlText $Text) + '</w:t></w:r></w:p>'
     }
     $cell = {
         param([string]$Text, [switch]$Bold, [string]$Fill)
-        return "<w:tc><w:tcPr>$(if ($Fill) { "<w:shd w:val=`"clear`" w:color=`"auto`" w:fill=`"$Fill`"/>" })</w:tcPr><w:p><w:pPr><w:spacing w:after=`"0`"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii=`"Segoe UI`" w:hAnsi=`"Segoe UI`" w:cs=`"Segoe UI`"/>$(if ($Bold) { '<w:b/>' })<w:sz w:val=`"15`"/></w:rPr><w:t xml:space=`"preserve`">$(ConvertTo-MigXmlText $Text)</w:t></w:r></w:p></w:tc>"
+        $shade = ''
+        if ($Fill) { $shade = '<w:shd w:val="clear" w:color="auto" w:fill="' + $Fill + '"/>' }
+        $weight = ''
+        if ($Bold) { $weight = '<w:b/>' }
+        return '<w:tc><w:tcPr>' + $shade + '</w:tcPr><w:p><w:pPr><w:spacing w:after="0"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI" w:cs="Segoe UI"/>' + $weight + '<w:sz w:val="15"/></w:rPr><w:t xml:space="preserve">' + (ConvertTo-MigXmlText $Text) + '</w:t></w:r></w:p></w:tc>'
     }
     $count = [Math]::Max(1, @($Headings).Count)
     $sb = New-Object System.Text.StringBuilder
