@@ -249,6 +249,7 @@ function Get-MigProposedUpn {
 . (Join-Path $PSScriptRoot 'SmtpMigration.Batches.ps1')
 . (Join-Path $PSScriptRoot 'SmtpMigration.Banner.ps1')
 . (Join-Path $PSScriptRoot 'SmtpMigration.Workbook.ps1')
+. (Join-Path $PSScriptRoot 'SmtpMigration.Export.ps1')
 
 # =============================================================================
 # Input

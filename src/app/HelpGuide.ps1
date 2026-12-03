@@ -50,7 +50,8 @@ function Get-HelpGuideTopics {
             Key = 'accounts'; Title = '3. Which accounts'; Stage = 1
             Intro = 'Three ways to say which accounts to change.'
             Steps = @(
-                @{ Click = 'From a CSV list'; Text = 'Use a spreadsheet saved as CSV. "Save sample CSV..." gives you a file to start from. One column is enough: Username, LogonName, SamAccountName, GroupName or EmailAddress.' },
+                @{ Click = 'Open review workbook...'; Text = 'Opens an Excel review workbook (.xlsx with Users Review and Groups Review tabs), reads the rows marked Yes and makes the lists for you. Excel is not needed.' },
+                @{ Click = 'From a file'; Text = 'Use a spreadsheet saved as CSV. "Save sample CSV..." gives you a file to start from. One column is enough: Username, LogonName, SamAccountName, GroupName or EmailAddress.' },
                 @{ Click = 'Type or paste names'; Text = 'One logon name, email address or display name per line.' },
                 @{ Click = 'Find all on the old domain'; Text = 'Finds every account still on the old domain. Limit it to one OU with "Browse OUs..." or to one group''s members with "Search groups...".' }
             )
@@ -78,11 +79,11 @@ function Get-HelpGuideTopics {
                 @{ Click = 'Pilot and batches > Batches of [100] > Save batch files...'; Text = 'Saves the "Will change" accounts as separate CSV files, with a list of them. Nothing is changed.' },
                 @{ Click = 'Pilot and batches > Saved batches...'; Text = 'Shows the saved batches and what has happened to each: not run, checked, applied, partly failed, undone. "Check this batch" loads it with the same domains and options and runs the check; you then apply it as usual. "Check the next one" picks the first batch still waiting. "Run failures again" makes a new batch from the accounts that failed. You can mark a batch done or skipped, open its file, show its run on the Undo page, or delete its file.' },
                 @{ Click = 'Notify people > Write and save the notices...'; Text = 'Asks for the change date and who to contact, then saves a filled-in notice for every affected person, plus a list for a mail merge. "Open the saved notice" opens the notices.' },
-                @{ Click = 'Notify people > Send the notices...'; Text = 'After saving the notices: sign in to Microsoft 365, send yourself a test, then confirm with SEND. Each person gets their own notice. It keeps a send log and never mails anyone twice. Best for many people.' },
+                @{ Click = 'Notify people > Send the notices...'; Text = 'Nothing has to be saved first. Choose what to send (the announcement, each person''s notice, or both), sign in to Microsoft 365, send yourself a test, then confirm with SEND. Each person gets their own notice. It keeps a send log and never mails anyone twice. Best for many people.' },
                 @{ Click = 'Announcement...'; Text = 'One general message for anyone or everyone, saying the addresses are changing, when, and what to expect. You choose who gets it (the accounts that change, everyone on the old domain, any addresses you paste, or the address of a distribution list), then save it as Outlook drafts with the recipients in Bcc, or send it through Microsoft 365 with a test first and the word SEND. In it and in the user notice you can say how long the old address keeps working.' },
                 @{ Click = 'Notice on outgoing mail...'; Text = 'Sets up one Exchange Online mail flow rule that adds a short notice to messages sent to people outside the organization, saying the address is new. Needs Exchange Online connected. It is backed up, confirmed and can be undone or removed, like every other change.' },
                 @{ Click = 'Notify people > Create Outlook drafts...'; Text = 'After saving the notices: puts each person''s notice in the Drafts folder of Outlook on this computer. Nothing is sent until you send it from Outlook.' },
-                @{ Click = 'Build a report...'; Text = 'Saves any list (the plan, skipped rows, results and more) as CSV or a printable page, with the columns and filters you choose.' }
+                @{ Click = 'Build a report...'; Text = 'Turns any list (the plan, skipped rows, results and more) into a web page, PDF, Word document, Excel workbook or CSV, with the columns and filters you choose. Open shows it straight away; Save report... keeps it.' }
             )
             Tips = @('A good pilot: yourself, one shared mailbox, one group, and one person who uses a phone for mail.')
         },
@@ -114,7 +115,7 @@ function Get-HelpGuideTopics {
             Intro = 'Reports never change anything. Tools change one specific thing, with a preview and a confirmation.'
             Steps = @(
                 @{ Click = 'Reports'; Text = 'Mail-enabled accounts, group members, mailboxes, permissions, environment readiness, sync status and mailbox moves. Each is saved as CSV in your reports folder.' },
-                @{ Click = 'Build a report...'; Text = 'On the Migrate and Undo pages. Choose what to include, the columns, a status or text filter, CSV or a printable page, and a title and organization name for the heading.' },
+                @{ Click = 'Build a report...'; Text = 'On the Migrate and Undo pages. Choose what to include, the columns, a status or text filter, the format (web page, PDF, Word, Excel or CSV), and a title and organization name for the heading.' },
                 @{ Click = 'Convert'; Text = 'Converts mailboxes to shared or regular. It can be undone.' },
                 @{ Click = 'Approve skipped items'; Text = 'For Microsoft 365 mailbox moves stuck in NeedsApproval. It cannot be undone.' }
             )

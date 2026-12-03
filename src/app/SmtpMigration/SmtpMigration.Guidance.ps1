@@ -562,8 +562,9 @@ function Select-SmtpMigrationReportRows {
 function Export-SmtpMigrationCustomReport {
     <#
     .SYNOPSIS
-        Saves any list of rows as a CSV file or a printable, self-contained HTML page, with the
-        columns, filters, title and organization name you choose. Read-only for the directory.
+        Saves any list of rows as CSV, a printable self-contained HTML page, PDF, Word (.docx) or
+        Excel (.xlsx), with the columns, filters, title and organization name you choose. The app
+        writes every format itself, so no Office is needed. Read-only for the directory.
     .OUTPUTS
         Path, Format, Rows (count) and Columns.
     #>
@@ -571,7 +572,7 @@ function Export-SmtpMigrationCustomReport {
     param(
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][AllowNull()][object[]]$Rows,
         [Parameter(Mandatory = $true)][string]$Path,
-        [ValidateSet('Csv', 'Html')][string]$Format = 'Csv',
+        [ValidateSet('Csv', 'Html', 'Pdf', 'Docx', 'Xlsx')][string]$Format = 'Csv',
         [AllowEmptyCollection()][AllowNull()][string[]]$Columns,
         [AllowEmptyCollection()][AllowNull()][string[]]$Status,
         [AllowEmptyString()][AllowNull()][string]$Contains,
@@ -617,6 +618,32 @@ function Export-SmtpMigrationCustomReport {
         }
         if ($named.Count -gt 0) { $named | Export-Csv -LiteralPath $Path -NoTypeInformation -Encoding UTF8 }
         else { [System.IO.File]::WriteAllText($Path, ((@($cols | ForEach-Object { '"' + ([string]$heads[$_]).Replace('"', '""') + '"' }) -join ',') + "`r`n"), (New-Object System.Text.UTF8Encoding($true))) }
+    }
+    elseif (@('Pdf', 'Docx', 'Xlsx') -contains $Format) {
+        $classOf = {
+            param([string]$s)
+            if (-not $s) { return '' }
+            if (@('READY', 'OK', 'SUCCESS', 'RESTORED', 'PASS', 'RESTORE') -contains $s) { return 'good' }
+            if (@('ERROR', 'FAILED', 'BLOCKED', 'NOT FOUND') -contains $s) { return 'bad' }
+            if (@('SKIP', 'WARN') -contains $s) { return 'warn' }
+            return 'muted'
+        }
+        $headings = [string[]]@($cols | ForEach-Object { [string]$heads[$_] })
+        $table = New-Object System.Collections.Generic.List[object]
+        $classes = New-Object System.Collections.Generic.List[string]
+        for ($n = 0; $n -lt $flat.Count; $n++) {
+            $table.Add([string[]]@($cols | ForEach-Object { [string](Get-MigProp $flat[$n] $_) }))
+            $s = Get-MigString $all[$n] 'Status'
+            if (-not $s) { $s = Get-MigString $all[$n] 'Result' }
+            $classes.Add((& $classOf $s))
+        }
+        $metaText = "Created $((Get-Date).ToString('yyyy-MM-dd HH:mm')), $($all.Count) row(s)"
+        if ($Subtitle) { $metaText += ", $Subtitle" }
+        if (@($Status | Where-Object { $_ }).Count -gt 0) { $metaText += ", status: $(@($Status) -join ', ')" }
+        if ($Contains) { $metaText += ", containing: $Contains" }
+        if ($Format -eq 'Xlsx') { Write-MigXlsxFile -Path $Path -Title $Title -Organization $Organization -Meta $metaText -Headings $headings -Rows $table.ToArray() }
+        elseif ($Format -eq 'Docx') { Write-MigDocxFile -Path $Path -Title $Title -Organization $Organization -Meta $metaText -Headings $headings -Rows $table.ToArray() -Classes $classes.ToArray() }
+        else { Write-MigPdfFile -Path $Path -Title $Title -Organization $Organization -Meta $metaText -Headings $headings -Rows $table.ToArray() -Classes $classes.ToArray() }
     }
     else {
         $counts = @{}
