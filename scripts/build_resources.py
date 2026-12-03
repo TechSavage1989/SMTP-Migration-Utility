@@ -3,6 +3,9 @@ SmtpMigrationUtility.exe. The updater checks ProductName and FileVersion from it
 
     python scripts/build_resources.py --version 1.2.3
 
+Also embeds the app icon (src/app/Assets/SmtpMigrationUtility.ico) as icon group 1,
+which Explorer, the taskbar and the download prompt show.
+
 No third-party tools; adapted from the resource builder used in the owner's
 other apps. Writes src/rsrc_windows_amd64.syso (ignored by git).
 """
@@ -13,6 +16,7 @@ import struct
 
 PRODUCT = 'SMTP Migration Utility'
 EXE = 'SmtpMigrationUtility.exe'
+ICON = pathlib.Path(__file__).resolve().parents[1] / 'src' / 'app' / 'Assets' / 'SmtpMigrationUtility.ico'
 
 
 def align(n, a=4):
@@ -60,8 +64,26 @@ def version_info(version):
     return block('VS_VERSION_INFO', fixed, [strings, variables])
 
 
-def build(version):
-    tree = {16: {1: {1033: version_info(version)}}}
+def icon_resources(path):
+    """Split an .ico file into RT_ICON images and one RT_GROUP_ICON directory."""
+    data = pathlib.Path(path).read_bytes()
+    reserved, kind, count = struct.unpack_from('<HHH', data, 0)
+    if reserved != 0 or kind != 1 or count == 0:
+        raise ValueError(f'not an icon file: {path}')
+    icons = {}
+    group = bytearray(struct.pack('<HHH', 0, 1, count))
+    for i in range(count):
+        w, h, colors, res, planes, bits, size, offset = struct.unpack_from('<BBBBHHII', data, 6 + 16 * i)
+        if offset + size > len(data):
+            raise ValueError(f'icon image {i} is truncated')
+        icons[i + 1] = {1033: data[offset:offset + size]}
+        group.extend(struct.pack('<BBBBHHIH', w, h, colors, res, planes, bits, size, i + 1))
+    return icons, {1: {1033: bytes(group)}}
+
+
+def build(version, icon=ICON):
+    icons, group = icon_resources(icon)
+    tree = {3: icons, 14: group, 16: {1: {1033: version_info(version)}}}
     buf = bytearray()
     relocations = []
 

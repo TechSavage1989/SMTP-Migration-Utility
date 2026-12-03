@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/images/icon.png" width="96" height="96" alt="SMTP Migration Utility icon">
+
 <h1>SMTP Migration Utility</h1>
 
 <p>Move people's email addresses and sign-in names from an old domain to a new one in Active Directory, Exchange and Microsoft 365, with a check, a backup and an undo for every run.</p>
@@ -80,7 +82,7 @@ The **Check this PC** button tells you what is missing. Automated tests run on W
    - **From a CSV:** click **Save sample CSV...** to save a starting file. Use one of the columns `Username`, `LogonName`, `SamAccountName`, `GroupName` or `EmailAddress`; add `Migrate` (Yes/No) to leave rows out, or `NewEmailAddress` to choose a specific new address.
    - **Type or paste names**, one per line.
    - **Find all on the old domain**, optionally limited to an OU (**Browse OUs...** opens the OU tree with search) or a group's members (**Search groups...** finds groups by name).
-4. **Check (no changes).** Every account shows as READY, SKIP (with the reason) or ERROR. A backup and the plan are saved to `Documents\SMTP-Migration\...`. For a pilot, keep only the first few, or leave out selected rows. **Save batches** splits the list into files; **Save user notice** writes who is affected and a message for them.
+4. **Check (no changes).** Every account shows as READY, SKIP (with the reason) or ERROR. A backup and the plan are saved to `Documents\SMTP-Migration\...`. For a pilot, keep only the first few, or leave out selected rows. Each row says **Will change**, **Left out** or **No change**, and the coloured counts above the list filter it. **Save batch files...** saves the accounts that will change as separate CSV files you can load and apply one at a time; **Save user notice** writes who is affected and a message for them.
 5. **Apply.** Type `APPLY`, click **Apply changes** and confirm. For AD changes, click **Run delta sync now** or wait for the next sync.
 
 > ⚠️ Run a check and a small pilot first. Keep each run's `PreChange-Backup.json`: it is what **Undo a run** uses.

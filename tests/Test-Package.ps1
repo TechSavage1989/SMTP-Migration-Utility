@@ -58,6 +58,11 @@ try {
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
     Check ($info.ProductName -ceq 'SMTP Migration Utility') "product name is 'SMTP Migration Utility' (got '$($info.ProductName)')"
     Check ($info.FileVersion -ceq $Version) "file version is $Version (got '$($info.FileVersion)')"
+    if (-not ('IconCount' -as [type])) {
+        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class IconCount { [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, uint count); }'
+    }
+    $icons = [IconCount]::ExtractIconEx($Exe, -1, $null, $null, 0)
+    Check ($icons -ge 1) "executable has an embedded icon (found $icons)"
     if ($Signed) {
         $sig = Get-AuthenticodeSignature -FilePath $Exe
         Check ($sig.Status -eq 'Valid' -and $sig.TimeStamperCertificate) "executable is validly signed and timestamped ($($sig.Status))"

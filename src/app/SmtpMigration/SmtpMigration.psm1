@@ -66,7 +66,8 @@ function Invoke-MigProgress {
     param([scriptblock]$Callback, [int]$Index, [int]$Total, [string]$Text)
 
     # Whatever the callback writes must never become part of a function's result.
-    if ($Callback) { $null = & $Callback $Index $Total $Text }
+    # A failing callback (for example a UI repaint error) must never stop a run half-way.
+    if ($Callback) { try { $null = & $Callback $Index $Total $Text } catch { } }
 }
 
 function ConvertTo-SmtpMigrationDomain {
@@ -563,6 +564,11 @@ function Get-MigRoutingProposal {
     if ($moveStatus) { $result.Reason = "A mailbox move exists for this account (move status $moveStatus)."; return $result }
     $desired = "SMTP:$routing"
     if (($currentTarget -ieq $desired) -and $hasRouting) { $result.Reason = "Already routed to $routing."; return $result }
+    if ($currentTarget -and $currentTarget -ine $desired -and $currentTarget -notmatch '(?i)@[^@]*\.onmicrosoft\.com$') {
+        # For example a mail user forwarding to an outside mailbox: repointing it would lose that mail.
+        $result.Reason = "The targetAddress '$currentTarget' points somewhere other than Microsoft 365, so it is left alone. Clear it by hand first if this account's mail really belongs in Microsoft 365."
+        return $result
+    }
     $extra['ProposedTargetAddress'] = $desired
     if ($currentTarget -and $currentTarget -ine $desired) { $result.Reason = "Note: replaces the current targetAddress '$currentTarget'." }
     $result.Status = 'READY'
@@ -654,6 +660,20 @@ function Invoke-SmtpMigrationPreflight {
     $plan = New-Object System.Collections.Generic.List[object]
     $backup = New-Object System.Collections.Generic.List[object]
     $seenGuids = @{}
+    # Addresses and sign-in names already promised to an earlier READY row of this same list.
+    $claimed = @{}
+    $claimConflicts = {
+        param([string[]]$Wanted, [string]$Who)
+        foreach ($w in @($Wanted)) {
+            if (-not $w) { continue }
+            $k = $w.ToLowerInvariant()
+            if ($claimed.ContainsKey($k)) { "$w is also given to '$($claimed[$k])' earlier in this list" }
+        }
+    }
+    $claim = {
+        param([string[]]$Wanted, [string]$Who)
+        foreach ($w in @($Wanted)) { if ($w) { $claimed[$w.ToLowerInvariant()] = $Who } }
+    }
 
     $rows = @($Targets)
     $total = $rows.Count
@@ -764,6 +784,9 @@ function Invoke-SmtpMigrationPreflight {
                 $proposedUpnOnly = "$($upnParts.Local)@$NewDomain"
                 $upnOnlyConflicts = @(Get-MigConflicts -Addresses @($proposedUpnOnly) -ExcludeObjectGUID $guid -Directory $Directory)
                 if ($upnOnlyConflicts.Count -gt 0) { & $skip "Proposed sign-in name already in use: $($upnOnlyConflicts -join ' | ')" @{ ProposedUPN = $proposedUpnOnly }; continue }
+                $upnOnlyClash = @(& $claimConflicts @($proposedUpnOnly) $identifier)
+                if ($upnOnlyClash.Count -gt 0) { & $skip "Proposed sign-in name clashes inside this list: $($upnOnlyClash -join ' | ')" @{ ProposedUPN = $proposedUpnOnly }; continue }
+                & $claim @($proposedUpnOnly) $identifier
                 $values = $base.Clone()
                 $values['ProposedUPN'] = $proposedUpnOnly
                 $values['CurrentPrimarySMTP'] = (@(Get-MigPrimarySmtp -ProxyAddresses $proxies) -join ', ') -replace '^SMTP:', ''
@@ -856,6 +879,15 @@ function Invoke-SmtpMigrationPreflight {
                     }
                 }
             }
+
+            $wanted = @($newAddresses)
+            if ($proposal.ContainsKey('ProposedUPN') -and $proposal['ProposedUPN']) { $wanted += [string]$proposal['ProposedUPN'] }
+            $clash = @(& $claimConflicts $wanted $identifier)
+            if ($clash.Count -gt 0) {
+                & $skip "Address clashes inside this list: $($clash -join ' | ')" $proposal
+                continue
+            }
+            & $claim $wanted $identifier
 
             $values = $base.Clone()
             foreach ($k in $proposal.Keys) { $values[$k] = $proposal[$k] }
@@ -1105,6 +1137,10 @@ function Invoke-SmtpMigrationApply {
                 throw "The object changed after preflight. Primary is now '$livePrimary', expected '$($item.CurrentPrimarySMTP)'. Nothing was written."
             }
 
+            if ($doUpn -and $item.ObjectType -ne 'Group' -and (Get-MigString $obj 'UserPrincipalName') -cne [string]$item.CurrentUPN) {
+                throw "The object changed after preflight. Sign-in name is now '$(Get-MigString $obj 'UserPrincipalName')', expected '$($item.CurrentUPN)'. Nothing was written."
+            }
+
             $oldAddressesBefore = @(Get-MigDomainAddresses -ProxyAddresses $proxies -Domain $oldDomain)
             $newAddresses = @(Get-MigNewDomainAddresses -ProxyAddresses $proxies -OldDomain $oldDomain -NewDomain $newDomain -NewPrimary $item.ProposedPrimarySMTP)
 
@@ -1220,7 +1256,9 @@ function Get-SmtpMigrationRollbackPlan {
     param(
         [Parameter(Mandatory = $true)][string]$BackupPath,
         [string[]]$ObjectGUID,
-        [scriptblock]$OnProgress
+        [scriptblock]$OnProgress,
+        # Also offer to restore accounts that the run itself never changed.
+        [switch]$AllObjects
     )
 
     if (-not (Test-Path -LiteralPath $BackupPath -PathType Leaf)) {
@@ -1244,6 +1282,23 @@ function Get-SmtpMigrationRollbackPlan {
     $entries = @($document.Objects | Where-Object { $null -ne $_ })
     if ($ObjectGUID) { $entries = @($entries | Where-Object { $ObjectGUID -contains $_.ObjectGUID }) }
 
+    # The backup holds every account the check looked at, including ones the run then skipped
+    # or left out. When the run's results are beside it, only accounts the run wrote to are undone,
+    # so a later, unrelated change to a skipped account is never reverted by mistake.
+    $changedByRun = $null
+    if (-not $AllObjects) {
+        $resultsPath = Join-Path (Split-Path -Parent $BackupPath) 'PostChange-Results.csv'
+        if (Test-Path -LiteralPath $resultsPath -PathType Leaf) {
+            $changedByRun = @{}
+            foreach ($r in @(Import-Csv -LiteralPath $resultsPath)) {
+                if ($null -eq $r) { continue }
+                $g = Get-MigString $r 'ObjectGUID'
+                if (-not $g) { continue }
+                if ((Get-MigString $r 'Result') -eq 'SUCCESS' -or ((Get-MigString $r 'PartialChange') -and (Get-MigString $r 'PartialChange') -ne 'No')) { $changedByRun[$g] = $true }
+            }
+        }
+    }
+
     $directories = @($entries | ForEach-Object { $(if (Get-MigString $_ 'Directory') { Get-MigString $_ 'Directory' } else { 'AD' }) } | Select-Object -Unique)
     foreach ($d in $directories) { Assert-MigConnected -Directory $d }
 
@@ -1254,7 +1309,11 @@ function Get-SmtpMigrationRollbackPlan {
 
         $directory = $(if (Get-MigString $entry 'Directory') { Get-MigString $entry 'Directory' } else { 'AD' })
         $isGroup = $entry.ObjectType -eq 'Group'
-        $backupProxies = [string[]]@(@($entry.ProxyAddresses) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+        $rawProxies = Get-MigProp $entry 'ProxyAddresses'
+        # Some PowerShell versions write an array as { "value": [...], "Count": n }.
+        if ($null -ne $rawProxies -and -not ($rawProxies -is [string]) -and -not ($rawProxies -is [array]) -and $rawProxies.PSObject.Properties['value']) { $rawProxies = $rawProxies.value }
+        $backupProxies = [string[]]@(@($rawProxies) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { [string]$_ })
+        $badProxies = @($backupProxies | Where-Object { $_ -notmatch '^[^\s:@{}]+:\S' })
         $backupMail = Get-MigString $entry 'Mail'
         $backupUpn = Get-MigString $entry 'UserPrincipalName'
         $hasTargetBackup = ($directory -eq 'AD') -and ($null -ne $entry.PSObject.Properties['TargetAddress'])
@@ -1281,6 +1340,14 @@ function Get-SmtpMigrationRollbackPlan {
             Note                 = ''
             ObjectGUID           = $entry.ObjectGUID
             BackupProxyAddresses = $backupProxies
+        }
+
+        if ($badProxies.Count -gt 0) {
+            # Never write something that is not an address list back to a directory.
+            $row.Status = 'BLOCKED'
+            $row.Note = "The backup file's address list for this account cannot be read ('$($badProxies[0])'). Nothing will be restored for it."
+            [pscustomobject]$row
+            continue
         }
 
         try {
@@ -1314,7 +1381,8 @@ function Get-SmtpMigrationRollbackPlan {
         $row.CurrentMail = $currentMail
         $row.CurrentUPN = $currentUpn
 
-        $upnDiffers = (-not $isGroup) -and $backupUpn -and ($currentUpn -cne $backupUpn)
+        # An AD sign-in name that was empty before is cleared again; Exchange Online cannot clear one.
+        $upnDiffers = (-not $isGroup) -and ($backupUpn -or $directory -eq 'AD') -and ($currentUpn -cne $backupUpn)
         $mailDiffers = $(if ($directory -eq 'EXO') { $currentMail -ine $backupMail } else { $currentMail -cne $backupMail })
         $currentTarget = $(if ($directory -eq 'AD') { Get-MigString $obj 'targetAddress' } else { '' })
         $row.CurrentTargetAddress = $currentTarget
@@ -1326,12 +1394,17 @@ function Get-SmtpMigrationRollbackPlan {
         $notes = New-Object System.Collections.Generic.List[string]
         $unexpected = @($toRemove | Where-Object { $_ -inotmatch '^smtp:' })
         if ($unexpected.Count -gt 0) { $notes.Add("Non-SMTP addresses added since the backup will be removed: $($unexpected -join '; ')") }
-        if ($upnDiffers) {
+        if ($upnDiffers -and -not $backupUpn) { $notes.Add('The sign-in name (UPN) was empty before and will be cleared again.') }
+        if ($upnDiffers -and $backupUpn) {
             $upnOwners = @(Get-MigConflicts -Addresses @($backupUpn) -ExcludeObjectGUID $entry.ObjectGUID -Directory $directory)
             if ($upnOwners.Count -gt 0) {
                 $row.Status = 'BLOCKED'
                 $notes.Add("The original UPN is now used elsewhere: $($upnOwners -join ' | ')")
             }
+        }
+        if ($differs -and $row.Status -eq 'RESTORE' -and $null -ne $changedByRun -and -not $changedByRun.ContainsKey([string]$entry.ObjectGUID)) {
+            $row.Status = 'NOT CHANGED BY RUN'
+            $notes.Insert(0, 'This run did not change this account, so it is left alone. It differs from the backup because of some other change.')
         }
         $row.Note = $notes -join ' '
 
@@ -1390,10 +1463,32 @@ function Invoke-SmtpMigrationRollback {
         try {
             Assert-MigConnected -Directory $directory
             $proxies = [string[]]@($item.BackupProxyAddresses)
+
+            # Re-check just before writing: the account must still look as it did in the preview.
+            $live = Get-MigObject -ObjectGUID $item.ObjectGUID -Directory $directory
+            $liveProxies = @(Get-MigProxyList -AdObject $live)
+            $liveCompare = $liveProxies
+            $backupCompare = $proxies
+            if ($directory -eq 'EXO') {
+                $liveCompare = @($liveProxies | Where-Object { $_ -imatch '^smtp:' })
+                $backupCompare = @($proxies | Where-Object { $_ -imatch '^smtp:' })
+            }
+            $liveToRemove = @($liveCompare | Where-Object { $backupCompare -cnotcontains $_ }) -join '; '
+            $liveUpn = $(if ($isGroup) { '' } else { Get-MigString $live 'UserPrincipalName' })
+            if ($liveToRemove -cne [string]$item.AddressesToRemove -or (Get-MigString $live 'mail') -cne [string]$item.CurrentMail -or $liveUpn -cne [string]$item.CurrentUPN) {
+                throw 'The account changed after the undo preview. Nothing was written. Preview the backup again.'
+            }
+
+            $restoreUpn = (-not $isGroup) -and ($item.RestoreUPN -or $directory -eq 'AD') -and ($item.CurrentUPN -cne $item.RestoreUPN)
+            if ($restoreUpn -and $item.RestoreUPN) {
+                $upnOwnersNow = @(Get-MigConflicts -Addresses @([string]$item.RestoreUPN) -ExcludeObjectGUID $item.ObjectGUID -Directory $directory)
+                if ($upnOwnersNow.Count -gt 0) { throw "The original sign-in name is now used elsewhere: $($upnOwnersNow -join ' | '). Nothing was written." }
+            }
+
             Set-MigProxyAndMail -ObjectGUID $item.ObjectGUID -Directory $directory -ProxyAddresses $proxies -Mail $item.RestoreMail
 
-            if (-not $isGroup -and $item.RestoreUPN -and ($item.CurrentUPN -cne $item.RestoreUPN)) {
-                Set-MigUpn -ObjectGUID $item.ObjectGUID -UserPrincipalName $item.RestoreUPN -Directory $directory
+            if ($restoreUpn) {
+                Set-MigUpn -ObjectGUID $item.ObjectGUID -UserPrincipalName ([string]$item.RestoreUPN) -Directory $directory
             }
 
             $restoreTarget = [bool](Get-MigProp $item 'HasTargetBackup') -and ((Get-MigString $item 'CurrentTargetAddress') -cne (Get-MigString $item 'RestoreTargetAddress'))
@@ -1419,6 +1514,9 @@ function Invoke-SmtpMigrationRollback {
             if ($restoreTarget -and (Get-MigString $verify 'targetAddress') -cne (Get-MigString $item 'RestoreTargetAddress')) {
                 throw "Verification failed: targetAddress is '$(Get-MigString $verify 'targetAddress')'."
             }
+            if ($restoreUpn -and (Get-MigString $verify 'UserPrincipalName') -ine [string]$item.RestoreUPN) {
+                throw "Verification failed: sign-in name is '$(Get-MigString $verify 'UserPrincipalName')'."
+            }
 
             [pscustomobject]@{ Directory = $directory; ObjectType = $item.ObjectType; Name = $item.Name; SamAccountName = $item.SamAccountName; Result = 'RESTORED'; Error = ''; ObjectGUID = $item.ObjectGUID }
         }
@@ -1441,10 +1539,12 @@ function Set-SmtpMigrationPlanInclusion {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]$Preflight,
-        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$ObjectGUID,
+        [Parameter(Mandatory = $true)][AllowNull()][AllowEmptyCollection()][AllowEmptyString()][string[]]$ObjectGUID,
         [Parameter(Mandatory = $true)][bool]$Include
     )
 
+    # A selection with no usable rows arrives as $null (an empty array unrolls when a function returns it).
+    $ObjectGUID = @($ObjectGUID | Where-Object { $_ })
     $changed = 0
     foreach ($item in @($Preflight.Plan)) {
         if (-not $item.ObjectGUID -or -not ($ObjectGUID -contains $item.ObjectGUID)) { continue }
