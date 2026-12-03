@@ -1,0 +1,75 @@
+name: Delete merged branches
+# Removes branches whose work is already on the default branch, so nobody has to
+# clean up by hand (docs/REPOSITORY_STANDARDS.md, AGENTS.md). Uses only the
+# built-in token and the GitHub CLI.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only list what would be deleted
+        type: boolean
+        default: true
+permissions:
+  contents: write
+  pull-requests: read
+concurrency:
+  group: delete-merged-branches
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+    steps:
+      - name: Delete merged branches
+        shell: bash
+        run: |
+          set -euo pipefail
+          default=$(gh api "repos/$REPO" --jq .default_branch)
+          now=$(date -u +%s)
+          deleted=0; kept=0
+          summary=$GITHUB_STEP_SUMMARY
+          echo "## Branch cleanup (dry run: $DRY_RUN)" >> "$summary"
+          page=1
+          branches=()
+          while :; do
+            batch=$(gh api "repos/$REPO/branches?per_page=100&page=$page" --jq '.[] | [.name, .commit.sha, (.protected|tostring)] | @tsv')
+            [ -z "$batch" ] && break
+            while IFS= read -r line; do branches+=("$line"); done <<< "$batch"
+            page=$((page+1))
+          done
+          for row in "${branches[@]}"; do
+            name=$(cut -f1 <<< "$row"); sha=$(cut -f2 <<< "$row"); protected=$(cut -f3 <<< "$row")
+            [ "$name" = "$default" ] && continue
+            [ "$protected" = "true" ] && continue
+            enc=$(jq -rn --arg v "$name" '$v|@uri')
+            open=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%%/*}:$enc" --jq 'length')
+            if [ "$open" != "0" ]; then echo "- keep \`$name\`: open pull request" >> "$summary"; continue; fi
+            reason=""
+            merged_sha=$(gh api "repos/$REPO/pulls?state=closed&head=${REPO%%/*}:$enc&per_page=20" --jq "[.[] | select(.merged_at != null) | .head.sha] | map(select(. == \"$sha\")) | first // empty")
+            if [ -n "$merged_sha" ]; then reason="its pull request was merged at this exact commit"; fi
+            if [ -z "$reason" ]; then
+              cmp=$(gh api "repos/$REPO/compare/$default...$enc" --jq '[.ahead_by, .behind_by] | @tsv')
+              ahead=$(cut -f1 <<< "$cmp")
+              if [ "$ahead" = "0" ]; then
+                last=$(gh api "repos/$REPO/commits/$sha" --jq .commit.committer.date)
+                age=$(( now - $(date -u -d "$last" +%s) ))
+                if [ "$age" -gt 86400 ]; then reason="every commit is already on $default and it is over a day old"; fi
+              else
+                echo "- keep \`$name\`: $ahead commit(s) not on $default" >> "$summary"; kept=$((kept+1)); continue
+              fi
+            fi
+            if [ -n "$reason" ]; then
+              if [ "$DRY_RUN" = "true" ]; then echo "- would delete \`$name\` ($reason)" >> "$summary"
+              else gh api -X DELETE "repos/$REPO/git/refs/heads/$enc" && echo "- deleted \`$name\` ($reason)" >> "$summary"; fi
+              deleted=$((deleted+1))
+            else
+              echo "- keep \`$name\`: too new to judge" >> "$summary"
+            fi
+          done
+          echo "" >> "$summary"; echo "Deleted (or would delete): $deleted. Kept with unique work: $kept." >> "$summary"

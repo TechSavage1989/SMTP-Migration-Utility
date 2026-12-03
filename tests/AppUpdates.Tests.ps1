@@ -1,0 +1,174 @@
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
+<#
+    Update logic: versions, trusted URLs, release parsing, safe release notes,
+    check scheduling and download verification. No network is used.
+
+        Invoke-Pester -Path .\tests -Output Detailed
+#>
+
+BeforeAll {
+    $app = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\app'
+    . (Join-Path $app 'AppUpdates.ps1')
+
+    function New-Release {
+        param([string]$Tag = 'v1.2.0', [string]$Digest = ('sha256:' + ('ab' * 32)), [string]$Url, [long]$Size = 5000000, [switch]$Draft, [switch]$Prerelease, [switch]$NoExe, [switch]$WithSha)
+        if (-not $Url) { $Url = "https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/download/$Tag/SmtpMigrationUtility.exe" }
+        $assets = @()
+        if (-not $NoExe) { $assets += [pscustomobject]@{ name = 'SmtpMigrationUtility.exe'; browser_download_url = $Url; size = $Size; digest = $Digest } }
+        if ($WithSha) { $assets += [pscustomobject]@{ name = 'SmtpMigrationUtility.exe.sha256'; browser_download_url = "https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/download/$Tag/SmtpMigrationUtility.exe.sha256"; size = 90 } }
+        [pscustomobject]@{ tag_name = $Tag; draft = [bool]$Draft; prerelease = [bool]$Prerelease; body = "- One`n- Two"; html_url = "https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/$Tag"; published_at = '2026-12-01T00:00:00Z'; assets = $assets }
+    }
+}
+
+Describe 'Versions' {
+    It 'compares X.Y.Z numerically' {
+        Compare-AppVersion '1.10.0' '1.9.9' | Should -Be 1
+        Compare-AppVersion '1.0.0' '1.0.1' | Should -Be -1
+        Compare-AppVersion 'v2.0.0' '2.0.0' | Should -Be 0
+    }
+    It 'accepts only plain X.Y.Z' {
+        Test-AppVersionText '1.2.3' | Should -BeTrue
+        Test-AppVersionText '1.2' | Should -BeFalse
+        Test-AppVersionText '1.2.3-beta' | Should -BeFalse
+        Test-AppVersionText '01.2.3' | Should -BeFalse
+    }
+}
+
+Describe 'Trusted URLs' {
+    It 'allows this repository over HTTPS only' {
+        Test-AppTrustedUrl -Url 'https://api.github.com/repos/TechSavage1989/SMTP-Migration-Utility/releases/latest' -Kind Api | Should -BeTrue
+        Test-AppTrustedUrl -Url 'https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/download/v1.0.0/SmtpMigrationUtility.exe' -Kind Download | Should -BeTrue
+        Test-AppTrustedUrl -Url 'https://release-assets.githubusercontent.com/abc' -Kind Redirect | Should -BeTrue
+    }
+    It 'refuses other repositories, hosts, ports, plain HTTP and credentials (negative controls)' {
+        Test-AppTrustedUrl -Url 'http://github.com/TechSavage1989/SMTP-Migration-Utility/releases/download/v1/x' -Kind Download | Should -BeFalse
+        Test-AppTrustedUrl -Url 'https://github.com/someone/SMTP-Migration-Utility/releases/download/v1/x' -Kind Download | Should -BeFalse
+        Test-AppTrustedUrl -Url 'https://github.com.evil.example/TechSavage1989/SMTP-Migration-Utility/releases/download/v1/x' -Kind Download | Should -BeFalse
+        Test-AppTrustedUrl -Url 'https://github.com:8443/TechSavage1989/SMTP-Migration-Utility/releases/download/v1/x' -Kind Download | Should -BeFalse
+        Test-AppTrustedUrl -Url 'https://user:pw@github.com/TechSavage1989/SMTP-Migration-Utility/releases/download/v1/x' -Kind Download | Should -BeFalse
+        Test-AppTrustedUrl -Url 'https://objects.githubusercontent.com/x' -Kind Download | Should -BeFalse
+        Test-AppTrustedUrl -Url 'not a url' -Kind Api | Should -BeFalse
+    }
+}
+
+Describe 'Release parsing' {
+    It 'reads a normal release' {
+        $r = ConvertFrom-AppRelease (New-Release)
+        $r.Usable | Should -BeTrue
+        $r.Version | Should -Be '1.2.0'
+        $r.Sha256 | Should -Be ('ab' * 32)
+        $r.AssetSize | Should -Be 5000000
+    }
+    It 'accepts a checksum file when GitHub gives no digest' {
+        $r = ConvertFrom-AppRelease (New-Release -Digest '' -WithSha)
+        $r.Usable | Should -BeTrue
+        $r.ShaAssetUrl | Should -Match 'SmtpMigrationUtility.exe.sha256$'
+    }
+    It 'refuses drafts, previews, odd tags, missing files, foreign URLs and unverifiable releases' {
+        (ConvertFrom-AppRelease (New-Release -Draft)).Usable | Should -BeFalse
+        (ConvertFrom-AppRelease (New-Release -Prerelease)).Usable | Should -BeFalse
+        (ConvertFrom-AppRelease (New-Release -Tag 'latest')).Usable | Should -BeFalse
+        (ConvertFrom-AppRelease (New-Release -NoExe)).Usable | Should -BeFalse
+        (ConvertFrom-AppRelease (New-Release -Url 'https://example.com/SmtpMigrationUtility.exe')).Usable | Should -BeFalse
+        (ConvertFrom-AppRelease (New-Release -Digest '')).Usable | Should -BeFalse
+        (ConvertFrom-AppRelease (New-Release -Size 0)).Usable | Should -BeFalse
+    }
+    It 'reads checksum files' {
+        ConvertFrom-AppShaFile (('AB' * 32) + '  SmtpMigrationUtility.exe') | Should -Be ('ab' * 32)
+        ConvertFrom-AppShaFile ('ab' * 32) | Should -Be ('ab' * 32)
+        ConvertFrom-AppShaFile (('ab' * 32) + '  other.exe') | Should -Be ''
+        ConvertFrom-AppShaFile 'nonsense' | Should -Be ''
+    }
+}
+
+Describe 'Release notes' {
+    It 'keeps markup as plain text' {
+        $blocks = @(ConvertFrom-AppReleaseNotes "- <img src=x onerror=alert(1)> and <script>x</script>")
+        $blocks.Count | Should -Be 1
+        (@($blocks[0].Segments) | ForEach-Object { $_.Text }) -join '' | Should -Be '<img src=x onerror=alert(1)> and <script>x</script>'
+    }
+    It 'understands bullets, bold, code, links and headings' {
+        $blocks = @(ConvertFrom-AppReleaseNotes "## New things`n- **Bold** and ``code`` and [a link](https://example.com)")
+        $blocks[0].Kind | Should -Be 'Heading'
+        $blocks[0].Segments[0].Text | Should -Be 'NEW THINGS'
+        $segs = @($blocks[1].Segments)
+        ($segs | Where-Object Bold).Text | Should -Be 'Bold'
+        ($segs | Where-Object Code).Text | Should -Be 'code'
+        ($segs | ForEach-Object { $_.Text }) -join '' | Should -Be 'Bold and code and a link'
+    }
+    It 'shows up to four highlights and says when there is more' {
+        $h = Get-AppReleaseHighlights "- a`n- b`n- c`n- d`n- e"
+        @($h.Items).Count | Should -Be 4
+        $h.HasMore | Should -BeTrue
+        (Get-AppReleaseHighlights "- a`n- b").HasMore | Should -BeFalse
+    }
+}
+
+Describe 'When to check' {
+    BeforeEach {
+        $s = Get-AppDefaultSettings
+        $now = [datetime]'2026-12-03T12:00:00Z'
+        $now = $now.ToUniversalTime()
+    }
+    It 'checks at startup, then every five minutes, and on focus after two' {
+        Test-AppShouldCheck -Settings $s -Reason Startup -NowUtc $now | Should -BeTrue
+        $s.LastCheckUtc = $now.AddMinutes(-3).ToString('o')
+        Test-AppShouldCheck -Settings $s -Reason Timer -NowUtc $now | Should -BeFalse
+        Test-AppShouldCheck -Settings $s -Reason Focus -NowUtc $now | Should -BeTrue
+        $s.LastCheckUtc = $now.AddMinutes(-1).ToString('o')
+        Test-AppShouldCheck -Settings $s -Reason Focus -NowUtc $now | Should -BeFalse
+        $s.LastCheckUtc = $now.AddMinutes(-6).ToString('o')
+        Test-AppShouldCheck -Settings $s -Reason Timer -NowUtc $now | Should -BeTrue
+    }
+    It 'never runs two checks at once, offline, or during a back-off' {
+        Test-AppShouldCheck -Settings $s -Reason Manual -NowUtc $now -InFlight $true | Should -BeFalse
+        Test-AppShouldCheck -Settings $s -Reason Startup -NowUtc $now -Online $false | Should -BeFalse
+        $s.BackoffUntilUtc = $now.AddMinutes(10).ToString('o')
+        Test-AppShouldCheck -Settings $s -Reason Timer -NowUtc $now | Should -BeFalse
+    }
+    It 'respects the automatic-check setting but still allows a manual check with a cool-down' {
+        $s.AutoCheck = $false
+        Test-AppShouldCheck -Settings $s -Reason Startup -NowUtc $now | Should -BeFalse
+        Test-AppShouldCheck -Settings $s -Reason Manual -NowUtc $now | Should -BeTrue
+        $s.LastCheckUtc = $now.AddSeconds(-10).ToString('o')
+        Test-AppShouldCheck -Settings $s -Reason Manual -NowUtc $now | Should -BeFalse
+    }
+    It 'backs off using Retry-After, then the rate-limit reset, then 15 minutes' {
+        (Get-AppBackoffUntil -NowUtc $now -RetryAfter '120') | Should -Be $now.AddSeconds(120)
+        $reset = [long]($now.AddHours(1) - (New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc))).TotalSeconds
+        (Get-AppBackoffUntil -NowUtc $now -RateLimitReset ([string]$reset)) | Should -Be $now.AddHours(1)
+        (Get-AppBackoffUntil -NowUtc $now) | Should -Be $now.AddMinutes(15)
+    }
+}
+
+Describe 'Settings' {
+    It 'round-trips and survives a damaged file' {
+        $dir = Join-Path $TestDrive 'data'
+        $s = Get-AppDefaultSettings
+        $s.Theme = 'Dark'; $s.AutoCheck = $false; $s.Form = @{ OldDomainBox = 'old.example.com' }
+        Save-AppSettings -DataRoot $dir -Settings $s
+        $back = Get-AppSettings -DataRoot $dir
+        $back.Theme | Should -Be 'Dark'
+        $back.AutoCheck | Should -BeFalse
+        $back.Form.OldDomainBox | Should -Be 'old.example.com'
+        Set-Content -LiteralPath (Join-Path $dir 'settings.json') -Value '{ not json'
+        (Get-AppSettings -DataRoot $dir).Theme | Should -Be 'System'
+    }
+}
+
+Describe 'Download verification' {
+    It 'rejects a file whose hash does not match (negative control) and a non-executable' {
+        $f = Join-Path $TestDrive 'SmtpMigrationUtility-1.2.0.exe'
+        [IO.File]::WriteAllBytes($f, [byte[]](1..200))
+        $real = Get-AppFileSha256 $f
+        Test-AppStagedUpdate -Path $f -ExpectedSha256 ('00' * 32) -Version '1.2.0' | Should -Match 'SHA-256'
+        Test-AppStagedUpdate -Path $f -ExpectedSha256 $real -Version '1.2.0' | Should -Match '64-bit Windows program'
+        Test-AppStagedUpdate -Path $f -Version '1.2.0' | Should -Match 'no SHA-256'
+        Test-AppStagedUpdate -Path $f -ExpectedSha256 $real -ShaFileText (('cd' * 32) + '  SmtpMigrationUtility.exe') -Version '1.2.0' | Should -Match 'disagree'
+    }
+    It 'rejects a real Windows program that is not this app' {
+        $notepad = Join-Path $env:SystemRoot 'System32\notepad.exe'
+        $sha = Get-AppFileSha256 $notepad
+        Test-AppStagedUpdate -Path $notepad -ExpectedSha256 $sha -Version '1.2.0' | Should -Match 'not SMTP Migration Utility'
+    }
+}

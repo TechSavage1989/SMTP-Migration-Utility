@@ -1,0 +1,2875 @@
+#Requires -Version 3.0
+<#
+.SYNOPSIS
+    Windows GUI for the SMTP migration engine. Normally started by SmtpMigrationUtility.exe,
+    which passes -LauncherPath, -AppVersion and -DataRoot.
+
+.DESCRIPTION
+    Works on any domain-joined Windows computer (Windows Server 2012 / PowerShell 3.0 and later).
+    No RSAT needed. The Exchange Online part additionally needs PowerShell 5.1 + .NET 4.7.2;
+    the app checks and explains.
+
+    Same safeguards as the command line:
+      1. Preflight (read-only) shows exactly what would change and writes the backup + plan.
+      2. Apply is enabled only after a preflight, only while settings are unchanged,
+         and only after you type APPLY.
+      3. Rollback restores any run from its PreChange-Backup.json after a preview and ROLLBACK.
+#>
+[CmdletBinding()]
+param(
+    [switch]$DemoMode,
+    [string]$Server,
+    [string]$LauncherPath,
+    [string]$AppVersion = 'dev',
+    [string]$DataRoot,
+    # Testing and documentation: open, render, write a result file, close.
+    [string]$SmokeTest,
+    [string]$ScreenshotDir,
+    # Testing: show the update card in a given state with a sample release (no network).
+    [ValidateSet('', 'Available', 'Downloading', 'Ready', 'Error', 'UpToDate')][string]$UpdatePreview = ''
+)
+
+Set-StrictMode -Version 2.0
+$ErrorActionPreference = 'Stop'
+
+# WPF needs a single-threaded apartment. Relaunch if necessary.
+if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne [System.Threading.ApartmentState]::STA) {
+    $exe = (Get-Process -Id $PID).Path
+    $argList = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
+    if ($DemoMode) { $argList += '-DemoMode' }
+    foreach ($pair in @(@('-LauncherPath', $LauncherPath), @('-AppVersion', $AppVersion), @('-DataRoot', $DataRoot), @('-SmokeTest', $SmokeTest), @('-ScreenshotDir', $ScreenshotDir), @('-UpdatePreview', $UpdatePreview))) {
+        if ($pair[1]) { $argList += @($pair[0], "`"$($pair[1])`"") }
+    }
+    Start-Process -FilePath $exe -ArgumentList $argList | Out-Null
+    return
+}
+
+# Console window helper: the launcher's console is hidden once the window is up,
+# and shown again if something goes wrong, so errors are never invisible.
+try {
+    Add-Type -Namespace SmtpMigrationGui -Name Native -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow();
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr hWnd, int nCmdShow);
+'@ -ErrorAction Stop
+}
+catch { }
+
+function Set-ConsoleVisible([bool]$Visible) {
+    try {
+        $h = [SmtpMigrationGui.Native]::GetConsoleWindow()
+        if ($h -ne [IntPtr]::Zero) { [void][SmtpMigrationGui.Native]::ShowWindow($h, $(if ($Visible) { 5 } else { 0 })) }
+    }
+    catch { }
+}
+
+if (-not $DataRoot) { $DataRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'SmtpMigrationUtility' }
+try { if (-not (Test-Path -LiteralPath $DataRoot)) { New-Item -ItemType Directory -Path $DataRoot -Force | Out-Null } } catch { }
+$startupLog = Join-Path $DataRoot 'startup-error.log'
+
+try {
+
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
+
+# Files extracted from a downloaded zip are "blocked"; unblock ours so they load cleanly.
+try { Get-ChildItem -LiteralPath $PSScriptRoot -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue } catch { }
+
+Import-Module (Join-Path $PSScriptRoot 'SmtpMigration\SmtpMigration.psd1') -Force
+. (Join-Path $PSScriptRoot 'Samples\DemoDirectory.ps1')
+. (Join-Path $PSScriptRoot 'SelfTest\Invoke-SelfTest.ps1')
+. (Join-Path $PSScriptRoot 'AppUpdates.ps1')
+
+[xml]$xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SMTP Migration Utility" Width="1280" Height="860" MinWidth="760" MinHeight="560"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13"
+        Background="{DynamicResource B.Bg}" Foreground="{DynamicResource B.Text}"
+        TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
+  <Window.Resources>
+    <!-- Theme colors. The app replaces these at runtime for the dark theme (Set-AppTheme). -->
+    <SolidColorBrush x:Key="B.Bg" Color="#F3F5F9"/>
+    <SolidColorBrush x:Key="B.Surface" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="B.Surface2" Color="#EEF1F6"/>
+    <SolidColorBrush x:Key="B.Line" Color="#D9DEE7"/>
+    <SolidColorBrush x:Key="B.Text" Color="#1B2330"/>
+    <SolidColorBrush x:Key="B.Muted" Color="#5B6577"/>
+    <SolidColorBrush x:Key="B.Accent" Color="#2B5FD9"/>
+    <SolidColorBrush x:Key="B.AccentSoft" Color="#E4ECFC"/>
+    <SolidColorBrush x:Key="B.AccentText" Color="#1E4BB8"/>
+    <SolidColorBrush x:Key="B.OnAccent" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="B.Green" Color="#1E7F4F"/>
+    <SolidColorBrush x:Key="B.GreenSoft" Color="#E3F4EA"/>
+    <SolidColorBrush x:Key="B.Red" Color="#C2312B"/>
+    <SolidColorBrush x:Key="B.RedSoft" Color="#FCE6E5"/>
+    <SolidColorBrush x:Key="B.Amber" Color="#94600A"/>
+    <SolidColorBrush x:Key="B.AmberSoft" Color="#FFF3DC"/>
+    <SolidColorBrush x:Key="B.Input" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="B.Hover" Color="#E2E7F0"/>
+
+    <Style x:Key="Card" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource B.Surface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource B.Line}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="Padding" Value="16,14"/>
+      <Setter Property="Margin" Value="0,0,0,12"/>
+    </Style>
+    <Style x:Key="CardTitle" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Margin" Value="0,0,0,8"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="Step" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{DynamicResource B.AccentText}"/>
+      <Setter Property="Margin" Value="0,0,0,2"/>
+    </Style>
+    <Style x:Key="Hint" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource B.Muted}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="Label" TargetType="TextBlock">
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Margin" Value="0,0,8,0"/>
+    </Style>
+    <Style x:Key="Field" TargetType="StackPanel">
+      <Setter Property="Orientation" Value="Horizontal"/>
+      <Setter Property="Margin" Value="0,4,18,4"/>
+    </Style>
+
+    <Style TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="Background" Value="{DynamicResource B.Surface2}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource B.Line}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="14,6"/>
+      <Setter Property="Margin" Value="0,0,8,0"/>
+      <Setter Property="MinHeight" Value="32"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.Hover}"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderThickness" Value="2"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.45"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="{DynamicResource B.Accent}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource B.Accent}"/>
+      <Setter Property="Foreground" Value="{DynamicResource B.OnAccent}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="0.92"/></Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="Quiet" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource B.AccentText}"/>
+    </Style>
+
+    <Style TargetType="TextBox">
+      <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="Background" Value="{DynamicResource B.Input}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource B.Line}"/>
+      <Setter Property="CaretBrush" Value="{DynamicResource B.Text}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="6,5"/>
+      <Setter Property="MinHeight" Value="32"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7">
+              <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderThickness" Value="2"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.5"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style TargetType="ComboBoxItem">
+      <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="Padding" Value="10,6"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBoxItem">
+            <Border x:Name="Bd" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="5">
+              <ContentPresenter/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.AccentSoft}"/></Trigger>
+              <Trigger Property="IsSelected" Value="True"><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ComboBox">
+      <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="MinHeight" Value="32"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBox">
+            <Grid>
+              <ToggleButton x:Name="Toggle" Focusable="False" ClickMode="Press"
+                            IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Bd" Background="{DynamicResource B.Input}" BorderBrush="{DynamicResource B.Line}" BorderThickness="1" CornerRadius="7">
+                      <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Data="M 0 0 L 4 4 L 8 0" Stroke="{DynamicResource B.Muted}" StrokeThickness="1.6"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/></Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </ToggleButton.Template>
+              </ToggleButton>
+              <ContentPresenter IsHitTestVisible="False" Margin="10,5,28,5" VerticalAlignment="Center" HorizontalAlignment="Left"
+                                Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
+              <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+                <Border Background="{DynamicResource B.Surface}" BorderBrush="{DynamicResource B.Line}" BorderThickness="1" CornerRadius="8" Padding="4" Margin="0,4,0,0"
+                        MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="360">
+                  <ScrollViewer><ItemsPresenter/></ScrollViewer>
+                </Border>
+              </Popup>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="CheckBox"><Setter Property="Foreground" Value="{DynamicResource B.Text}"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0,4,16,4"/></Style>
+    <Style TargetType="RadioButton"><Setter Property="Foreground" Value="{DynamicResource B.Text}"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0,4,16,4"/></Style>
+    <Style TargetType="ProgressBar">
+      <Setter Property="Foreground" Value="{DynamicResource B.Accent}"/>
+      <Setter Property="Background" Value="{DynamicResource B.Line}"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Height" Value="8"/>
+    </Style>
+
+    <!-- Navigation: the TabControl's tabs are drawn as a side menu (top bar on narrow windows). -->
+    <Style TargetType="TabItem">
+      <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TabItem">
+            <Border x:Name="Bd" Background="Transparent" CornerRadius="8" Padding="14,9" Margin="0,0,0,4" Cursor="Hand">
+              <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.Hover}"/></Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.AccentSoft}"/>
+                <Setter Property="Foreground" Value="{DynamicResource B.AccentText}"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderThickness" Value="1"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="TabControl">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TabControl">
+            <DockPanel>
+              <Border x:Name="Strip" DockPanel.Dock="{TemplateBinding TabStripPlacement}" Background="{DynamicResource B.Surface}" BorderBrush="{DynamicResource B.Line}" BorderThickness="0,0,1,0" Padding="10,14">
+                <WrapPanel x:Name="HeaderPanel" IsItemsHost="True" Orientation="Vertical" Width="210"/>
+              </Border>
+              <ContentPresenter ContentSource="SelectedContent" Margin="20,16,20,0"/>
+            </DockPanel>
+            <ControlTemplate.Triggers>
+              <Trigger Property="TabStripPlacement" Value="Top">
+                <Setter TargetName="HeaderPanel" Property="Orientation" Value="Horizontal"/>
+                <Setter TargetName="HeaderPanel" Property="Width" Value="Auto"/>
+                <Setter TargetName="Strip" Property="BorderThickness" Value="0,0,0,1"/>
+                <Setter TargetName="Strip" Property="Padding" Value="12,8,12,4"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style TargetType="DataGrid">
+      <Setter Property="Background" Value="{DynamicResource B.Surface}"/>
+      <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="RowBackground" Value="{DynamicResource B.Surface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource B.Line}"/>
+      <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource B.Line}"/>
+      <Setter Property="VerticalGridLinesBrush" Value="{DynamicResource B.Line}"/>
+      <Setter Property="GridLinesVisibility" Value="Horizontal"/>
+      <Setter Property="HeadersVisibility" Value="Column"/>
+      <Setter Property="RowHeight" Value="30"/>
+      <Setter Property="IsReadOnly" Value="True"/>
+      <Setter Property="CanUserAddRows" Value="False"/>
+      <Setter Property="ClipboardCopyMode" Value="IncludeHeader"/>
+    </Style>
+    <Style TargetType="DataGridColumnHeader">
+      <Setter Property="Background" Value="{DynamicResource B.Surface2}"/>
+      <Setter Property="Foreground" Value="{DynamicResource B.Muted}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Padding" Value="8,7"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource B.Line}"/>
+      <Setter Property="BorderThickness" Value="0,0,1,1"/>
+    </Style>
+    <Style TargetType="DataGridCell">
+      <Setter Property="Padding" Value="6,0"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Style.Triggers>
+        <Trigger Property="IsSelected" Value="True">
+          <Setter Property="Background" Value="{DynamicResource B.Accent}"/>
+          <Setter Property="Foreground" Value="{DynamicResource B.OnAccent}"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="StatusRows" TargetType="DataGridRow">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Status}" Value="READY"><Setter Property="Background" Value="{DynamicResource B.GreenSoft}"/></DataTrigger>
+        <DataTrigger Binding="{Binding Status}" Value="SKIP"><Setter Property="Background" Value="{DynamicResource B.AmberSoft}"/></DataTrigger>
+        <DataTrigger Binding="{Binding Status}" Value="EXCLUDED"><Setter Property="Background" Value="{DynamicResource B.Surface2}"/></DataTrigger>
+        <DataTrigger Binding="{Binding Status}" Value="ERROR"><Setter Property="Background" Value="{DynamicResource B.RedSoft}"/></DataTrigger>
+        <DataTrigger Binding="{Binding Status}" Value="RESTORE"><Setter Property="Background" Value="{DynamicResource B.AccentSoft}"/></DataTrigger>
+        <DataTrigger Binding="{Binding Status}" Value="BLOCKED"><Setter Property="Background" Value="{DynamicResource B.RedSoft}"/></DataTrigger>
+        <DataTrigger Binding="{Binding Status}" Value="NOT FOUND"><Setter Property="Background" Value="{DynamicResource B.RedSoft}"/></DataTrigger>
+        <DataTrigger Binding="{Binding Status}" Value="WARN"><Setter Property="Background" Value="{DynamicResource B.AmberSoft}"/></DataTrigger>
+        <DataTrigger Binding="{Binding Status}" Value="OK"><Setter Property="Background" Value="{DynamicResource B.GreenSoft}"/></DataTrigger>
+        <DataTrigger Binding="{Binding Result}" Value="SUCCESS"><Setter Property="Background" Value="{DynamicResource B.GreenSoft}"/></DataTrigger>
+        <DataTrigger Binding="{Binding Result}" Value="RESTORED"><Setter Property="Background" Value="{DynamicResource B.GreenSoft}"/></DataTrigger>
+        <DataTrigger Binding="{Binding Result}" Value="PASS"><Setter Property="Background" Value="{DynamicResource B.GreenSoft}"/></DataTrigger>
+        <DataTrigger Binding="{Binding Result}" Value="FAILED"><Setter Property="Background" Value="{DynamicResource B.RedSoft}"/></DataTrigger>
+        <DataTrigger Binding="{Binding Result}" Value="FAIL"><Setter Property="Background" Value="{DynamicResource B.RedSoft}"/></DataTrigger>
+      </Style.Triggers>
+    </Style>
+  </Window.Resources>
+
+  <Grid x:Name="RootGrid">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <!-- Header -->
+    <Border Grid.Row="0" Background="{DynamicResource B.Surface}" BorderBrush="{DynamicResource B.Line}" BorderThickness="0,0,0,1" Padding="20,12">
+      <DockPanel LastChildFill="True">
+        <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right">
+          <CheckBox x:Name="DemoModeBox" Content="Demo mode" ToolTip="Practise with built-in sample accounts. Nothing real is read or changed."/>
+          <Button x:Name="SelfTestButton" Content="Run self-test"/>
+          <Button x:Name="GuideButton" Content="Help" Margin="0"/>
+        </WrapPanel>
+        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="SMTP Migration Utility" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            <Border Background="{DynamicResource B.Surface2}" CornerRadius="9" Padding="8,1" Margin="10,2,0,0" VerticalAlignment="Center">
+              <TextBlock x:Name="AppVersionText" FontSize="11" Foreground="{DynamicResource B.Muted}" Text="dev"/>
+            </Border>
+          </StackPanel>
+          <TextBlock x:Name="HeaderConnText" Style="{StaticResource Hint}" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+    <Border x:Name="DemoBanner" Grid.Row="1" Background="{DynamicResource B.AmberSoft}" Padding="20,7" Visibility="Collapsed">
+      <TextBlock FontWeight="SemiBold" Foreground="{DynamicResource B.Amber}" TextWrapping="Wrap"
+                 Text="Demo mode: built-in sample accounts. Active Directory, Exchange and Microsoft 365 are not touched."/>
+    </Border>
+
+    <TabControl x:Name="Tabs" Grid.Row="2" TabStripPlacement="Left" Background="Transparent" BorderThickness="0">
+      <!-- ================================================================ CONNECT -->
+      <TabItem Header="1  Connect">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="0,0,0,16">
+            <TextBlock Text="Connect" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,14" Text="Connect to where the accounts live. Nothing is changed by connecting. Most organisations only need Active Directory; Exchange Online is for cloud-only mailboxes and groups."/>
+            <Grid x:Name="ConnectGrid">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <Border x:Name="AdCard" Style="{StaticResource Card}" Grid.Column="0" Grid.Row="0">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource CardTitle}" Text="Active Directory (on-premises, synced accounts)"/>
+                  <WrapPanel>
+                    <StackPanel Style="{StaticResource Field}">
+                      <TextBlock Style="{StaticResource Label}" Text="Domain controller"/>
+                      <TextBox x:Name="ServerBox" MinWidth="200" ToolTip="Leave blank to find one automatically. Every read and write uses this one DC."/>
+                    </StackPanel>
+                    <CheckBox x:Name="AltCredBox" Content="Use other credentials"/>
+                  </WrapPanel>
+                  <WrapPanel Margin="0,6,0,0">
+                    <Button x:Name="ConnectAdButton" Content="Connect" Style="{StaticResource Primary}"/>
+                  </WrapPanel>
+                  <TextBlock x:Name="AdStatus" Text="Not connected." Style="{StaticResource Hint}" Margin="0,8,0,0"/>
+                </StackPanel>
+              </Border>
+              <Border Grid.Column="1" Width="12" x:Name="ConnectGap"/>
+              <Border x:Name="CloudCard" Style="{StaticResource Card}" Grid.Column="2" Grid.Row="0">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource CardTitle}" Text="Exchange Online (optional)"/>
+                  <WrapPanel>
+                    <StackPanel Style="{StaticResource Field}">
+                      <TextBlock Style="{StaticResource Label}" Text="Cloud"/>
+                      <ComboBox x:Name="CloudEnvBox" MinWidth="160" SelectedIndex="0" ToolTip="Use 'Commercial / GCC' unless your tenant is GCC High or DoD.">
+                        <ComboBoxItem Content="Commercial / GCC" Tag="O365Default"/>
+                        <ComboBoxItem Content="GCC High" Tag="O365USGovGCCHigh"/>
+                        <ComboBoxItem Content="DoD" Tag="O365USGovDoD"/>
+                      </ComboBox>
+                    </StackPanel>
+                    <StackPanel Style="{StaticResource Field}">
+                      <TextBlock Style="{StaticResource Label}" Text="Admin sign-in"/>
+                      <TextBox x:Name="CloudAdminBox" MinWidth="200" ToolTip="Optional: admin sign-in name, e.g. admin@yourtenant.onmicrosoft.com"/>
+                    </StackPanel>
+                  </WrapPanel>
+                  <WrapPanel Margin="0,6,0,0">
+                    <Button x:Name="ConnectCloudButton" Content="Connect" Style="{StaticResource Primary}"/>
+                    <Button x:Name="CloudCheckButton" Content="Check this PC"/>
+                    <Button x:Name="CloudInstallButton" Content="Install module"/>
+                  </WrapPanel>
+                  <TextBlock x:Name="CloudStatus" Text="Not connected (optional)." Style="{StaticResource Hint}" Margin="0,8,0,0"/>
+                </StackPanel>
+              </Border>
+            </Grid>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Style="{StaticResource CardTitle}" Text="Domains found"/>
+                <TextBlock x:Name="DomainInfoText" Style="{StaticResource Hint}" Text="Connect to Active Directory to see the domain, its sign-in suffixes and the email domains your accounts use."/>
+                <WrapPanel Margin="0,8,0,0">
+                  <Button x:Name="RefreshDomainsButton" Content="Refresh" IsEnabled="False"/>
+                  <Button x:Name="GoMigrateButton" Content="Next: choose what to change" Style="{StaticResource Primary}"/>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- ================================================================ MIGRATE -->
+      <TabItem Header="2  Migrate">
+        <Grid x:Name="MigrateGrid">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*" MinHeight="160"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+
+          <ScrollViewer x:Name="StepsScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="420">
+            <Grid x:Name="StepsGrid">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <Border x:Name="Step2Card" Style="{StaticResource Card}" Grid.Column="0" Grid.Row="0">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Step}" Text="STEP 2"/>
+                  <TextBlock Style="{StaticResource CardTitle}" Text="What to change"/>
+                  <WrapPanel>
+                    <TextBlock Style="{StaticResource Label}" Text="Accounts in"/>
+                    <RadioButton GroupName="Target" x:Name="TargetAdRadio" Content="Active Directory (synced)" IsChecked="True"/>
+                    <RadioButton GroupName="Target" x:Name="TargetCloudRadio" Content="Exchange Online (cloud-only)"/>
+                  </WrapPanel>
+                  <WrapPanel>
+                    <StackPanel Style="{StaticResource Field}">
+                      <TextBlock Style="{StaticResource Label}" Text="Old domain"/>
+                      <TextBox x:Name="OldDomainBox" MinWidth="190"/>
+                      <ComboBox x:Name="OldDomainPick" Width="34" Margin="4,0,0,0" ToolTip="Domains found in your directory" IsEnabled="False"/>
+                    </StackPanel>
+                    <StackPanel Style="{StaticResource Field}">
+                      <TextBlock Style="{StaticResource Label}" Text="New domain"/>
+                      <TextBox x:Name="NewDomainBox" MinWidth="190"/>
+                      <ComboBox x:Name="NewDomainPick" Width="34" Margin="4,0,0,0" ToolTip="Sign-in suffixes and accepted domains found" IsEnabled="False"/>
+                    </StackPanel>
+                  </WrapPanel>
+                  <Border x:Name="UpnSuffixNote" Background="{DynamicResource B.AmberSoft}" CornerRadius="7" Padding="10,6" Margin="0,2,0,6" Visibility="Collapsed">
+                    <DockPanel>
+                      <Button x:Name="AddUpnSuffixButton" DockPanel.Dock="Right" Content="Add sign-in suffix..." Margin="8,0,0,0"/>
+                      <TextBlock x:Name="UpnSuffixText" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource B.Amber}"/>
+                    </DockPanel>
+                  </Border>
+                  <WrapPanel>
+                    <TextBlock Style="{StaticResource Label}" Text="Change"/>
+                    <RadioButton GroupName="Change" x:Name="ChangeSmtpRadio" Content="Email addresses" IsChecked="True"/>
+                    <RadioButton GroupName="Change" x:Name="ChangeUpnRadio" Content="Sign-in names only (UPN suffix)" ToolTip="Changes only the part after @ in people's sign-in names. Email addresses are not touched."/>
+                    <RadioButton GroupName="Change" x:Name="ChangeRoutingRadio" Content="Hybrid mail routing" ToolTip="Hybrid Exchange only: routing addresses and targetAddress for accounts whose mailbox is (or is not) in Microsoft 365."/>
+                  </WrapPanel>
+                  <WrapPanel>
+                    <ComboBox x:Name="NewLocalPartBox" MinWidth="280" Margin="0,4,12,4" SelectedIndex="0" ToolTip="What goes before the @ in the new address.">
+                      <ComboBoxItem Content="New address keeps the current name (jane.doe@)" Tag="Current"/>
+                      <ComboBoxItem Content="New address uses the logon name (jdoe@)" Tag="Username"/>
+                    </ComboBox>
+                    <CheckBox x:Name="UpdateUpnBox" Content="Also change sign-in names (UPN)" ToolTip="Off by default. Changes how people sign in; leave off unless it was agreed."/>
+                    <ComboBox x:Name="UpnModeBox" MinWidth="300" Margin="0,4,0,4" IsEnabled="False" SelectedIndex="0">
+                      <ComboBoxItem Content="Keep the current name, change only the domain" Tag="KeepUpnPrefix"/>
+                      <ComboBoxItem Content="Make the sign-in name match the new email address" Tag="SmtpPrefix"/>
+                    </ComboBox>
+                  </WrapPanel>
+                  <WrapPanel x:Name="RoutingPanel" Visibility="Collapsed">
+                    <ComboBox x:Name="RoutingActionBox" MinWidth="300" MaxWidth="560" Margin="0,4,12,4" SelectedIndex="0">
+                      <ComboBoxItem Content="Add the Microsoft 365 routing address (alias@tenant.mail.onmicrosoft.com)" Tag="RoutingAddress"/>
+                      <ComboBoxItem Content="Point mail to Microsoft 365 (set targetAddress) for accounts with no on-prem mailbox" Tag="TargetAddress"/>
+                      <ComboBoxItem Content="Repair: remove a wrong Microsoft 365 targetAddress from on-prem mailboxes" Tag="ClearTargetAddress"/>
+                    </ComboBox>
+                    <StackPanel Style="{StaticResource Field}">
+                      <TextBlock Style="{StaticResource Label}" Text="Routing domain"/>
+                      <TextBox x:Name="RoutingDomainBox" MinWidth="240" ToolTip="Your tenant's routing domain, for example contoso.mail.onmicrosoft.com (Exchange admin center, Accepted domains)."/>
+                    </StackPanel>
+                  </WrapPanel>
+                  <DockPanel Margin="0,4,0,0">
+                    <TextBlock Style="{StaticResource Label}" Text="Save reports to" DockPanel.Dock="Left"/>
+                    <Button x:Name="BrowseOutputButton" Content="Browse..." DockPanel.Dock="Right" Margin="8,0,0,0"/>
+                    <TextBox x:Name="OutputBox"/>
+                  </DockPanel>
+                </StackPanel>
+              </Border>
+              <Border Grid.Column="1" Width="12" x:Name="StepsGap"/>
+              <Border x:Name="Step3Card" Style="{StaticResource Card}" Grid.Column="2" Grid.Row="0">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Step}" Text="STEP 3"/>
+                  <TextBlock Style="{StaticResource CardTitle}" Text="Which accounts"/>
+                  <WrapPanel>
+                    <RadioButton GroupName="Source" x:Name="UseCsvRadio" Content="From a CSV list" IsChecked="True"/>
+                    <RadioButton GroupName="Source" x:Name="UseListRadio" Content="Type or paste names"/>
+                  </WrapPanel>
+                  <StackPanel x:Name="CsvPanel" Margin="0,4,0,0">
+                    <DockPanel>
+                      <Button x:Name="SampleCsvButton" DockPanel.Dock="Right" Content="Save sample CSV..." Margin="8,0,0,0" ToolTip="Saves a ready-to-fill CSV with every supported column and example rows."/>
+                      <Button x:Name="BrowseCsvButton" DockPanel.Dock="Right" Content="Browse..." Margin="8,0,0,0"/>
+                      <TextBox x:Name="CsvBox"/>
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" FontSize="12"
+                               Text="Columns (any one is enough): Username, LogonName, SamAccountName, GroupName, EmailAddress. Optional: Migrate (Yes/No) to leave rows out; NewEmailAddress to give someone a specific new address. Not sure? Save the sample CSV and fill it in."/>
+                  </StackPanel>
+                  <TextBox x:Name="IdentityListBox" Visibility="Collapsed" AcceptsReturn="True" Height="110" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0"
+                           ToolTip="One per line: logon name, display name, group name or email address. Lines starting with # are ignored."/>
+                  <TextBlock Text="Or find everyone on the old domain, optionally only in one OU or group:" Style="{StaticResource Hint}" Margin="0,12,0,4"/>
+                  <DockPanel Margin="0,2,0,2">
+                    <TextBlock Style="{StaticResource Label}" Text="Only in OU" Width="92" DockPanel.Dock="Left"/>
+                    <Button x:Name="PickOuButton" DockPanel.Dock="Right" Content="Browse OUs..." Margin="8,0,0,0"/>
+                    <TextBox x:Name="LimitOuBox" ToolTip="Optional. Pick from the tree with Browse OUs, or type a distinguished name, e.g. OU=Staff,DC=corp,DC=example (sub-OUs included)."/>
+                  </DockPanel>
+                  <DockPanel Margin="0,2,0,2">
+                    <TextBlock Style="{StaticResource Label}" Text="Only in group" Width="92" DockPanel.Dock="Left"/>
+                    <Button x:Name="PickGroupButton" DockPanel.Dock="Right" Content="Search groups..." Margin="8,0,0,0"/>
+                    <TextBox x:Name="LimitGroupBox" ToolTip="Optional. Search with Search groups, or type a group name; members of nested groups are included."/>
+                  </DockPanel>
+                  <WrapPanel Margin="0,8,0,0">
+                    <Button x:Name="FindAllButton" Content="Find all on the old domain" ToolTip="Lists every account on the old domain (optionally only in one OU or group) so you can review it."/>
+                  </WrapPanel>
+                </StackPanel>
+              </Border>
+            </Grid>
+          </ScrollViewer>
+
+          <WrapPanel Grid.Row="1" Margin="0,0,0,8" VerticalAlignment="Center">
+            <Button x:Name="PreflightButton" Content="Step 4: Check (no changes)" Style="{StaticResource Primary}"/>
+            <TextBlock Style="{StaticResource Label}" Text="Show" Margin="8,0,6,0"/>
+            <ComboBox x:Name="FilterBox" Width="120" SelectedIndex="0" Margin="0,0,12,0">
+              <ComboBoxItem Content="All"/><ComboBoxItem Content="READY"/><ComboBoxItem Content="SKIP"/><ComboBoxItem Content="EXCLUDED"/><ComboBoxItem Content="ERROR"/>
+            </ComboBox>
+            <TextBlock x:Name="SummaryText" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          </WrapPanel>
+
+          <DataGrid x:Name="PlanGrid" Grid.Row="2" AutoGenerateColumns="False" RowStyle="{StaticResource StatusRows}" SelectionMode="Extended">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="80"/>
+              <DataGridTextColumn Header="Input" Binding="{Binding InputIdentifier}" Width="130"/>
+              <DataGridTextColumn Header="Type" Binding="{Binding ObjectType}" Width="55"/>
+              <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="140"/>
+              <DataGridTextColumn Header="Current address" Binding="{Binding CurrentPrimarySMTP}" Width="200"/>
+              <DataGridTextColumn Header="New address" Binding="{Binding ProposedPrimarySMTP}" Width="200"/>
+              <DataGridTextColumn Header="Extra new aliases" Binding="{Binding NewAliases}" Width="150"/>
+              <DataGridTextColumn Header="New sign-in" Binding="{Binding ProposedUPN}" Width="170"/>
+              <DataGridTextColumn Header="targetAddress now" Binding="{Binding CurrentTargetAddress}" Width="170" Visibility="Collapsed"/>
+              <DataGridTextColumn Header="New targetAddress" Binding="{Binding ProposedTargetAddress}" Width="170" Visibility="Collapsed"/>
+              <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="*" MinWidth="200"/>
+            </DataGrid.Columns>
+          </DataGrid>
+
+          <WrapPanel Grid.Row="3" Margin="0,8,0,0">
+            <TextBlock Style="{StaticResource Label}" Text="Pilot and batches" FontWeight="SemiBold"/>
+            <Button x:Name="ExcludeButton" Content="Leave out selected" Margin="0,0,8,6"/>
+            <Button x:Name="IncludeButton" Content="Put back selected" Margin="0,0,8,6"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,8,6">
+              <TextBlock Style="{StaticResource Label}" Text="Only the first"/>
+              <TextBox x:Name="FirstNBox" Width="56" Text="5"/>
+              <Button x:Name="FirstNButton" Content="Keep" Margin="6,0,0,0"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,8,6">
+              <TextBlock Style="{StaticResource Label}" Text="Files of"/>
+              <TextBox x:Name="BatchSizeBox" Width="56" Text="100"/>
+              <Button x:Name="BatchButton" Content="Save batches" Margin="6,0,0,0"/>
+            </StackPanel>
+            <Button x:Name="NoticeButton" Content="Save user notice" Margin="0,0,8,6"/>
+            <Button x:Name="OpenFolderButton" Content="Open reports folder" Margin="0,0,8,6"/>
+          </WrapPanel>
+
+          <Border Grid.Row="4" Style="{StaticResource Card}" Margin="0,4,0,12">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Step}" Text="STEP 5"/>
+              <TextBlock Style="{StaticResource CardTitle}" Text="Apply, then sync"/>
+              <WrapPanel>
+                <StackPanel Style="{StaticResource Field}">
+                  <TextBlock Style="{StaticResource Label}" Text="Type APPLY to confirm"/>
+                  <TextBox x:Name="ApplyConfirmBox" Width="110" IsEnabled="False"/>
+                </StackPanel>
+                <Button x:Name="ApplyButton" Content="Apply changes" Style="{StaticResource Primary}" IsEnabled="False" Margin="0,4,12,4"/>
+                <TextBlock x:Name="ApplyHint" Style="{StaticResource Hint}" Text="Run the check first."/>
+              </WrapPanel>
+              <WrapPanel Margin="0,4,0,0">
+                <StackPanel Style="{StaticResource Field}">
+                  <TextBlock Style="{StaticResource Label}" Text="Entra Connect sync server"/>
+                  <TextBox x:Name="SyncServerBox" MinWidth="200" ToolTip="The server running Microsoft Entra Connect (Azure AD Connect). Leave blank if it is this computer."/>
+                </StackPanel>
+                <Button x:Name="SyncButton" Content="Run delta sync now" Margin="0,4,12,4"/>
+                <TextBlock Style="{StaticResource Hint}" Text="Optional. Otherwise the next automatic sync (usually within 30 minutes) picks up the changes."/>
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+        </Grid>
+      </TabItem>
+
+      <!-- ================================================================ REPORTS AND TOOLS -->
+      <TabItem Header="Reports and tools">
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="160"/></Grid.RowDefinitions>
+          <ScrollViewer x:Name="ToolsScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="440">
+            <StackPanel>
+              <Border Style="{StaticResource Card}">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource CardTitle}" Text="Exchange server (on-premises, only for Exchange server reports and tools)"/>
+                  <WrapPanel>
+                    <StackPanel Style="{StaticResource Field}">
+                      <TextBlock Style="{StaticResource Label}" Text="Server"/>
+                      <TextBox x:Name="ExchServerBox" MinWidth="240" ToolTip="Full name of an Exchange 2013-2019 / SE server, e.g. exch01.corp.example. Uses 'Use other credentials' from the Connect page if ticked."/>
+                    </StackPanel>
+                    <Button x:Name="ExchConnectButton" Content="Connect" Margin="0,4,12,4"/>
+                    <TextBlock x:Name="ExchStatus" Text="Not connected (optional)." Style="{StaticResource Hint}"/>
+                  </WrapPanel>
+                </StackPanel>
+              </Border>
+              <Border Style="{StaticResource Card}">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource CardTitle}" Text="Reports (read-only, saved as CSV)"/>
+                  <WrapPanel>
+                    <ComboBox x:Name="ReportBox" MinWidth="320" MaxWidth="520" SelectedIndex="0" Margin="0,4,12,4">
+                      <ComboBoxItem Content="Active Directory: every mail-enabled account (addresses, UPN, routing)" Tag="AdMailAccounts"/>
+                      <ComboBoxItem Content="Active Directory: members of mail-enabled groups" Tag="AdGroupMembers"/>
+                      <ComboBoxItem Content="Active Directory: find logon names from people's names (list below)" Tag="NameLookup"/>
+                      <ComboBoxItem Content="Mailboxes (type, forwarding, holds, size)" Tag="Mailboxes"/>
+                      <ComboBoxItem Content="Groups and their members" Tag="Groups"/>
+                      <ComboBoxItem Content="Mailbox permissions (Full Access, Send As, Send on Behalf)" Tag="Delegations"/>
+                      <ComboBoxItem Content="Environment inventory and readiness checks" Tag="Environment"/>
+                      <ComboBoxItem Content="Microsoft 365: synced from AD or cloud-only (list below, blank = all)" Tag="SyncStatus"/>
+                      <ComboBoxItem Content="Microsoft 365: migration batches and mailbox moves" Tag="MailboxMoves"/>
+                    </ComboBox>
+                    <StackPanel Style="{StaticResource Field}">
+                      <TextBlock Style="{StaticResource Label}" Text="from"/>
+                      <ComboBox x:Name="ReportSourceBox" Width="150" SelectedIndex="0">
+                        <ComboBoxItem Content="Exchange Online" Tag="EXO"/>
+                        <ComboBoxItem Content="Exchange server" Tag="OnPrem"/>
+                      </ComboBox>
+                    </StackPanel>
+                    <CheckBox x:Name="IncludeStatsBox" Content="Include size and last logon (slower)"/>
+                    <Button x:Name="RunReportButton" Content="Run report" Style="{StaticResource Primary}" Margin="0,4,8,4"/>
+                    <Button x:Name="OpenReportButton" Content="Open report folder" IsEnabled="False" Margin="0,4,8,4"/>
+                  </WrapPanel>
+                  <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0" FontSize="12" Text="Uses the old and new domains (and the OU limit) from the Migrate page when they are filled in. 'from' applies to the Exchange reports."/>
+                </StackPanel>
+              </Border>
+              <Border Style="{StaticResource Card}">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource CardTitle}" Text="Mailbox tools"/>
+                  <WrapPanel>
+                    <TextBlock Style="{StaticResource Label}" Text="Convert the mailboxes listed below to"/>
+                    <ComboBox x:Name="MbxTargetBox" Width="110" SelectedIndex="0" Margin="0,4,8,4">
+                      <ComboBoxItem Content="Shared" Tag="Shared"/>
+                      <ComboBoxItem Content="Regular" Tag="Regular"/>
+                    </ComboBox>
+                    <TextBlock Style="{StaticResource Label}" Text="in"/>
+                    <ComboBox x:Name="MbxSourceBox" Width="150" SelectedIndex="0" Margin="0,4,8,4" ToolTip="Synced (hybrid) mailboxes must be converted on the Exchange server.">
+                      <ComboBoxItem Content="Exchange Online" Tag="EXO"/>
+                      <ComboBoxItem Content="Exchange server" Tag="OnPrem"/>
+                    </ComboBox>
+                    <Button x:Name="MbxPreviewButton" Content="Preview" Margin="0,4,12,4"/>
+                    <StackPanel Style="{StaticResource Field}">
+                      <TextBlock Style="{StaticResource Label}" Text="Type APPLY"/>
+                      <TextBox x:Name="MbxConfirmBox" Width="90" IsEnabled="False"/>
+                    </StackPanel>
+                    <Button x:Name="MbxApplyButton" Content="Convert" Style="{StaticResource Primary}" Margin="0,4,8,4" IsEnabled="False"/>
+                  </WrapPanel>
+                  <WrapPanel Margin="0,6,0,0">
+                    <TextBlock Style="{StaticResource Label}" Text="Microsoft 365 mailbox moves stuck in 'NeedsApproval'"/>
+                    <Button x:Name="MovesPreviewButton" Content="Show them" Margin="0,4,12,4"/>
+                    <StackPanel Style="{StaticResource Field}">
+                      <TextBlock Style="{StaticResource Label}" Text="Type APPROVE"/>
+                      <TextBox x:Name="ApproveConfirmBox" Width="90" IsEnabled="False"/>
+                    </StackPanel>
+                    <Button x:Name="ApproveButton" Content="Approve skipped items" Margin="0,4,8,4" IsEnabled="False"/>
+                  </WrapPanel>
+                  <TextBlock Style="{StaticResource Hint}" FontSize="12" Text="Approving accepts that the skipped (bad or missing) items are not copied. It cannot be undone."/>
+                  <TextBlock Text="List for name lookup, sync status and mailbox conversion (names, logon names or email addresses, one per line):" Margin="0,10,0,4"/>
+                  <TextBox x:Name="ToolsListBox" AcceptsReturn="True" Height="70" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto"/>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+          <TextBlock x:Name="ToolsSummaryText" Grid.Row="1" Margin="0,0,0,6" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <DataGrid x:Name="ToolsGrid" Grid.Row="2" AutoGenerateColumns="True" RowStyle="{StaticResource StatusRows}" Margin="0,0,0,12"/>
+        </Grid>
+      </TabItem>
+
+      <!-- ================================================================ ROLLBACK -->
+      <TabItem Header="Undo a run">
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <StackPanel Grid.Row="0" Margin="0,0,0,10">
+            <TextBlock Text="Undo a run" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Style="{StaticResource Hint}"
+                       Text="Puts addresses, mail, sign-in names, targetAddress, mailbox types or an added sign-in suffix back exactly as they were, using that run's PreChange-Backup.json. Preview first; nothing changes until you type ROLLBACK. Connect to the same place(s) first."/>
+          </StackPanel>
+          <DockPanel Grid.Row="1" Margin="0,0,0,10">
+            <TextBlock Style="{StaticResource Label}" Text="Backup file" DockPanel.Dock="Left"/>
+            <Button x:Name="RollbackPreviewButton" DockPanel.Dock="Right" Content="Preview" Style="{StaticResource Primary}" Margin="8,0,0,0"/>
+            <Button x:Name="BrowseBackupButton" DockPanel.Dock="Right" Content="Browse..." Margin="8,0,0,0"/>
+            <TextBox x:Name="BackupBox"/>
+          </DockPanel>
+          <DataGrid x:Name="RollbackGrid" Grid.Row="2" AutoGenerateColumns="False" RowStyle="{StaticResource StatusRows}">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="90"/>
+              <DataGridTextColumn Header="Where" Binding="{Binding Directory}" Width="60"/>
+              <DataGridTextColumn Header="Type" Binding="{Binding ObjectType}" Width="70"/>
+              <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="150"/>
+              <DataGridTextColumn Header="Current address" Binding="{Binding CurrentPrimarySMTP}" Width="200"/>
+              <DataGridTextColumn Header="Restore address" Binding="{Binding RestorePrimarySMTP}" Width="200"/>
+              <DataGridTextColumn Header="Will remove" Binding="{Binding AddressesToRemove}" Width="200"/>
+              <DataGridTextColumn Header="Note" Binding="{Binding Note}" Width="*" MinWidth="200"/>
+            </DataGrid.Columns>
+          </DataGrid>
+          <WrapPanel Grid.Row="3" Margin="0,10,0,12">
+            <StackPanel Style="{StaticResource Field}">
+              <TextBlock Style="{StaticResource Label}" Text="Type ROLLBACK to confirm"/>
+              <TextBox x:Name="RollbackConfirmBox" Width="120" IsEnabled="False"/>
+            </StackPanel>
+            <Button x:Name="RollbackButton" Content="Undo changes" Style="{StaticResource Primary}" Margin="0,4,12,4" IsEnabled="False"/>
+            <TextBlock x:Name="RollbackHint" Style="{StaticResource Hint}" Text="Preview a backup first."/>
+          </WrapPanel>
+        </Grid>
+      </TabItem>
+
+      <!-- ================================================================ SETTINGS -->
+      <TabItem Header="Settings" x:Name="SettingsTab">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="0,0,0,16" MaxWidth="880" HorizontalAlignment="Left">
+            <TextBlock Text="Settings" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14"/>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Style="{StaticResource CardTitle}" Text="Appearance"/>
+                <WrapPanel>
+                  <TextBlock Style="{StaticResource Label}" Text="Theme"/>
+                  <ComboBox x:Name="ThemeBox" Width="200" SelectedIndex="0">
+                    <ComboBoxItem Content="Match Windows" Tag="System"/>
+                    <ComboBoxItem Content="Light" Tag="Light"/>
+                    <ComboBoxItem Content="Dark" Tag="Dark"/>
+                  </ComboBox>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                  <Button x:Name="CheckUpdatesButton" DockPanel.Dock="Right" Content="Check for updates" Margin="0"/>
+                  <TextBlock Style="{StaticResource CardTitle}" Text="App updates" Margin="0" VerticalAlignment="Center"/>
+                </DockPanel>
+                <ContentControl x:Name="SettingsUpdateHost" Focusable="False"/>
+                <CheckBox x:Name="AutoCheckBox" Content="Check for updates automatically" IsChecked="True" Margin="0,10,0,4"/>
+                <Expander x:Name="UpdateInfoExpander" Header="Update information" Foreground="{DynamicResource B.Text}" Margin="0,4,0,0">
+                  <StackPanel Margin="20,6,0,0">
+                    <TextBlock x:Name="UpdateInfoText" Style="{StaticResource Hint}"/>
+                    <Button x:Name="ReleaseHistoryButton" Content="Release history" Style="{StaticResource Quiet}" HorizontalAlignment="Left" Margin="-12,6,0,0"/>
+                  </StackPanel>
+                </Expander>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Style="{StaticResource CardTitle}" Text="Data and files"/>
+                <TextBlock x:Name="DataFolderText" Style="{StaticResource Hint}" Margin="0,0,0,8"/>
+                <WrapPanel>
+                  <Button x:Name="OpenDataFolderButton" Content="Open app data folder"/>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+
+    <!-- Status bar and activity log -->
+    <Border Grid.Row="3" Background="{DynamicResource B.Surface}" BorderBrush="{DynamicResource B.Line}" BorderThickness="0,1,0,0" Padding="20,8">
+      <StackPanel>
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <TextBlock x:Name="StatusText" Grid.Column="0" Text="Ready." VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+          <ProgressBar x:Name="Progress" Grid.Column="1" Width="220" Minimum="0" Maximum="100" Margin="12,0" VerticalAlignment="Center"/>
+          <Button x:Name="LogToggle" Grid.Column="2" Content="Show activity log" Margin="0" MinHeight="28" Padding="10,3"/>
+        </Grid>
+        <TextBox x:Name="LogBox" IsReadOnly="True" FontFamily="Consolas" FontSize="12" Height="140" Margin="0,8,0,0" Visibility="Collapsed"
+                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap" VerticalContentAlignment="Top"/>
+      </StackPanel>
+    </Border>
+
+    <!-- The update notice (bottom right, non-modal). Drawn by Update-AppUpdateViews. -->
+    <ContentControl x:Name="UpdateNoticeHost" Grid.Row="0" Grid.RowSpan="4" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                    Margin="0,0,20,64" Width="380" Panel.ZIndex="10" Visibility="Collapsed" Focusable="False"/>
+  </Grid>
+</Window>
+'@
+
+$reader = New-Object System.Xml.XmlNodeReader $xaml
+$window = [Windows.Markup.XamlReader]::Load($reader)
+
+$ui = @{}
+$script:XamlNames = New-Object System.Collections.Generic.List[string]
+foreach ($node in $xaml.SelectNodes('//*[@*[local-name()="Name"]][not(ancestor::*[local-name()="ControlTemplate"])]')) {
+    $name = $node.Attributes | Where-Object { $_.LocalName -eq 'Name' } | Select-Object -First 1 -ExpandProperty Value
+    $ui[$name] = $window.FindName($name)
+    $script:XamlNames.Add($name)
+}
+
+# All mutable state lives in this hashtable so event handlers can change it.
+$state = @{
+    Demo         = $false
+    Preflight    = $null
+    Paths        = $null
+    SettingsKey  = $null
+    Results      = $null
+    RollbackPlan = $null
+    Busy         = $false
+    Credential   = $null
+    Report       = $null
+    MbxPlan      = $null
+    MbxDone      = $false
+    Moves        = $null
+    DomainInfo   = $null
+    ThemeName    = 'Light'
+    Closing      = $false
+}
+
+# Form fields kept between runs (and across an update restart). Never in demo mode.
+$script:RememberedFields = @('ServerBox', 'CloudAdminBox', 'OldDomainBox', 'NewDomainBox', 'RoutingDomainBox', 'OutputBox', 'CsvBox', 'LimitOuBox', 'LimitGroupBox', 'SyncServerBox', 'ExchServerBox')
+
+# -----------------------------------------------------------------------------
+# Theme (light / dark / match Windows)
+# -----------------------------------------------------------------------------
+
+$script:Palettes = @{
+    Light = @{
+        'B.Bg' = '#F3F5F9'; 'B.Surface' = '#FFFFFF'; 'B.Surface2' = '#EEF1F6'; 'B.Line' = '#D9DEE7'; 'B.Text' = '#1B2330'; 'B.Muted' = '#5B6577'
+        'B.Accent' = '#2B5FD9'; 'B.AccentSoft' = '#E4ECFC'; 'B.AccentText' = '#1E4BB8'; 'B.OnAccent' = '#FFFFFF'
+        'B.Green' = '#1E7F4F'; 'B.GreenSoft' = '#E3F4EA'; 'B.Red' = '#C2312B'; 'B.RedSoft' = '#FCE6E5'; 'B.Amber' = '#8A5A08'; 'B.AmberSoft' = '#FFF3DC'
+        'B.Input' = '#FFFFFF'; 'B.Hover' = '#E2E7F0'
+    }
+    Dark  = @{
+        'B.Bg' = '#12161D'; 'B.Surface' = '#1A2029'; 'B.Surface2' = '#232A35'; 'B.Line' = '#333C4A'; 'B.Text' = '#E6EAF0'; 'B.Muted' = '#A3ADBC'
+        'B.Accent' = '#6E9BFF'; 'B.AccentSoft' = '#1F2C47'; 'B.AccentText' = '#A9C2FF'; 'B.OnAccent' = '#0B1220'
+        'B.Green' = '#5CCB95'; 'B.GreenSoft' = '#16291F'; 'B.Red' = '#FF8A80'; 'B.RedSoft' = '#3A1E1E'; 'B.Amber' = '#E9BD55'; 'B.AmberSoft' = '#2E2614'
+        'B.Input' = '#141A22'; 'B.Hover' = '#2A3340'
+    }
+}
+
+function Get-WindowsPrefersDark {
+    try {
+        $v = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name AppsUseLightTheme -ErrorAction Stop
+        return ($v.AppsUseLightTheme -eq 0)
+    }
+    catch { return $false }
+}
+
+function Set-AppTheme {
+    param([ValidateSet('System', 'Light', 'Dark')][string]$Theme)
+    $name = $Theme
+    if ($Theme -eq 'System') { $name = $(if (Get-WindowsPrefersDark) { 'Dark' } else { 'Light' }) }
+    $state.ThemeName = $name
+    $palette = $script:Palettes[$name]
+    foreach ($key in $palette.Keys) {
+        $brush = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString($palette[$key]))
+        $brush.Freeze()
+        $window.Resources[$key] = $brush
+    }
+    Update-AppUpdateViews
+}
+
+function Get-Brush([string]$Key) { return $window.Resources[$Key] }
+
+# -----------------------------------------------------------------------------
+# Responsive layout
+# -----------------------------------------------------------------------------
+
+function Set-ResponsiveLayout {
+    $w = $window.ActualWidth
+    $h = $window.ActualHeight
+    if ($w -le 0) { return }
+    $narrow = $w -lt 1100
+    $ui.Tabs.TabStripPlacement = $(if ($narrow) { 'Top' } else { 'Left' })
+    $content = $w - $(if ($narrow) { 40 } else { 270 })
+
+    # Two cards side by side when there is room, otherwise one above the other.
+    foreach ($pair in @(@('AdCard', 'CloudCard', 'ConnectGap', 760), @('Step2Card', 'Step3Card', 'StepsGap', 1150))) {
+        $a = $ui[$pair[0]]; $b = $ui[$pair[1]]; $gap = $ui[$pair[2]]
+        $side = $content -ge $pair[3]
+        if ($side) {
+            [System.Windows.Controls.Grid]::SetColumn($a, 0); [System.Windows.Controls.Grid]::SetColumnSpan($a, 1); [System.Windows.Controls.Grid]::SetRow($a, 0)
+            [System.Windows.Controls.Grid]::SetColumn($b, 2); [System.Windows.Controls.Grid]::SetColumnSpan($b, 1); [System.Windows.Controls.Grid]::SetRow($b, 0)
+            $gap.Visibility = 'Visible'
+        }
+        else {
+            [System.Windows.Controls.Grid]::SetColumn($a, 0); [System.Windows.Controls.Grid]::SetColumnSpan($a, 3); [System.Windows.Controls.Grid]::SetRow($a, 0)
+            [System.Windows.Controls.Grid]::SetColumn($b, 0); [System.Windows.Controls.Grid]::SetColumnSpan($b, 3); [System.Windows.Controls.Grid]::SetRow($b, 1)
+            $gap.Visibility = 'Collapsed'
+        }
+    }
+    # Keep room for the results table on short screens.
+    $ui.StepsScroll.MaxHeight = [Math]::Max(200, $h * 0.45)
+    $ui.ToolsScroll.MaxHeight = [Math]::Max(200, $h * 0.5)
+    $ui.UpdateNoticeHost.Width = [Math]::Min(380, [Math]::Max(260, $w - 40))
+}
+
+# -----------------------------------------------------------------------------
+# Small dialogs (typed confirmation, OU tree, group search)
+# -----------------------------------------------------------------------------
+
+function New-DialogWindow {
+    param([string]$Title, [double]$Width = 560, [double]$Height = 520)
+    $d = New-Object System.Windows.Window
+    $d.Title = $Title
+    $d.Width = $Width; $d.Height = $Height
+    $d.MinWidth = 360; $d.MinHeight = 260
+    $d.Owner = $window
+    $d.WindowStartupLocation = 'CenterOwner'
+    $d.FontFamily = $window.FontFamily
+    $d.FontSize = 13
+    $d.Background = Get-Brush 'B.Bg'
+    $d.Foreground = Get-Brush 'B.Text'
+    $d.ShowInTaskbar = $false
+    foreach ($k in $window.Resources.Keys) { $d.Resources[$k] = $window.Resources[$k] }
+    return $d
+}
+
+function New-DialogButton {
+    param([string]$Text, [switch]$Primary)
+    $b = New-Object System.Windows.Controls.Button
+    $b.Content = $Text
+    if ($Primary) { $b.Style = $window.Resources['Primary'] }
+    $b.Margin = '8,0,0,0'
+    return $b
+}
+
+function Show-TypedConfirm {
+    # A clear "type WORD to continue" dialog. Returns $true only if the word was typed exactly.
+    param([string]$Title, [string]$Text, [string]$Word, [string]$ActionText)
+    $d = New-DialogWindow -Title $Title -Width 520 -Height 300
+    $d.SizeToContent = 'Height'
+    $root = New-Object System.Windows.Controls.StackPanel
+    $root.Margin = '20'
+    $t = New-Object System.Windows.Controls.TextBlock
+    $t.Text = $Text; $t.TextWrapping = 'Wrap'; $t.Margin = '0,0,0,12'
+    [void]$root.Children.Add($t)
+    $l = New-Object System.Windows.Controls.TextBlock
+    $l.Text = "Type $Word to confirm:"; $l.Margin = '0,0,0,4'
+    [void]$root.Children.Add($l)
+    $box = New-Object System.Windows.Controls.TextBox
+    [void]$root.Children.Add($box)
+    $buttons = New-Object System.Windows.Controls.StackPanel
+    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,16,0,0'
+    $cancel = New-DialogButton 'Cancel'
+    $ok = New-DialogButton $ActionText -Primary
+    $ok.IsEnabled = $false
+    [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($ok)
+    [void]$root.Children.Add($buttons)
+    $d.Content = $root
+    $box.Add_TextChanged({ $ok.IsEnabled = ($box.Text -ceq $Word) })
+    $cancel.Add_Click({ $d.DialogResult = $false })
+    $ok.Add_Click({ $d.DialogResult = $true })
+    $d.Add_ContentRendered({ [void]$box.Focus() })
+    return [bool]$d.ShowDialog()
+}
+
+function Show-OuPicker {
+    # Browse the domain's OUs as a tree, or search them by name. Returns a DN or $null.
+    param([object[]]$Ous, [string]$Current)
+    $d = New-DialogWindow -Title 'Choose an OU' -Width 620 -Height 600
+    $grid = New-Object System.Windows.Controls.Grid
+    $grid.Margin = '16'
+    foreach ($h in @('Auto', '*', 'Auto', 'Auto')) { $r = New-Object System.Windows.Controls.RowDefinition; $r.Height = $h; [void]$grid.RowDefinitions.Add($r) }
+    $search = New-Object System.Windows.Controls.TextBox
+    $search.ToolTip = 'Type part of an OU name to search'
+    $search.Margin = '0,0,0,8'
+    [System.Windows.Controls.Grid]::SetRow($search, 0); [void]$grid.Children.Add($search)
+
+    $tree = New-Object System.Windows.Controls.TreeView
+    $tree.Background = Get-Brush 'B.Surface'; $tree.Foreground = Get-Brush 'B.Text'; $tree.BorderBrush = Get-Brush 'B.Line'; $tree.Padding = '4'
+    $list = New-Object System.Windows.Controls.ListBox
+    $list.Background = Get-Brush 'B.Surface'; $list.Foreground = Get-Brush 'B.Text'; $list.BorderBrush = Get-Brush 'B.Line'; $list.Visibility = 'Collapsed'
+    $list.DisplayMemberPath = 'Display'
+    [System.Windows.Controls.Grid]::SetRow($tree, 1); [void]$grid.Children.Add($tree)
+    [System.Windows.Controls.Grid]::SetRow($list, 1); [void]$grid.Children.Add($list)
+
+    $pathText = New-Object System.Windows.Controls.TextBlock
+    $pathText.Margin = '0,8,0,0'; $pathText.TextWrapping = 'Wrap'; $pathText.Foreground = Get-Brush 'B.Muted'
+    [System.Windows.Controls.Grid]::SetRow($pathText, 2); [void]$grid.Children.Add($pathText)
+
+    $buttons = New-Object System.Windows.Controls.StackPanel
+    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,12,0,0'
+    $cancel = New-DialogButton 'Cancel'
+    $ok = New-DialogButton 'Use this OU' -Primary
+    $ok.IsEnabled = $false
+    [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($ok)
+    [System.Windows.Controls.Grid]::SetRow($buttons, 3); [void]$grid.Children.Add($buttons)
+    $d.Content = $grid
+
+    # Build the tree: parents first (the list is sorted by path).
+    $items = @{}
+    $pick = @{ DN = $null }
+    foreach ($ou in $Ous) {
+        $node = New-Object System.Windows.Controls.TreeViewItem
+        $node.Header = $ou.Name
+        $node.Tag = $ou.DistinguishedName
+        $node.Foreground = Get-Brush 'B.Text'
+        $node.ToolTip = $ou.DistinguishedName
+        $items[$ou.DistinguishedName.ToLowerInvariant()] = $node
+        $parentKey = ([string]$ou.ParentDN).ToLowerInvariant()
+        if ($items.ContainsKey($parentKey)) { [void]$items[$parentKey].Items.Add($node) } else { [void]$tree.Items.Add($node) }
+        if ($Current -and $ou.DistinguishedName -ieq $Current) { $node.IsSelected = $true; $p = $node.Parent; while ($p -is [System.Windows.Controls.TreeViewItem]) { $p.IsExpanded = $true; $p = $p.Parent } }
+    }
+    foreach ($top in $tree.Items) { $top.IsExpanded = $true }
+    $flat = @($Ous | ForEach-Object { New-Object PSObject -Property @{ Display = "$($_.Name)    ($((Get-MigOuSortKey $_.DistinguishedName) -replace '/', ' > '))"; DN = $_.DistinguishedName; Name = $_.Name } })
+
+    $select = { param($dn) $pick.DN = $dn; $ok.IsEnabled = [bool]$dn; $pathText.Text = $(if ($dn) { $dn } else { '' }) }
+    $tree.Add_SelectedItemChanged({ if ($tree.SelectedItem) { & $select ([string]$tree.SelectedItem.Tag) } })
+    $list.Add_SelectionChanged({ if ($list.SelectedItem) { & $select ([string]$list.SelectedItem.DN) } })
+    $search.Add_TextChanged({
+            $q = $search.Text.Trim()
+            if ($q) {
+                $list.ItemsSource = @($flat | Where-Object { $_.Name -like "*$q*" -or $_.DN -like "*$q*" })
+                $list.Visibility = 'Visible'; $tree.Visibility = 'Collapsed'
+            }
+            else { $list.Visibility = 'Collapsed'; $tree.Visibility = 'Visible' }
+        })
+    $cancel.Add_Click({ $d.DialogResult = $false })
+    $ok.Add_Click({ $d.DialogResult = $true })
+    $tree.Add_MouseDoubleClick({ if ($pick.DN) { $d.DialogResult = $true } })
+    $list.Add_MouseDoubleClick({ if ($pick.DN) { $d.DialogResult = $true } })
+    $d.Add_ContentRendered({ [void]$search.Focus() })
+    if ($d.ShowDialog()) { return $pick.DN }
+    return $null
+}
+
+function Show-GroupPicker {
+    # Search the directory's groups by name, logon name or email. Returns the chosen group (name or DN) or $null.
+    param([string]$Initial)
+    $d = New-DialogWindow -Title 'Choose a group' -Width 720 -Height 600
+    $grid = New-Object System.Windows.Controls.Grid
+    $grid.Margin = '16'
+    foreach ($h in @('Auto', 'Auto', '*', 'Auto')) { $r = New-Object System.Windows.Controls.RowDefinition; $r.Height = $h; [void]$grid.RowDefinitions.Add($r) }
+    $top = New-Object System.Windows.Controls.DockPanel
+    $go = New-DialogButton 'Search' -Primary
+    [System.Windows.Controls.DockPanel]::SetDock($go, 'Right')
+    [void]$top.Children.Add($go)
+    $search = New-Object System.Windows.Controls.TextBox
+    $search.Text = $Initial
+    $search.ToolTip = 'Part of the group name, logon name or email address. Leave blank to list groups.'
+    [void]$top.Children.Add($search)
+    [System.Windows.Controls.Grid]::SetRow($top, 0); [void]$grid.Children.Add($top)
+    $info = New-Object System.Windows.Controls.TextBlock
+    $info.Margin = '0,8,0,8'; $info.Foreground = Get-Brush 'B.Muted'
+    [System.Windows.Controls.Grid]::SetRow($info, 1); [void]$grid.Children.Add($info)
+    $dg = New-Object System.Windows.Controls.DataGrid
+    $dg.AutoGenerateColumns = $false
+    $dg.SelectionMode = 'Single'
+    foreach ($c in @(@('Name', 'Name', 200), @('Logon name', 'SamAccountName', 150), @('Email', 'Mail', 220))) {
+        $col = New-Object System.Windows.Controls.DataGridTextColumn
+        $col.Header = $c[0]; $col.Binding = New-Object System.Windows.Data.Binding($c[1]); $col.Width = $c[2]
+        [void]$dg.Columns.Add($col)
+    }
+    [System.Windows.Controls.Grid]::SetRow($dg, 2); [void]$grid.Children.Add($dg)
+    $buttons = New-Object System.Windows.Controls.StackPanel
+    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,12,0,0'
+    $cancel = New-DialogButton 'Cancel'
+    $ok = New-DialogButton 'Use this group' -Primary
+    $ok.IsEnabled = $false
+    [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($ok)
+    [System.Windows.Controls.Grid]::SetRow($buttons, 3); [void]$grid.Children.Add($buttons)
+    $d.Content = $grid
+
+    $found = @{ Rows = @() }
+    $runSearch = {
+        try {
+            $d.Cursor = [System.Windows.Input.Cursors]::Wait
+            $rows = @(Find-SmtpMigrationGroups -Text $search.Text -Max 500)
+            $found.Rows = $rows
+            $dg.ItemsSource = $rows
+            $info.Text = $(if ($rows.Count -ge 500) { 'Showing the first 500 groups. Type more of the name to narrow it down.' } elseif ($rows.Count -eq 0) { 'No groups found.' } else { "$($rows.Count) group(s) found. Members of nested groups are included when you use a group." })
+        }
+        catch { $info.Text = "Search failed: $($_.Exception.Message)" }
+        finally { $d.Cursor = $null }
+    }
+    $go.Add_Click($runSearch)
+    $go.IsDefault = $true
+    $dg.Add_SelectionChanged({ $ok.IsEnabled = $null -ne $dg.SelectedItem })
+    $cancel.Add_Click({ $d.DialogResult = $false })
+    $ok.Add_Click({ $d.DialogResult = $true })
+    $dg.Add_MouseDoubleClick({ if ($dg.SelectedItem) { $d.DialogResult = $true } })
+    $d.Add_ContentRendered({ & $runSearch; [void]$search.Focus() })
+    if ($d.ShowDialog() -and $dg.SelectedItem) {
+        $g = $dg.SelectedItem
+        # A name is easier to read; use the full DN only if the name is not unique.
+        $same = @($found.Rows | Where-Object { $_.Name -ieq $g.Name }).Count
+        if ($same -gt 1) { return $g.DistinguishedName }
+        return $g.Name
+    }
+    return $null
+}
+
+# -----------------------------------------------------------------------------
+# Domains found in the directory
+# -----------------------------------------------------------------------------
+
+function Set-PickItems {
+    param($Combo, [string[]]$Items)
+    $Combo.Items.Clear()
+    foreach ($i in $Items) { [void]$Combo.Items.Add($i) }
+    $Combo.SelectedIndex = -1
+    $Combo.IsEnabled = $Items.Count -gt 0
+}
+
+function Update-DomainInfo {
+    $state.DomainInfo = $null
+    try { $state.DomainInfo = Get-SmtpMigrationDomainInfo }
+    catch { $ui.DomainInfoText.Text = "Could not read the domains: $($_.Exception.Message)"; Update-UpnSuffixNote; return }
+    $i = $state.DomainInfo
+    $mail = @($i.MailDomains | Select-Object -First 8 | ForEach-Object { "$($_.Domain) ($($_.Accounts))" }) -join ', '
+    $lines = @(
+        "Domain: $($i.DomainName)",
+        "Sign-in (UPN) suffixes: $(@($i.UpnSuffixes) -join ', ')",
+        "Email domains on accounts: $(if ($mail) { $mail } else { 'none found' })"
+    )
+    if (@($i.AcceptedDomains).Count -gt 0) { $lines += "Exchange accepted domains: $(@($i.AcceptedDomains) -join ', ')" }
+    $lines += $(if ($i.CanAddUpnSuffix) { 'This account can add sign-in suffixes.' } else { 'This account cannot add sign-in suffixes (needs Enterprise Admins).' })
+    $ui.DomainInfoText.Text = $lines -join "`r`n"
+    Set-PickItems $ui.OldDomainPick ([string[]]@($i.MailDomains | ForEach-Object { $_.Domain }))
+    $newChoices = New-Object System.Collections.Generic.List[string]
+    foreach ($d in @($i.UpnSuffixes) + @($i.AcceptedDomains)) { if ($d -and -not $newChoices.Contains($d) -and $d -notlike '*.local') { $newChoices.Add($d) } }
+    Set-PickItems $ui.NewDomainPick ([string[]]$newChoices)
+    if (-not $ui.OldDomainBox.Text.Trim() -and $i.SuggestedOldDomain -and -not (Test-RoutingChange)) {
+        $ui.OldDomainBox.Text = $i.SuggestedOldDomain
+        Write-Log "Old domain filled in from the directory: $($i.SuggestedOldDomain) (most used email domain). Change it if that's not right."
+    }
+    $ui.RefreshDomainsButton.IsEnabled = $true
+    Update-UpnSuffixNote
+}
+
+function Update-UpnSuffixNote {
+    $show = $false
+    $new = $ui.NewDomainBox.Text.Trim().ToLowerInvariant()
+    if ($state.DomainInfo -and $new -and (Get-Directory) -eq 'AD' -and -not (Test-RoutingChange) -and (Test-MigUpnSuffixText $new)) {
+        if (-not (@($state.DomainInfo.UpnSuffixes) -contains $new)) {
+            $show = $true
+            $needed = [bool]$ui.ChangeUpnRadio.IsChecked -or [bool]$ui.UpdateUpnBox.IsChecked
+            $ui.UpnSuffixText.Text = "$new is not a sign-in (UPN) suffix in this forest yet. " + $(if ($needed) { 'It is needed before sign-in names can use it.' } else { 'Only needed if you also change sign-in names.' })
+            $ui.AddUpnSuffixButton.IsEnabled = -not $state.Busy
+        }
+    }
+    $ui.UpnSuffixNote.Visibility = $(if ($show) { 'Visible' } else { 'Collapsed' })
+}
+
+# -----------------------------------------------------------------------------
+# Sample CSV
+# -----------------------------------------------------------------------------
+
+$script:SampleCsv = @'
+Username,EmailAddress,GroupName,NewEmailAddress,Migrate,Notes
+jsmith,,,,Yes,Logon name: the person's current address moves to the new domain
+,alice.doe@old.example.com,,,Yes,Current email address works too
+,,Sales Team,,Yes,A mail-enabled group (by name)
+bwalker,,,ben.walker@new.example.org,Yes,Optional: give this person a specific new address
+ckerr,,,,No,Migrate = No leaves the row out without deleting it
+'@
+
+# -----------------------------------------------------------------------------
+# App updates: drawing (one set of functions for the notice, the settings card
+# and the install dialog, so they always agree; see AGENTS.md)
+# -----------------------------------------------------------------------------
+
+$upd = @{
+    State = 'Idle'; Release = $null; Error = ''; ErrorKind = ''; Done = 0L; Total = 0L; Staged = ''; ShaText = ''
+    CheckJob = $null; DownloadJob = $null; Sync = $null; NotesExpanded = $false; AllNotesExpanded = $false; Manual = $false
+}
+$script:ReduceMotion = -not [System.Windows.SystemParameters]::ClientAreaAnimation
+
+function New-TextBlock {
+    param([string]$Text, [double]$Size = 13, [string]$Brush = 'B.Text', [switch]$Bold, [switch]$SemiBold, [string]$Margin = '0')
+    $t = New-Object System.Windows.Controls.TextBlock
+    $t.Text = $Text; $t.FontSize = $Size; $t.Foreground = Get-Brush $Brush; $t.TextWrapping = 'Wrap'; $t.Margin = $Margin
+    if ($Bold) { $t.FontWeight = 'Bold' } elseif ($SemiBold) { $t.FontWeight = 'SemiBold' }
+    return $t
+}
+
+function New-VersionTag {
+    param([string]$Text, [switch]$New, [switch]$Muted)
+    $b = New-Object System.Windows.Controls.Border
+    $b.CornerRadius = 6; $b.BorderThickness = 1; $b.Padding = '6,1'; $b.Margin = '0,0,6,0'; $b.VerticalAlignment = 'Center'
+    $b.BorderBrush = Get-Brush $(if ($New) { 'B.Accent' } else { 'B.Line' })
+    $b.Background = Get-Brush $(if ($New) { 'B.AccentSoft' } else { 'B.Surface' })
+    $t = New-TextBlock $Text 12 $(if ($New) { 'B.AccentText' } elseif ($Muted) { 'B.Muted' } else { 'B.Text' })
+    [System.Windows.Documents.Typography]::SetNumeralAlignment($t, 'Tabular')
+    $b.Child = $t
+    return $b
+}
+
+function New-VersionTags {
+    param([switch]$WithSize)
+    $p = New-Object System.Windows.Controls.WrapPanel
+    $installed = $AppVersion
+    $latest = $(if ($upd.Release) { $upd.Release.Version } else { '' })
+    if ($latest -and (Compare-AppVersion $latest $installed) -ne 0) {
+        [void]$p.Children.Add((New-VersionTag $installed))
+        [void]$p.Children.Add((New-TextBlock ([string][char]0x2192) 13 'B.Muted' -Margin '0,0,6,0'))
+        [void]$p.Children.Add((New-VersionTag $latest -New))
+    }
+    else { [void]$p.Children.Add((New-VersionTag "Installed $installed")) }
+    if ($WithSize -and $upd.Release -and $upd.Release.AssetSize -gt 0 -and $latest -and (Compare-AppVersion $latest $installed) -gt 0) {
+        [void]$p.Children.Add((New-VersionTag (Format-AppSize $upd.Release.AssetSize) -Muted))
+    }
+    return $p
+}
+
+function Add-ReleaseNoteInlines {
+    # Plain text runs only (bold and inline code); release notes can never inject markup.
+    param($TextBlock, [object[]]$Segments)
+    foreach ($seg in $Segments) {
+        $run = New-Object System.Windows.Documents.Run ([string]$seg.Text)
+        if ($seg.Bold) { $run.FontWeight = 'SemiBold' }
+        if ($seg.Code) { $run.FontFamily = 'Consolas'; $run.Background = Get-Brush 'B.Surface2' }
+        [void]$TextBlock.Inlines.Add($run)
+    }
+}
+
+function New-ReleaseNoteBlocks {
+    param([object[]]$Blocks)
+    $panel = New-Object System.Windows.Controls.StackPanel
+    foreach ($b in $Blocks) {
+        $t = New-Object System.Windows.Controls.TextBlock
+        $t.TextWrapping = 'Wrap'; $t.Foreground = Get-Brush 'B.Text'; $t.Margin = '0,2,0,2'
+        if ($b.Kind -eq 'Heading') { $t.FontSize = 11; $t.FontWeight = 'SemiBold'; $t.Foreground = Get-Brush 'B.Muted'; $t.Margin = '0,8,0,2'; Add-ReleaseNoteInlines $t $b.Segments }
+        elseif ($b.Kind -eq 'Bullet') {
+            [void]$t.Inlines.Add((New-Object System.Windows.Documents.Run ([string][char]0x2022 + '  ')))
+            Add-ReleaseNoteInlines $t $b.Segments
+        }
+        else { Add-ReleaseNoteInlines $t $b.Segments }
+        [void]$panel.Children.Add($t)
+    }
+    return $panel
+}
+
+function New-WhatsNewCard {
+    param([switch]$Full)
+    if (-not $upd.Release -or -not $upd.Release.Notes) { return $null }
+    $outer = New-Object System.Windows.Controls.Border
+    $outer.CornerRadius = 8; $outer.BorderThickness = '3,1,1,1'; $outer.BorderBrush = Get-Brush 'B.Line'; $outer.Background = Get-Brush 'B.Surface2'; $outer.Padding = '12,10'; $outer.Margin = '0,10,0,0'
+    # The 3 px accent bar on the left.
+    $outer.BorderBrush = Get-Brush 'B.Line'
+    $bar = New-Object System.Windows.Controls.Grid
+    $c1 = New-Object System.Windows.Controls.ColumnDefinition; $c1.Width = '3'
+    $c2 = New-Object System.Windows.Controls.ColumnDefinition
+    [void]$bar.ColumnDefinitions.Add($c1); [void]$bar.ColumnDefinitions.Add($c2)
+    $accent = New-Object System.Windows.Shapes.Rectangle
+    $accent.Fill = Get-Brush 'B.Accent'; $accent.Margin = '-12,-10,0,-10'; $accent.RadiusX = 2; $accent.RadiusY = 2
+    [void]$bar.Children.Add($accent)
+    $outer.BorderThickness = 1
+    $stack = New-Object System.Windows.Controls.StackPanel
+    $stack.Margin = '6,0,0,0'
+    [System.Windows.Controls.Grid]::SetColumn($stack, 1)
+    [void]$bar.Children.Add($stack)
+    $outer.Child = $bar
+
+    $head = New-Object System.Windows.Controls.DockPanel
+    $tags = New-VersionTags
+    [System.Windows.Controls.DockPanel]::SetDock($tags, 'Right')
+    [void]$head.Children.Add($tags)
+    [void]$head.Children.Add((New-TextBlock "What's new" 13 -SemiBold))
+    [void]$stack.Children.Add($head)
+
+    $h = Get-AppReleaseHighlights -Markdown $upd.Release.Notes -Max 4
+    if ($Full) { [void]$stack.Children.Add((New-ReleaseNoteBlocks @($h.All))); return $outer }
+    [void]$stack.Children.Add((New-ReleaseNoteBlocks @($h.Items)))
+    if ($h.HasMore) {
+        $exp = New-Object System.Windows.Controls.Expander
+        $exp.Header = 'All release notes'; $exp.Foreground = Get-Brush 'B.AccentText'; $exp.Margin = '0,6,0,0'
+        $exp.IsExpanded = [bool]$upd.AllNotesExpanded
+        $exp.Content = New-ReleaseNoteBlocks @($h.All)
+        $exp.Add_Expanded({ $upd.AllNotesExpanded = $true })
+        $exp.Add_Collapsed({ $upd.AllNotesExpanded = $false })
+        [void]$stack.Children.Add($exp)
+    }
+    return $outer
+}
+
+function New-DownloadBar {
+    $panel = New-Object System.Windows.Controls.StackPanel
+    $panel.Margin = '0,12,0,0'
+    $verifying = $upd.State -eq 'Verifying'
+    $total = [Math]::Max(1, $upd.Total)
+    $pct = [int][Math]::Min(100, [Math]::Floor(($upd.Done * 100.0) / $total))
+    if ($verifying) { $pct = 100 }
+    $labels = New-Object System.Windows.Controls.DockPanel
+    $right = New-TextBlock "$pct%" 12 -Bold
+    [System.Windows.Documents.Typography]::SetNumeralAlignment($right, 'Tabular')
+    [System.Windows.Controls.DockPanel]::SetDock($right, 'Right')
+    [void]$labels.Children.Add($right)
+    $left = New-TextBlock $(if ($verifying) { 'Verifying download' } else { "$(Format-AppSize $upd.Done) of $(Format-AppSize $upd.Total)" }) 12 'B.Muted'
+    [System.Windows.Documents.Typography]::SetNumeralAlignment($left, 'Tabular')
+    [void]$labels.Children.Add($left)
+    [void]$panel.Children.Add($labels)
+    $bar = New-Object System.Windows.Controls.ProgressBar
+    $bar.Minimum = 0; $bar.Maximum = 100; $bar.Value = $pct; $bar.Height = 9; $bar.Margin = '0,4,0,4'
+    $bar.Background = Get-Brush 'B.Line'
+    $bar.Foreground = Get-Brush $(if ($verifying) { 'B.Green' } else { 'B.Accent' })
+    [System.Windows.Automation.AutomationProperties]::SetName($bar, 'Update download progress')
+    $bar.Name = 'UpdateProgress'
+    [void]$panel.Children.Add($bar)
+    $note = New-Object System.Windows.Controls.TextBlock
+    $note.TextWrapping = 'Wrap'; $note.FontSize = 12; $note.Foreground = Get-Brush 'B.Muted'
+    $check = New-Object System.Windows.Documents.Run ([string][char]0x2713 + ' ')
+    $check.Foreground = Get-Brush 'B.Green'; $check.FontWeight = 'Bold'
+    [void]$note.Inlines.Add($check)
+    [void]$note.Inlines.Add((New-Object System.Windows.Documents.Run "Checked against the release's SHA-256 digest before it can be installed."))
+    [void]$panel.Children.Add($note)
+    return $panel
+}
+
+function Get-AppUpdateText {
+    # Title and next-step sentence for the current state.
+    switch ($upd.State) {
+        'Checking' { return @('Checking for updates', 'Looking for a newer version.') }
+        'Available' { return @('Update available', 'Download now and choose when to restart.') }
+        'Downloading' { return @('Downloading update', 'You can keep working while it downloads.') }
+        'Verifying' { return @('Verifying update', 'Checking the download before it can be installed.') }
+        'Ready' { return @('Ready to install', 'Review the update, then restart when you are ready.') }
+        'Installing' { return @('Installing update', 'The app will close, install the update and reopen.') }
+        'UpToDate' { return @('You are up to date', "Last checked $(Get-AppLocalTime $script:AppSettings.LastSuccessUtc).") }
+        'Error' { return @('Update needs attention', $upd.Error) }
+    }
+    return @('App updates', $(if ($script:AppSettings.AutoCheck) { 'Checks automatically when the app starts and every few minutes.' } else { 'Automatic checks are off. Use Check for updates.' }))
+}
+
+function Get-AppLocalTime {
+    param([string]$Utc)
+    $t = [datetime]::MinValue
+    if ($Utc -and [datetime]::TryParse($Utc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]'AdjustToUniversal,AssumeUniversal', [ref]$t)) { return $t.ToLocalTime().ToString('g') }
+    return 'never'
+}
+
+function New-AppUpdateCard {
+    param([ValidateSet('Notice', 'Settings')][string]$Variant)
+    $card = New-Object System.Windows.Controls.Border
+    $card.CornerRadius = 12
+    $card.Background = Get-Brush 'B.Surface'
+    $card.BorderBrush = Get-Brush 'B.Line'
+    $topBrush = $(if ($upd.State -eq 'Ready' -or $upd.State -eq 'UpToDate') { 'B.Green' } elseif ($upd.State -eq 'Error') { 'B.Red' } else { 'B.Accent' })
+    $card.BorderThickness = $(if ($Variant -eq 'Notice') { '1,3,1,1' } else { '1' })
+    if ($Variant -eq 'Notice') {
+        $card.BorderBrush = Get-Brush $topBrush
+        $shadow = New-Object System.Windows.Media.Effects.DropShadowEffect
+        $shadow.BlurRadius = 18; $shadow.ShadowDepth = 3; $shadow.Opacity = 0.22; $shadow.Direction = 270
+        $card.Effect = $shadow
+    }
+    $card.Padding = '16,14'
+    $stack = New-Object System.Windows.Controls.StackPanel
+    $card.Child = $stack
+
+    # Header: icon tile, app-name kicker, state title.
+    $head = New-Object System.Windows.Controls.DockPanel
+    $tile = New-Object System.Windows.Controls.Border
+    $tile.Width = 40; $tile.Height = 40; $tile.CornerRadius = 10; $tile.Margin = '0,0,12,0'; $tile.VerticalAlignment = 'Top'
+    $tileSoft = $(if ($topBrush -eq 'B.Green') { 'B.GreenSoft' } elseif ($topBrush -eq 'B.Red') { 'B.RedSoft' } else { 'B.AccentSoft' })
+    $tile.Background = Get-Brush $tileSoft
+    $glyphChar = switch ($upd.State) { 'Ready' { 0x2713 } 'UpToDate' { 0x2713 } 'Error' { 0x0021 } 'Checking' { 0x21BB } 'Installing' { 0x21BB } default { 0x2193 } }
+    $glyph = New-TextBlock ([string][char]$glyphChar) 18 $topBrush -Bold
+    $glyph.HorizontalAlignment = 'Center'; $glyph.VerticalAlignment = 'Center'; $glyph.TextAlignment = 'Center'
+    if (($upd.State -eq 'Checking' -or $upd.State -eq 'Installing') -and -not $script:ReduceMotion) {
+        $glyph.RenderTransformOrigin = '0.5,0.5'
+        $rot = New-Object System.Windows.Media.RotateTransform
+        $glyph.RenderTransform = $rot
+        $anim = New-Object System.Windows.Media.Animation.DoubleAnimation(0, 360, (New-Object System.Windows.Duration ([TimeSpan]::FromSeconds(1.6))))
+        $anim.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
+        $rot.BeginAnimation([System.Windows.Media.RotateTransform]::AngleProperty, $anim)
+    }
+    $tile.Child = $glyph
+    [System.Windows.Controls.DockPanel]::SetDock($tile, 'Left')
+    [void]$head.Children.Add($tile)
+    $titles = New-Object System.Windows.Controls.StackPanel
+    $text = Get-AppUpdateText
+    [void]$titles.Children.Add((New-TextBlock 'SMTP Migration Utility' 11 'B.Muted'))
+    $title = New-TextBlock $text[0] 16 -SemiBold
+    [System.Windows.Automation.AutomationProperties]::SetName($title, $text[0])
+    $title.Name = 'UpdateStatus'
+    [void]$titles.Children.Add($title)
+    [void]$titles.Children.Add((New-TextBlock $text[1] 13 'B.Muted' -Margin '0,2,0,0'))
+    [void]$head.Children.Add($titles)
+    [void]$stack.Children.Add($head)
+
+    $tagsRow = New-VersionTags -WithSize
+    $tagsRow.Margin = '52,10,0,0'
+    [void]$stack.Children.Add($tagsRow)
+
+    if (@('Available', 'Downloading', 'Verifying', 'Ready') -contains $upd.State -or ($upd.State -eq 'Error' -and $upd.ErrorKind -eq 'download')) {
+        $wn = New-WhatsNewCard
+        if ($wn) { [void]$stack.Children.Add($wn) }
+    }
+    if ($upd.State -eq 'Downloading' -or $upd.State -eq 'Verifying') { [void]$stack.Children.Add((New-DownloadBar)) }
+
+    # Actions.
+    $actions = New-Object System.Windows.Controls.WrapPanel
+    $actions.Margin = '0,14,0,0'
+    $primary = $null
+    if (-not $LauncherPath -and @('Available', 'Ready') -contains $upd.State) {
+        $primary = New-DialogButton 'Open download page' -Primary; $primary.Tag = 'open-page'
+    }
+    else {
+        switch ($upd.State) {
+            'Available' { $primary = New-DialogButton ([string][char]0x2193 + '  Download update') -Primary; $primary.Tag = 'download' }
+            'Downloading' { $primary = New-DialogButton 'Downloading...' -Primary; $primary.Tag = 'downloading'; $primary.IsEnabled = $false }
+            'Verifying' { $primary = New-DialogButton 'Verifying...' -Primary; $primary.Tag = 'downloading'; $primary.IsEnabled = $false }
+            'Ready' { $primary = New-DialogButton ([string][char]0x21BB + '  Review and restart') -Primary; $primary.Tag = 'review' }
+            'Error' { if ($upd.ErrorKind -eq 'download' -and $upd.Release) { $primary = New-DialogButton 'Retry download' -Primary; $primary.Tag = 'download' } }
+        }
+    }
+    if ($primary) { $primary.Margin = '0,0,8,0'; [void]$actions.Children.Add($primary) }
+    if ($Variant -eq 'Notice') {
+        $details = New-DialogButton 'Details'; $details.Style = $window.Resources['Quiet']; $details.Tag = 'details'; $details.Margin = '0'
+        [void]$actions.Children.Add($details)
+        if ($upd.State -ne 'Downloading' -and $upd.State -ne 'Verifying') {
+            $later = New-DialogButton 'Later'; $later.Style = $window.Resources['Quiet']; $later.Tag = 'later'; $later.Margin = '0'
+            [void]$actions.Children.Add($later)
+        }
+    }
+    foreach ($b in $actions.Children) { $b.Add_Click({ param($sender, $e) Invoke-AppUpdateAction ([string]$sender.Tag) }) }
+    if ($actions.Children.Count -gt 0) { [void]$stack.Children.Add($actions) }
+    return $card
+}
+
+function Test-AppUpdateNoticeVisible {
+    if ($upd.State -eq 'Installing') { return $false }
+    if (-not $upd.Release) { return $false }
+    if ($script:AppSettings.PostponedVersion -and $script:AppSettings.PostponedVersion -eq $upd.Release.Version -and $upd.State -ne 'Downloading' -and $upd.State -ne 'Verifying') { return $false }
+    if (@('Available', 'Downloading', 'Verifying', 'Ready') -contains $upd.State) { return $true }
+    return ($upd.State -eq 'Error' -and $upd.ErrorKind -eq 'download')
+}
+
+function Update-AppUpdateViews {
+    # Re-draws the notice and the settings card without moving keyboard focus.
+    if (-not $ui -or -not $ui.ContainsKey('UpdateNoticeHost')) { return }
+    $focusTag = $null; $focusHost = $null
+    $focused = [System.Windows.Input.Keyboard]::FocusedElement
+    if ($focused -is [System.Windows.Controls.Button] -and $focused.Tag) {
+        $p = $focused
+        while ($p -and $p -ne $ui.UpdateNoticeHost -and $p -ne $ui.SettingsUpdateHost) { $p = [System.Windows.Media.VisualTreeHelper]::GetParent($p) }
+        if ($p) { $focusTag = [string]$focused.Tag; $focusHost = $p }
+    }
+    $ui.SettingsUpdateHost.Content = New-AppUpdateCard -Variant Settings
+    if (Test-AppUpdateNoticeVisible) {
+        $ui.UpdateNoticeHost.Content = New-AppUpdateCard -Variant Notice
+        $ui.UpdateNoticeHost.Visibility = 'Visible'
+    }
+    else { $ui.UpdateNoticeHost.Visibility = 'Collapsed'; $ui.UpdateNoticeHost.Content = $null }
+    $ui.UpdateInfoText.Text = (@(
+            "Installed version: $AppVersion",
+            "Last check: $(Get-AppLocalTime $script:AppSettings.LastCheckUtc)",
+            "Next automatic check: $(if ($script:AppSettings.AutoCheck) { 'within 5 minutes while the app is open' } else { 'off' })",
+            "Updates come only from github.com/$($script:AppRepo) over HTTPS. A download is installed only if it matches the release's SHA-256 digest, is this app at the expected version and, when this copy is signed, carries the same publisher signature. Nothing is downloaded or restarted until you choose to.",
+            "The previous version is kept in $DataRoot\rollback for recovery."
+        ) -join "`r`n")
+    $ui.CheckUpdatesButton.IsEnabled = -not (@('Checking', 'Downloading', 'Verifying', 'Installing') -contains $upd.State)
+    if ($focusTag) {
+        # Keep the keyboard focus on the same button after the card is re-drawn.
+        $script:PendingFocusTag = $focusTag
+        $window.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Input, [action] {
+                foreach ($h in @($ui.UpdateNoticeHost, $ui.SettingsUpdateHost)) {
+                    $btn = Find-TaggedButton $h $script:PendingFocusTag
+                    if ($btn -and $btn.IsEnabled) { [void]$btn.Focus(); break }
+                }
+            }) | Out-Null
+    }
+}
+
+function Find-TaggedButton {
+    param($Root, [string]$Tag)
+    if ($null -eq $Root) { return $null }
+    if ($Root -is [System.Windows.Controls.Button] -and [string]$Root.Tag -eq $Tag) { return $Root }
+    $count = 0
+    try { $count = [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($Root) } catch { return $null }
+    for ($i = 0; $i -lt $count; $i++) {
+        $r = Find-TaggedButton ([System.Windows.Media.VisualTreeHelper]::GetChild($Root, $i)) $Tag
+        if ($r) { return $r }
+    }
+    return $null
+}
+
+# -----------------------------------------------------------------------------
+# App updates: actions
+# -----------------------------------------------------------------------------
+
+function Set-AppUpdateState {
+    param([string]$State, [string]$ErrorText = '', [string]$ErrorKind = '')
+    $upd.State = $State
+    $upd.Error = $ErrorText
+    $upd.ErrorKind = $ErrorKind
+    Update-AppUpdateViews
+}
+
+function Start-AppUpdateCheck {
+    param([ValidateSet('Startup', 'Timer', 'Focus', 'Manual')][string]$Reason)
+    if ($UpdatePreview) { return }
+    $online = $true
+    try { $online = [System.Net.NetworkInformation.NetworkInterface]::GetIsNetworkAvailable() } catch { }
+    $busyUpdate = $null -ne $upd.CheckJob -or @('Downloading', 'Verifying', 'Installing') -contains $upd.State
+    if ($Reason -eq 'Manual' -and -not $online) { Set-AppUpdateState 'Error' 'This computer appears to be offline, so updates could not be checked.' 'check'; return }
+    if (-not (Test-AppShouldCheck -Settings $script:AppSettings -Reason $Reason -NowUtc ([datetime]::UtcNow) -Online $online -InFlight $busyUpdate)) {
+        if ($Reason -eq 'Manual' -and -not $busyUpdate) { Write-Log 'Updates were checked moments ago; try again in a few seconds.' }
+        return
+    }
+    $upd.Manual = $Reason -eq 'Manual'
+    $script:AppSettings.LastCheckUtc = [datetime]::UtcNow.ToString('o')
+    $etag = $(if ($script:AppSettings.CachedRelease) { $script:AppSettings.ETag } else { '' })
+    $upd.CheckJob = Start-AppJob -ScriptBlock $script:AppCheckJob -ArgumentList @($script:AppLatestApi, $etag, "SmtpMigrationUtility/$AppVersion (+https://github.com/$($script:AppRepo))")
+    if ($upd.State -eq 'Idle' -or $upd.State -eq 'UpToDate' -or ($upd.State -eq 'Error' -and $upd.ErrorKind -eq 'check')) { Set-AppUpdateState 'Checking' }
+}
+
+function Complete-AppUpdateCheck {
+    param($Result)
+    $now = [datetime]::UtcNow
+    $body = ''
+    $status = [int]$Result.Status
+    if ($status -eq 200) {
+        $body = [string]$Result.Body
+        $script:AppSettings.ETag = [string]$Result.ETag
+        $script:AppSettings.CachedRelease = $body
+        $script:AppSettings.BackoffUntilUtc = ''
+    }
+    elseif ($status -eq 304 -and $script:AppSettings.CachedRelease) { $body = $script:AppSettings.CachedRelease }
+    elseif ($status -eq 403 -or $status -eq 429) {
+        $until = Get-AppBackoffUntil -NowUtc $now -RetryAfter $Result.RetryAfter -RateLimitReset $Result.RateLimitReset
+        $script:AppSettings.BackoffUntilUtc = $until.ToString('o')
+        Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings
+        Set-AppUpdateState 'Error' "GitHub is limiting update checks from this network. The app will try again after $($until.ToLocalTime().ToString('t'))." 'check'
+        return
+    }
+    elseif ($status -eq 404) {
+        Set-AppUpdateState 'Error' 'No release has been published yet, so there is nothing to compare with.' 'check'
+        Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings
+        return
+    }
+    else {
+        $why = $(if ($Result.Error) { $Result.Error } else { "GitHub answered $status." })
+        Set-AppUpdateState 'Error' "Couldn't check for updates: $why" 'check'
+        return
+    }
+    $release = $null
+    try { $release = ConvertFrom-AppRelease ($body | ConvertFrom-Json) } catch { $release = $null }
+    if (-not $release -or -not $release.Usable) {
+        Set-AppUpdateState 'Error' $(if ($release) { $release.Reason } else { 'The release information could not be read.' }) 'check'
+        return
+    }
+    $script:AppSettings.LastSuccessUtc = $now.ToString('o')
+    Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings
+    $upd.Release = $release
+    if ((Compare-AppVersion $release.Version $AppVersion) -gt 0) {
+        $staged = Get-AppStagedPath $release.Version
+        if ($upd.State -eq 'Ready' -and $upd.Staged -eq $staged -and (Test-Path -LiteralPath $staged)) { Update-AppUpdateViews; return }
+        if ($upd.State -ne 'Downloading' -and $upd.State -ne 'Verifying') { Set-AppUpdateState 'Available' }
+    }
+    else { Set-AppUpdateState 'UpToDate' }
+}
+
+function Get-AppStagedPath {
+    param([string]$Version)
+    return Join-Path (Join-Path $DataRoot 'update') ("SmtpMigrationUtility-$Version.exe")
+}
+
+function Start-AppUpdateDownload {
+    if (-not $upd.Release -or $upd.State -eq 'Downloading' -or $upd.State -eq 'Verifying') { return }
+    $dir = Join-Path $DataRoot 'update'
+    try {
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        # Only app-owned staging files are cleaned.
+        Get-ChildItem -LiteralPath $dir -Filter 'SmtpMigrationUtility-*.exe*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    }
+    catch { }
+    $dest = Get-AppStagedPath $upd.Release.Version
+    $upd.Staged = $dest
+    $upd.Done = 0; $upd.Total = $upd.Release.AssetSize
+    $upd.Sync = [hashtable]::Synchronized(@{ Done = 0L; Total = $upd.Release.AssetSize; Result = ''; Error = ''; Cancel = $false; ShaText = '' })
+    $upd.DownloadJob = Start-AppJob -ScriptBlock $script:AppDownloadJob -ArgumentList @($upd.Release.AssetUrl, $upd.Release.ShaAssetUrl, $dest, [long]$upd.Release.AssetSize, "SmtpMigrationUtility/$AppVersion", $upd.Sync)
+    $script:AppSettings.PostponedVersion = ''
+    Set-AppUpdateState 'Downloading'
+}
+
+function Invoke-AppUpdatePump {
+    # Runs on a UI timer: collects finished background work and shows progress.
+    if ($upd.CheckJob) {
+        $r = Receive-AppJob $upd.CheckJob
+        if ($null -ne $r) { $upd.CheckJob = $null; Complete-AppUpdateCheck $r }
+    }
+    if ($upd.DownloadJob) {
+        $changed = $upd.Done -ne $upd.Sync.Done
+        $upd.Done = $upd.Sync.Done
+        $r = Receive-AppJob $upd.DownloadJob
+        if ($null -ne $r -or $upd.Sync.Result) {
+            if (-not $upd.Sync.Result) { return }
+            $upd.DownloadJob = $null
+            if ($upd.Sync.Result -ne 'OK') { Set-AppUpdateState 'Error' "The download failed: $($upd.Sync.Error)" 'download'; return }
+            $upd.Done = $upd.Total
+            Set-AppUpdateState 'Verifying'
+            Update-Ui
+            $problem = Test-AppStagedUpdate -Path $upd.Staged -ExpectedSha256 $upd.Release.Sha256 -ShaFileText $upd.Sync.ShaText -Version $upd.Release.Version -LauncherPath $LauncherPath
+            if ($problem) {
+                try { Remove-Item -LiteralPath $upd.Staged -Force -ErrorAction SilentlyContinue } catch { }
+                Set-AppUpdateState 'Error' "The download was rejected: $problem" 'download'
+                return
+            }
+            $upd.ShaText = $upd.Sync.ShaText
+            Write-Log "Update $($upd.Release.Version) downloaded and verified."
+            Set-AppUpdateState 'Ready'
+        }
+        elseif ($changed) { Update-AppUpdateViews }
+    }
+}
+
+function Invoke-AppUpdateAction {
+    param([string]$Action)
+    switch ($Action) {
+        'download' { Start-AppUpdateDownload }
+        'review' { Show-AppUpdateInstallDialog }
+        'details' { $ui.SettingsTab.IsSelected = $true }
+        'later' {
+            if ($upd.Release) { $script:AppSettings.PostponedVersion = $upd.Release.Version; Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }
+            Update-AppUpdateViews
+        }
+        'open-page' { try { Start-Process $(if ($upd.Release) { $upd.Release.HtmlUrl } else { $script:AppReleasesUrl }) } catch { } }
+    }
+}
+
+function Save-FormSettings {
+    if ($state.Demo) { return }
+    $form = @{}
+    foreach ($n in $script:RememberedFields) { $form[$n] = [string]$ui[$n].Text }
+    $script:AppSettings.Form = $form
+    Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings
+}
+
+function Show-AppUpdateInstallDialog {
+    if ($upd.State -ne 'Ready' -or -not $upd.Release) { return }
+    $d = New-DialogWindow -Title 'Install update' -Width 560 -Height 640
+    $grid = New-Object System.Windows.Controls.Grid
+    $grid.Margin = '22,20'
+    foreach ($h in @('Auto', '*', 'Auto', 'Auto', 'Auto')) { $r = New-Object System.Windows.Controls.RowDefinition; $r.Height = $h; [void]$grid.RowDefinitions.Add($r) }
+    $head = New-Object System.Windows.Controls.StackPanel
+    [void]$head.Children.Add((New-TextBlock "Install SMTP Migration Utility $($upd.Release.Version)?" 18 -SemiBold))
+    [void]$head.Children.Add((New-TextBlock 'Review the update before restarting' 13 'B.Muted' -Margin '0,2,0,0'))
+    [System.Windows.Controls.Grid]::SetRow($head, 0); [void]$grid.Children.Add($head)
+    $scroll = New-Object System.Windows.Controls.ScrollViewer
+    $scroll.VerticalScrollBarVisibility = 'Auto'
+    $scroll.Content = New-WhatsNewCard -Full
+    [System.Windows.Controls.Grid]::SetRow($scroll, 1); [void]$grid.Children.Add($scroll)
+    $list = New-Object System.Windows.Controls.StackPanel
+    $list.Margin = '0,14,0,0'
+    foreach ($line in @(
+            'The app closes, installs the verified update and reopens.',
+            'Your entries on the Connect and Migrate pages are kept and filled in again.',
+            'Preferences, reports, backups and the app data folder are kept, and the previous version is kept for recovery.'
+        )) {
+        $row = New-Object System.Windows.Controls.DockPanel
+        $row.Margin = '0,3,0,3'
+        $dot = New-Object System.Windows.Controls.Border
+        $dot.Width = 20; $dot.Height = 20; $dot.CornerRadius = 10; $dot.Background = Get-Brush 'B.GreenSoft'; $dot.Margin = '0,0,10,0'; $dot.VerticalAlignment = 'Top'
+        $ck = New-TextBlock ([string][char]0x2713) 11 'B.Green' -Bold
+        $ck.HorizontalAlignment = 'Center'; $ck.VerticalAlignment = 'Center'
+        $dot.Child = $ck
+        [System.Windows.Controls.DockPanel]::SetDock($dot, 'Left')
+        [void]$row.Children.Add($dot)
+        [void]$row.Children.Add((New-TextBlock $line))
+        [void]$list.Children.Add($row)
+    }
+    [void]$list.Children.Add((New-TextBlock 'Finish any check, apply, report or undo that is running, and close other copies of the app first.' 12 'B.Muted' -Margin '0,8,0,0'))
+    [System.Windows.Controls.Grid]::SetRow($list, 2); [void]$grid.Children.Add($list)
+    $err = New-Object System.Windows.Controls.Border
+    $err.Background = Get-Brush 'B.RedSoft'; $err.CornerRadius = 7; $err.Padding = '10,6'; $err.Margin = '0,10,0,0'; $err.Visibility = 'Collapsed'
+    $errText = New-TextBlock '' 13 'B.Red'
+    [System.Windows.Automation.AutomationProperties]::SetName($errText, 'Installation problem')
+    $err.Child = $errText
+    [System.Windows.Controls.Grid]::SetRow($err, 3); [void]$grid.Children.Add($err)
+    $buttons = New-Object System.Windows.Controls.StackPanel
+    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,16,0,0'
+    $cancel = New-DialogButton 'Cancel'
+    $install = New-DialogButton ([string][char]0x21BB + '  Install and restart') -Primary
+    $install.Tag = 'install'
+    [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($install)
+    [System.Windows.Controls.Grid]::SetRow($buttons, 4); [void]$grid.Children.Add($buttons)
+    $d.Content = $grid
+    $cancel.Add_Click({ $d.DialogResult = $false })
+    $install.Add_Click({
+            $problem = Start-AppUpdateInstall
+            if ($problem) { $errText.Text = $problem; $err.Visibility = 'Visible' }
+            else { $d.DialogResult = $true }
+        })
+    if ($d.ShowDialog()) {
+        Set-AppUpdateState 'Installing'
+        $state.Closing = $true
+        $window.Close()
+    }
+}
+
+function Start-AppUpdateInstall {
+    # Returns '' when the installer was started, otherwise the reason it was not.
+    if ($state.Busy) { return 'A task is still running. Wait for it to finish, then install.' }
+    if (-not $LauncherPath -or -not (Test-Path -LiteralPath $LauncherPath)) { return 'This copy was not started from SmtpMigrationUtility.exe, so it cannot update itself. Download the new version from the release page.' }
+    $problem = Test-AppStagedUpdate -Path $upd.Staged -ExpectedSha256 $upd.Release.Sha256 -ShaFileText $upd.ShaText -Version $upd.Release.Version -LauncherPath $LauncherPath
+    if ($problem) { return "The downloaded update no longer verifies: $problem Download it again." }
+    $sha = Get-AppFileSha256 $upd.Staged
+    Save-FormSettings
+    $pids = @($PID)
+    try {
+        $parent = (Get-WmiObject -Class Win32_Process -Filter "ProcessId=$PID" -ErrorAction Stop).ParentProcessId
+        if ($parent) { $pids += [int]$parent }
+    }
+    catch { }
+    $argText = '--install-update --staged "{0}" --sha256 {1} --version {2} --target "{3}"' -f $upd.Staged, $sha, $upd.Release.Version, $LauncherPath
+    foreach ($p in $pids) { $argText += " --wait-pid $p" }
+    try { Start-Process -FilePath $LauncherPath -ArgumentList $argText | Out-Null }
+    catch { return "Could not start the installer: $($_.Exception.Message)" }
+    return ''
+}
+
+function Set-AppUpdatePreview {
+    # Sample release for -UpdatePreview (tests and screenshots). Never touches the network.
+    param([string]$Preview)
+    $next = '9.9.0'
+    $upd.Release = New-Object PSObject -Property @{
+        Usable = $true; Version = $next; PublishedAt = ''; HtmlUrl = $script:AppReleasesUrl; AssetUrl = ''; AssetSize = 9437184; Sha256 = ('0' * 64); ShaAssetUrl = ''
+        Notes = "## Highlights`n- **Faster checks** for large directories`n- New ``Save sample CSV`` button`n- OU tree and group search pickers`n- Clearer messages when a domain is missing`n- <img src=x onerror=alert(1)> stays plain text`n## Fixes`n- Minor layout fixes"
+    }
+    switch ($Preview) {
+        'Downloading' { $upd.Done = 4404019; $upd.Total = 9437184; Set-AppUpdateState 'Downloading' }
+        'Ready' { Set-AppUpdateState 'Ready' }
+        'Error' { Set-AppUpdateState 'Error' 'The download failed: the connection was closed.' 'download' }
+        'UpToDate' { $upd.Release.Version = $AppVersion; Set-AppUpdateState 'UpToDate' }
+        default { Set-AppUpdateState 'Available' }
+    }
+}
+
+# -----------------------------------------------------------------------------
+# Screenshots and smoke test (real renders of this window; fictional demo data)
+# -----------------------------------------------------------------------------
+
+function Save-WindowImage {
+    param([string]$Path, $Visual = $window)
+    $Visual.UpdateLayout()
+    Update-Ui
+    $w = [int]$Visual.ActualWidth; $h = [int]$Visual.ActualHeight
+    $bmp = New-Object System.Windows.Media.Imaging.RenderTargetBitmap($w, $h, 96, 96, [System.Windows.Media.PixelFormats]::Pbgra32)
+    $bg = New-Object System.Windows.Media.DrawingVisual
+    $dc = $bg.RenderOpen(); $dc.DrawRectangle((Get-Brush 'B.Bg'), $null, (New-Object System.Windows.Rect(0, 0, $w, $h))); $dc.Close()
+    $bmp.Render($bg)
+    $bmp.Render($Visual)
+    $enc = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
+    $enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+    $fs = [IO.File]::Create($Path)
+    try { $enc.Save($fs) } finally { $fs.Close() }
+}
+
+function Invoke-SmokeAndScreenshots {
+    $log = New-Object System.Collections.Generic.List[string]
+    $ok = $true
+    try {
+        $log.Add("Window rendered: $([int]$window.ActualWidth)x$([int]$window.ActualHeight)")
+        $missing = @($script:XamlNames | Where-Object { $null -eq $ui[$_] })
+        if ($missing.Count) { $ok = $false; $log.Add("Missing controls: $($missing -join ', ')") }
+        # The demo directory: run a real check so the screenshots show real output.
+        $ui.DemoModeBox.IsChecked = $true
+        Set-DemoMode $true
+        $ui.Tabs.SelectedIndex = 1
+        $ui.PreflightButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+        Update-Ui
+        $plan = @($ui.PlanGrid.ItemsSource)
+        $log.Add("Demo check rows: $($plan.Count)")
+        if ($plan.Count -lt 3) { $ok = $false; $log.Add('The demo check produced too few rows.') }
+        $ous = @(Get-SmtpMigrationOrganizationalUnits)
+        $log.Add("Demo OUs: $($ous.Count)")
+        if ($ous.Count -lt 2) { $ok = $false }
+        $info = Get-SmtpMigrationDomainInfo
+        $log.Add("Demo suffixes: $(@($info.UpnSuffixes) -join ',')")
+        if ($ScreenshotDir) {
+            if (-not (Test-Path -LiteralPath $ScreenshotDir)) { New-Item -ItemType Directory -Path $ScreenshotDir -Force | Out-Null }
+            Set-AppTheme 'Light'
+            Save-WindowImage (Join-Path $ScreenshotDir 'hero.png')
+            $ui.Tabs.SelectedIndex = 0
+            Save-WindowImage (Join-Path $ScreenshotDir 'connect.png')
+            Set-AppUpdatePreview 'Downloading'
+            $ui.Tabs.SelectedIndex = 1
+            Save-WindowImage (Join-Path $ScreenshotDir 'update-notice.png')
+            $progress = Find-NamedElement $ui.UpdateNoticeHost 'UpdateProgress'
+            $log.Add("Notice progress value: $(if ($progress) { $progress.Value } else { 'missing' })")
+            if (-not $progress -or [int]$progress.Value -ne 46) { $ok = $false }
+            Set-AppUpdatePreview 'Available'
+            Set-AppTheme 'Dark'
+            $ui.SettingsTab.IsSelected = $true
+            Save-WindowImage (Join-Path $ScreenshotDir 'settings-dark.png')
+            $ui.Tabs.SelectedIndex = 1
+            Save-WindowImage (Join-Path $ScreenshotDir 'migrate-dark.png')
+            Set-AppTheme 'Light'
+            $ui.SettingsTab.IsSelected = $true
+            Save-WindowImage (Join-Path $ScreenshotDir 'settings-light.png')
+            # Narrow window: the menu moves to the top and cards stack.
+            $window.Width = 820
+            Update-Ui; Set-ResponsiveLayout
+            $ui.Tabs.SelectedIndex = 1
+            Save-WindowImage (Join-Path $ScreenshotDir 'narrow.png')
+            $log.Add("Narrow layout menu: $($ui.Tabs.TabStripPlacement)")
+            if ([string]$ui.Tabs.TabStripPlacement -ne 'Top') { $ok = $false }
+        }
+        # Release notes must never become markup.
+        Set-AppUpdatePreview 'Available'
+        $texts = @(Get-AllText $ui.UpdateNoticeHost)
+        if (-not ($texts -match 'onerror')) { $ok = $false; $log.Add('The <img> line was not shown as text.') } else { $log.Add('Release notes rendered as plain text.') }
+    }
+    catch { $ok = $false; $log.Add("ERROR: $($_.Exception.Message) $($_.ScriptStackTrace)") }
+    $log.Insert(0, $(if ($ok) { 'SMOKE PASS' } else { 'SMOKE FAIL' }))
+    [IO.File]::WriteAllLines($SmokeTest, $log.ToArray())
+    $state.Closing = $true
+    $window.Close()
+}
+
+function Find-NamedElement {
+    param($Root, [string]$Name)
+    if ($null -eq $Root) { return $null }
+    if ($Root -is [System.Windows.FrameworkElement] -and $Root.Name -eq $Name) { return $Root }
+    $count = 0
+    try { $count = [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($Root) } catch { return $null }
+    for ($i = 0; $i -lt $count; $i++) {
+        $r = Find-NamedElement ([System.Windows.Media.VisualTreeHelper]::GetChild($Root, $i)) $Name
+        if ($r) { return $r }
+    }
+    return $null
+}
+
+function Get-AllText {
+    param($Root)
+    if ($null -eq $Root) { return }
+    if ($Root -is [System.Windows.Controls.TextBlock]) { $Root.Text }
+    $count = 0
+    try { $count = [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($Root) } catch { return }
+    for ($i = 0; $i -lt $count; $i++) { Get-AllText ([System.Windows.Media.VisualTreeHelper]::GetChild($Root, $i)) }
+}
+
+# -----------------------------------------------------------------------------
+# UI helpers
+# -----------------------------------------------------------------------------
+
+function Update-Ui {
+    # Let WPF repaint during long synchronous work.
+    $window.Dispatcher.Invoke([System.Windows.Threading.DispatcherPriority]::Background, [action] {})
+}
+
+function Write-Log {
+    param([string]$Text)
+    $ui.LogBox.AppendText(("[{0}] {1}`r`n" -f (Get-Date -Format 'HH:mm:ss'), $Text))
+    $ui.LogBox.ScrollToEnd()
+    Update-Ui
+}
+
+function Set-Status {
+    param([string]$Text, [int]$Percent = -1)
+    $ui.StatusText.Text = $Text
+    if ($Percent -ge 0) { $ui.Progress.Value = $Percent }
+    Update-Ui
+}
+
+function Show-Message {
+    param([string]$Text, [string]$Title = 'SMTP Migration Utility', [string]$Icon = 'Information')
+    if ($SmokeTest) { Write-Log "[message] $Text"; return }
+    [void][System.Windows.MessageBox]::Show($window, $Text, $Title, 'OK', $Icon)
+}
+
+function Show-Error {
+    param([string]$Text)
+    Write-Log "ERROR: $Text"
+    Show-Message -Text $Text -Icon 'Error'
+}
+
+function Confirm-Action {
+    param([string]$Text, [string]$Title)
+    if ($SmokeTest) { return $false }
+    return ([System.Windows.MessageBox]::Show($window, $Text, $Title, 'YesNo', 'Warning') -eq 'Yes')
+}
+
+$progressCallback = {
+    param($Index, $Total, $Text)
+    $percent = if ($Total -gt 0) { [int](($Index / [double]$Total) * 100) } else { 100 }
+    Set-Status -Text "$Index/$Total  $Text" -Percent $percent
+}
+
+function Get-Change {
+    if ($ui.ChangeUpnRadio.IsChecked) { return 'UpnOnly' }
+    if ($ui.ChangeRoutingRadio.IsChecked) { return (Get-ComboTag $ui.RoutingActionBox 'RoutingAddress') }
+    return 'Smtp'
+}
+
+function Test-RoutingChange {
+    return [bool]$ui.ChangeRoutingRadio.IsChecked
+}
+
+function Get-Directory {
+    if ($ui.TargetCloudRadio.IsChecked) { return 'EXO' }
+    return 'AD'
+}
+
+function Get-ComboTag($Combo, [string]$Default) {
+    $item = $Combo.SelectedItem
+    if ($item -and $item.Tag) { return [string]$item.Tag }
+    return $Default
+}
+
+function Get-SettingsKey {
+    # Fingerprint of everything that affects the plan. Apply is disabled if it changes after preflight.
+    $source = if ($ui.UseCsvRadio.IsChecked) { 'csv:' + $ui.CsvBox.Text } else { 'list:' + $ui.IdentityListBox.Text }
+    return @((Get-Directory), (Get-Change), $ui.OldDomainBox.Text.Trim(), $ui.NewDomainBox.Text.Trim(), [string]$ui.UpdateUpnBox.IsChecked,
+        (Get-ComboTag $ui.UpnModeBox 'KeepUpnPrefix'), (Get-ComboTag $ui.NewLocalPartBox 'Current'), $ui.RoutingDomainBox.Text.Trim(), $source, [string]$state.Demo) -join '|'
+}
+
+function Update-ConnectionText {
+    $x = Get-SmtpMigrationExchangeServerConnection
+    $ui.ExchStatus.Text = if ($x.Connected) { "Connected to $($x.Server)$(if ($x.Organization) { " ($($x.Organization))" })." } else { 'Not connected (optional). Needed only for Exchange server reports and mailbox conversion there.' }
+    $c = Get-SmtpMigrationConnection
+    $ui.AdStatus.Text = if ($c.AdConnected) { "Connected to $($c.AdServer)$(if ($c.AdMode -eq 'Demo') { ' (demo)' })." } else { 'Not connected. Click Connect (or just run the check; it connects automatically).' }
+    $parts = @()
+    $parts += $(if ($c.AdConnected) { "Active Directory: $($c.AdServer)$(if ($c.AdMode -eq 'Demo') { ' (demo)' })" } else { 'Active Directory: not connected' })
+    $parts += $(if ($c.CloudConnected) { "Exchange Online: $($c.Organization)" } else { 'Exchange Online: not connected' })
+    if ($x.Connected) { $parts += "Exchange server: $($x.Server)" }
+    $ui.HeaderConnText.Text = $parts -join '   |   '
+    $ui.CloudStatus.Text = if ($c.CloudConnected) { "Connected to $($c.Organization)$(if ($c.CloudMode -eq 'Demo') { ' (demo)' }). AD checks now also look for clashes with cloud-only objects." } else { 'Not connected (optional). Needed only for cloud-only mailboxes and groups, and to check for clashes with them.' }
+}
+
+function Update-ApplyState {
+    $readyCount = 0
+    if ($state.Preflight) { $readyCount = @($state.Preflight.Plan | Where-Object { $_.Status -eq 'READY' }).Count }
+
+    $stale = $state.Preflight -and ($state.SettingsKey -ne (Get-SettingsKey))
+    $applied = $null -ne $state.Results
+    $canConfirm = (-not $state.Busy) -and $state.Preflight -and (-not $stale) -and ($readyCount -gt 0) -and (-not $applied)
+
+    $ui.ApplyConfirmBox.IsEnabled = [bool]$canConfirm
+    $ui.ApplyButton.IsEnabled = [bool]($canConfirm -and $ui.ApplyConfirmBox.Text -ceq 'APPLY')
+    foreach ($n in @('ExcludeButton', 'IncludeButton', 'FirstNButton', 'BatchButton', 'NoticeButton')) {
+        $ui[$n].IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight -and (-not $applied))
+    }
+    $ui.NoticeButton.IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight -and -not (Test-RoutingChange))
+    $ui.OpenFolderButton.IsEnabled = [bool]$state.Paths
+
+    if (-not $state.Preflight) { $ui.ApplyHint.Text = 'Run the check first.' }
+    elseif ($applied) { $ui.ApplyHint.Text = 'Done. Run a new check to make more changes.' }
+    elseif ($stale) { $ui.ApplyHint.Text = 'Settings changed since the check. Run the check again.' }
+    elseif ($readyCount -eq 0) { $ui.ApplyHint.Text = 'Nothing is READY, so there is nothing to apply.' }
+    else { $ui.ApplyHint.Text = "Will change $readyCount account(s). A backup has been saved." }
+}
+
+function Update-RollbackState {
+    $restoreCount = 0
+    if ($state.RollbackPlan) { $restoreCount = @($state.RollbackPlan | Where-Object { $_.Status -eq 'RESTORE' }).Count }
+    $canConfirm = (-not $state.Busy) -and ($restoreCount -gt 0)
+    $ui.RollbackConfirmBox.IsEnabled = [bool]$canConfirm
+    $ui.RollbackButton.IsEnabled = [bool]($canConfirm -and $ui.RollbackConfirmBox.Text -ceq 'ROLLBACK')
+    if (-not $state.RollbackPlan) { $ui.RollbackHint.Text = 'Preview a backup first.' }
+    elseif ($restoreCount -eq 0) { $ui.RollbackHint.Text = 'Nothing to undo: everything already matches the backup.' }
+    else { $ui.RollbackHint.Text = "Will restore $restoreCount account(s)." }
+}
+
+function Set-Busy {
+    param([bool]$Busy)
+    $state.Busy = $Busy
+    foreach ($name in @('PreflightButton', 'FindAllButton', 'BrowseCsvButton', 'BrowseOutputButton', 'RollbackPreviewButton', 'BrowseBackupButton',
+            'ConnectAdButton', 'ConnectCloudButton', 'CloudCheckButton', 'CloudInstallButton', 'SelfTestButton', 'SyncButton', 'DemoModeBox',
+            'ExchConnectButton', 'RunReportButton', 'MbxPreviewButton', 'MovesPreviewButton', 'PickOuButton', 'PickGroupButton', 'RefreshDomainsButton')) {
+        $ui[$name].IsEnabled = -not $Busy
+    }
+    if (-not $state.DomainInfo) { $ui.RefreshDomainsButton.IsEnabled = $false }
+    Update-UpnSuffixNote
+    $window.Cursor = if ($Busy) { [System.Windows.Input.Cursors]::Wait } else { $null }
+    Update-ApplyState
+    Update-RollbackState
+    Update-ToolsState
+}
+
+function Update-ToolsState {
+    $mbxReady = 0
+    if ($state.MbxPlan -and -not $state.MbxDone) { $mbxReady = @($state.MbxPlan | Where-Object { $_.Status -eq 'READY' }).Count }
+    $ui.MbxConfirmBox.IsEnabled = [bool]((-not $state.Busy) -and $mbxReady -gt 0)
+    $ui.MbxApplyButton.IsEnabled = [bool]((-not $state.Busy) -and $mbxReady -gt 0 -and $ui.MbxConfirmBox.Text -ceq 'APPLY')
+    $movesReady = 0
+    if ($state.Moves) { $movesReady = @($state.Moves | Where-Object { $_.Status -eq 'READY' }).Count }
+    $ui.ApproveConfirmBox.IsEnabled = [bool]((-not $state.Busy) -and $movesReady -gt 0)
+    $ui.ApproveButton.IsEnabled = [bool]((-not $state.Busy) -and $movesReady -gt 0 -and $ui.ApproveConfirmBox.Text -ceq 'APPROVE')
+    $ui.OpenReportButton.IsEnabled = [bool]($state.Report -and $state.Report.Folder)
+}
+
+function Show-ToolsRows {
+    param([AllowEmptyCollection()][object[]]$Rows, [string]$Summary)
+    $ui.ToolsGrid.ItemsSource = $null
+    $ui.ToolsGrid.ItemsSource = @($Rows)
+    $ui.ToolsSummaryText.Text = $Summary
+}
+
+function Get-ToolsList {
+    return @($ui.ToolsListBox.Text -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
+}
+
+function Show-Plan {
+    if (-not $state.Preflight) { $ui.PlanGrid.ItemsSource = $null; return }
+    $filter = [string]$ui.FilterBox.SelectedItem.Content
+    $rows = @($state.Preflight.Plan)
+    if ($filter -ne 'All') { $rows = @($rows | Where-Object { $_.Status -eq $filter }) }
+    $ui.PlanGrid.ItemsSource = $null
+    $ui.PlanGrid.ItemsSource = $rows
+    $s = Get-SmtpMigrationSummary -Preflight $state.Preflight
+    $ui.SummaryText.Text = "Ready: $($s.Ready)   Left out: $($s.Excluded)   Skipped: $($s.Skip)   Errors: $($s.Errors)   (of $($s.Total))"
+}
+
+function Clear-Plan {
+    $state.Preflight = $null
+    $state.Results = $null
+    $state.Paths = $null
+    $ui.ApplyConfirmBox.Text = ''
+    $ui.SummaryText.Text = ''
+    Show-Plan
+}
+
+function Connect-Ad {
+    param([switch]$IfNeeded)
+    $c = Get-SmtpMigrationConnection
+    if ($IfNeeded -and $c.AdConnected) { return }
+
+    if ($state.Demo) {
+        $info = Connect-SmtpMigrationDemo
+    }
+    else {
+        $cred = $null
+        if ($ui.AltCredBox.IsChecked) {
+            if (-not $state.Credential) { $state.Credential = Get-Credential -Message 'Account with rights to change these AD objects (DOMAIN\user)' }
+            $cred = $state.Credential
+            if (-not $cred) { throw 'No credentials were entered.' }
+        }
+        Set-Status 'Connecting to Active Directory...'
+        $info = Connect-SmtpMigrationDirectory -Server $ui.ServerBox.Text.Trim() -Credential $cred
+    }
+    Write-Log "Active Directory: connected to $($info.Server) ($($info.Domain)) as $($info.User)."
+    Update-ConnectionText
+    Set-Status 'Reading the domains in use...'
+    Update-DomainInfo
+}
+
+function Select-File {
+    param([string]$Filter, [string]$Title, [string]$Current)
+    $dialog = New-Object Microsoft.Win32.OpenFileDialog
+    $dialog.Filter = $Filter
+    $dialog.Title = $Title
+    try {
+        if ($Current) {
+            $dir = Split-Path -Parent $Current
+            if ($dir -and (Test-Path -LiteralPath $dir)) { $dialog.InitialDirectory = $dir }
+        }
+    }
+    catch { }
+    if ($dialog.ShowDialog($window)) { return $dialog.FileName }
+    return $null
+}
+
+function Invoke-Guarded {
+    # Runs a UI action with the busy cursor and friendly error handling.
+    param([string]$FailureText, [scriptblock]$Action)
+    if ($state.Busy) { return }
+    Set-Busy $true
+    try { & $Action }
+    catch {
+        Set-Status $FailureText 0
+        Show-Error $_.Exception.Message
+    }
+    finally { Set-Busy $false }
+}
+
+function Set-DemoMode {
+    param([bool]$On)
+    $state.Demo = $On
+    Clear-Plan
+    $state.RollbackPlan = $null
+    $ui.RollbackGrid.ItemsSource = $null
+    try { Disconnect-SmtpMigrationExchangeOnline } catch { }
+    try { Disconnect-SmtpMigrationExchangeServer } catch { }
+    $state.Report = $null; $state.MbxPlan = $null; $state.Moves = $null
+    Show-ToolsRows -Rows @() -Summary ''
+    if ($On) {
+        Connect-SmtpMigrationDemo | Out-Null
+        $window.Title = 'SMTP Migration Utility (DEMO MODE)'
+        $ui.DemoBanner.Visibility = 'Visible'
+        $ui.OldDomainBox.Text = 'old.example.com'
+        $ui.NewDomainBox.Text = 'new.example.gov'
+        $ui.UseListRadio.IsChecked = $true
+        $ui.IdentityListBox.Text = if ($ui.TargetCloudRadio.IsChecked) { $SmtpMigrationDemoCloudIdentifiers } else { $SmtpMigrationDemoIdentifiers }
+        $ui.RoutingDomainBox.Text = 'tenant.mail.onmicrosoft.com'
+        $ui.ToolsListBox.Text = "Jane Smith`r`nadoe`r`ncontractor1@old.example.com"
+        Update-DomainInfo
+        Write-Log 'Demo mode ON. Sample accounts loaded. Try Step 4, then Apply, then Undo. Connect Exchange Online to see cloud-only accounts.'
+    }
+    else {
+        # Forget the demo connection; the next action connects to the real directory.
+        InModuleScopeReset
+        $window.Title = 'SMTP Migration Utility'
+        $ui.DemoBanner.Visibility = 'Collapsed'
+        $ui.OldDomainBox.Text = ''
+        $ui.NewDomainBox.Text = ''
+        $ui.IdentityListBox.Text = ''
+        $ui.RoutingDomainBox.Text = ''
+        $ui.ToolsListBox.Text = ''
+        $state.DomainInfo = $null
+        $ui.DomainInfoText.Text = 'Connect to Active Directory to see the domain, its sign-in suffixes and the email domains your accounts use.'
+        Set-PickItems $ui.OldDomainPick @(); Set-PickItems $ui.NewDomainPick @()
+        Update-UpnSuffixNote
+        Write-Log 'Demo mode OFF. Connect to Active Directory to work with real accounts.'
+    }
+    Update-ConnectionText
+    Update-ApplyState
+}
+
+function InModuleScopeReset {
+    $m = Get-Module SmtpMigration
+    & $m { $script:Fake = $null; $script:Ad.Connected = $false; $script:Ad.Mode = $null; $script:Cloud.Connected = $false; $script:Cloud.Mode = $null }
+}
+
+# -----------------------------------------------------------------------------
+# Initial values
+# -----------------------------------------------------------------------------
+
+$ui.OutputBox.Text = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'SMTP-Migration'
+if ($Server) { $ui.ServerBox.Text = $Server }
+
+# -----------------------------------------------------------------------------
+# Event handlers
+# -----------------------------------------------------------------------------
+
+$settingsChanged = { Update-ApplyState }
+foreach ($name in @('OldDomainBox', 'NewDomainBox', 'CsvBox', 'IdentityListBox', 'RoutingDomainBox')) { $ui[$name].Add_TextChanged($settingsChanged) }
+$ui.NewLocalPartBox.Add_SelectionChanged($settingsChanged)
+$ui.UpdateUpnBox.Add_Click({ $ui.UpnModeBox.IsEnabled = [bool]$ui.UpdateUpnBox.IsChecked; Update-ApplyState })
+$changeChanged = {
+    $smtp = [bool]$ui.ChangeSmtpRadio.IsChecked
+    $routing = [bool]$ui.ChangeRoutingRadio.IsChecked
+    $ui.UpdateUpnBox.Visibility = if ($smtp) { 'Visible' } else { 'Collapsed' }
+    $ui.UpnModeBox.Visibility = if ($smtp) { 'Visible' } else { 'Collapsed' }
+    $ui.NewLocalPartBox.Visibility = if ($smtp) { 'Visible' } else { 'Collapsed' }
+    $ui.RoutingPanel.Visibility = if ($routing) { 'Visible' } else { 'Collapsed' }
+    $ui.OldDomainBox.IsEnabled = -not $routing
+    $ui.NewDomainBox.IsEnabled = -not $routing
+    $ui.RoutingDomainBox.IsEnabled = $routing -and ((Get-ComboTag $ui.RoutingActionBox 'RoutingAddress') -ne 'ClearTargetAddress')
+    if ($routing) { $ui.TargetAdRadio.IsChecked = $true }
+    $ui.TargetCloudRadio.IsEnabled = -not $routing
+    $ui.FindAllButton.Content = if ($routing) { 'Find accounts for this change' } else { 'Find all on the old domain' }
+    foreach ($col in $ui.PlanGrid.Columns) {
+        $h = [string]$col.Header
+        if ($h -eq 'targetAddress now' -or $h -eq 'New targetAddress') { $col.Visibility = if ($routing) { 'Visible' } else { 'Collapsed' } }
+        if ($h -eq 'New address' -or $h -eq 'New sign-in') { $col.Visibility = if ($routing) { 'Collapsed' } else { 'Visible' } }
+        if ($h -eq 'Extra new aliases') { $col.Header = if ($routing) { 'Routing address to add' } else { 'Extra new aliases' } }
+        if ($h -eq 'Routing address to add' -and -not $routing) { $col.Header = 'Extra new aliases' }
+    }
+    Update-ApplyState
+}
+$ui.ChangeSmtpRadio.Add_Checked($changeChanged)
+$ui.ChangeUpnRadio.Add_Checked($changeChanged)
+$ui.ChangeRoutingRadio.Add_Checked($changeChanged)
+$ui.RoutingActionBox.Add_SelectionChanged($changeChanged)
+$ui.UpnModeBox.Add_SelectionChanged($settingsChanged)
+$ui.ApplyConfirmBox.Add_TextChanged({ Update-ApplyState })
+$ui.RollbackConfirmBox.Add_TextChanged({ Update-RollbackState })
+$ui.FilterBox.Add_SelectionChanged({ Show-Plan })
+$ui.ServerBox.Add_TextChanged({ InModuleScopeResetAd })
+$ui.AltCredBox.Add_Click({ $state.Credential = $null })
+
+function InModuleScopeResetAd {
+    if ($state.Demo) { return }
+    $m = Get-Module SmtpMigration
+    & $m { $script:Ad.Connected = $false }
+    Update-ConnectionText
+}
+
+$targetChanged = {
+    if ($state.Demo) {
+        $ui.IdentityListBox.Text = if ($ui.TargetCloudRadio.IsChecked) { $SmtpMigrationDemoCloudIdentifiers } else { $SmtpMigrationDemoIdentifiers }
+    }
+    Update-ApplyState
+}
+$ui.TargetAdRadio.Add_Checked($targetChanged)
+$ui.TargetCloudRadio.Add_Checked($targetChanged)
+
+$toggleSource = {
+    $csv = [bool]$ui.UseCsvRadio.IsChecked
+    $ui.CsvPanel.Visibility = if ($csv) { 'Visible' } else { 'Collapsed' }
+    $ui.IdentityListBox.Visibility = if ($csv) { 'Collapsed' } else { 'Visible' }
+    Update-ApplyState
+}
+$ui.UseCsvRadio.Add_Checked($toggleSource)
+$ui.UseListRadio.Add_Checked($toggleSource)
+& $toggleSource
+
+$ui.DemoModeBox.Add_Click({
+        try { Set-DemoMode ([bool]$ui.DemoModeBox.IsChecked) } catch { Show-Error $_.Exception.Message }
+    })
+
+$ui.GuideButton.Add_Click({
+        try { Start-Process 'https://github.com/TechSavage1989/SMTP-Migration-Utility#how-to-use' }
+        catch { Show-Message 'The guide is at https://github.com/TechSavage1989/SMTP-Migration-Utility (How to use).' }
+    })
+
+# --- Connect page extras -------------------------------------------------------
+$ui.GoMigrateButton.Add_Click({ $ui.Tabs.SelectedIndex = 1 })
+$ui.RefreshDomainsButton.Add_Click({
+        Invoke-Guarded 'Could not read the domains.' { Update-DomainInfo; Set-Status 'Domains refreshed.' 100 }
+    })
+$ui.OldDomainPick.Add_SelectionChanged({
+        if ($ui.OldDomainPick.SelectedItem) { $ui.OldDomainBox.Text = [string]$ui.OldDomainPick.SelectedItem; $ui.OldDomainPick.SelectedIndex = -1 }
+    })
+$ui.NewDomainPick.Add_SelectionChanged({
+        if ($ui.NewDomainPick.SelectedItem) { $ui.NewDomainBox.Text = [string]$ui.NewDomainPick.SelectedItem; $ui.NewDomainPick.SelectedIndex = -1 }
+    })
+$ui.NewDomainBox.Add_TextChanged({ Update-UpnSuffixNote })
+$ui.UpdateUpnBox.Add_Click({ Update-UpnSuffixNote })
+foreach ($n in @('ChangeSmtpRadio', 'ChangeUpnRadio', 'ChangeRoutingRadio', 'TargetAdRadio', 'TargetCloudRadio')) { $ui[$n].Add_Checked({ Update-UpnSuffixNote }) }
+
+$ui.AddUpnSuffixButton.Add_Click({
+        $suffix = $ui.NewDomainBox.Text.Trim().ToLowerInvariant()
+        if (-not $state.DomainInfo) { return }
+        if (-not $state.DomainInfo.CanAddUpnSuffix) {
+            Show-Message ("This account cannot add sign-in (UPN) suffixes to the forest. That needs a member of Enterprise Admins (or rights delegated on the forest's Partitions container).`n`n" +
+                "Either tick 'Use other credentials' on the Connect page and connect as an Enterprise Admin, or ask one to add '$suffix' in Active Directory Domains and Trusts (right-click the top item > Properties > UPN Suffixes).") -Icon 'Warning'
+            return
+        }
+        $ok = Show-TypedConfirm -Title 'Add a sign-in suffix' -Word 'ADD' -ActionText 'Add suffix' -Text ("Add '$suffix' as a sign-in (UPN) suffix for the whole forest?`n`n" +
+            "This lets accounts sign in as name@$suffix. It changes no accounts by itself. A backup is saved first, and you can remove the suffix again on the 'Undo a run' page as long as no account uses it.")
+        if (-not $ok) { return }
+        Invoke-Guarded 'The sign-in suffix was not added.' {
+            $r = Add-SmtpMigrationUpnSuffix -Suffix $suffix -Confirmation 'ADD' -OutputRoot $ui.OutputBox.Text.Trim()
+            Write-Log "Added sign-in suffix $($r.Suffix). Undo file: $($r.BackupJson)"
+            $ui.BackupBox.Text = $r.BackupJson
+            Update-DomainInfo
+            Set-Status "Sign-in suffix $($r.Suffix) added." 100
+            Show-Message "'$($r.Suffix)' is now a sign-in suffix.`n`nTo remove it again, use 'Undo a run' with:`n$($r.BackupJson)"
+        }
+    })
+
+# --- Step 3 extras: sample CSV, OU tree, group search ---------------------------
+$ui.SampleCsvButton.Add_Click({
+        $dialog = New-Object Microsoft.Win32.SaveFileDialog
+        $dialog.Filter = 'CSV file (*.csv)|*.csv'
+        $dialog.FileName = 'Accounts-to-change.csv'
+        $dialog.Title = 'Save a sample CSV to fill in'
+        try { $dialog.InitialDirectory = $(if (Test-Path -LiteralPath $ui.OutputBox.Text.Trim()) { $ui.OutputBox.Text.Trim() } else { [Environment]::GetFolderPath('MyDocuments') }) } catch { }
+        if (-not $dialog.ShowDialog($window)) { return }
+        try {
+            [IO.File]::WriteAllText($dialog.FileName, $script:SampleCsv.Replace("`r`n", "`n").Replace("`n", "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($true)))
+            $ui.UseCsvRadio.IsChecked = $true
+            $ui.CsvBox.Text = $dialog.FileName
+            Write-Log "Sample CSV saved: $($dialog.FileName). Replace the example rows with your accounts (the Notes column is ignored)."
+            if (Confirm-Action -Title 'Sample CSV saved' -Text "Saved:`n$($dialog.FileName)`n`nIt has an example row for each way to pick an account. Open it now (Excel or Notepad) to fill it in?") {
+                Start-Process -FilePath $dialog.FileName
+            }
+        }
+        catch { Show-Error "Could not save the sample: $($_.Exception.Message)" }
+    })
+
+$ui.PickOuButton.Add_Click({
+        if ($state.Busy) { return }
+        try {
+            Set-Busy $true
+            Connect-Ad -IfNeeded
+            Set-Status 'Reading OUs...'
+            $ous = @(Get-SmtpMigrationOrganizationalUnits)
+            Set-Status "$($ous.Count) OU(s) found." 100
+        }
+        catch { Set-Busy $false; Show-Error $_.Exception.Message; return }
+        Set-Busy $false
+        if ($ous.Count -eq 0) { Show-Message 'No OUs were found in this domain.'; return }
+        $dn = Show-OuPicker -Ous $ous -Current $ui.LimitOuBox.Text.Trim()
+        if ($dn) { $ui.LimitOuBox.Text = $dn }
+    })
+
+$ui.PickGroupButton.Add_Click({
+        if ($state.Busy) { return }
+        try { Set-Busy $true; Connect-Ad -IfNeeded }
+        catch { Set-Busy $false; Show-Error $_.Exception.Message; return }
+        Set-Busy $false
+        $g = Show-GroupPicker -Initial $ui.LimitGroupBox.Text.Trim()
+        if ($g) { $ui.LimitGroupBox.Text = $g }
+    })
+
+# --- Settings, updates, log ---------------------------------------------------
+$ui.LogToggle.Add_Click({
+        $show = $ui.LogBox.Visibility -ne 'Visible'
+        $ui.LogBox.Visibility = $(if ($show) { 'Visible' } else { 'Collapsed' })
+        $ui.LogToggle.Content = $(if ($show) { 'Hide activity log' } else { 'Show activity log' })
+        if ($show) { $ui.LogBox.ScrollToEnd() }
+    })
+$ui.ThemeBox.Add_SelectionChanged({
+        $t = Get-ComboTag $ui.ThemeBox 'System'
+        $script:AppSettings.Theme = $t
+        Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings
+        Set-AppTheme $t
+    })
+$ui.AutoCheckBox.Add_Click({
+        $script:AppSettings.AutoCheck = [bool]$ui.AutoCheckBox.IsChecked
+        Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings
+        Update-AppUpdateViews
+    })
+$ui.CheckUpdatesButton.Add_Click({ Start-AppUpdateCheck -Reason Manual })
+$ui.ReleaseHistoryButton.Add_Click({ try { Start-Process $script:AppReleasesUrl } catch { } })
+$ui.OpenDataFolderButton.Add_Click({ try { Start-Process explorer.exe -ArgumentList "`"$DataRoot`"" } catch { } })
+
+$ui.SelfTestButton.Add_Click({
+        Invoke-Guarded 'Self-test could not run.' {
+            Write-Log 'Self-test: running against built-in sample data (nothing real is touched)...'
+            Clear-Plan
+            $results = @(Invoke-SmtpMigrationSelfTest -OnResult {
+                    param($r)
+                    Write-Log ("  {0}  {1}{2}" -f $r.Result, $r.Test, $(if ($r.Detail) { " - $($r.Detail)" } else { '' }))
+                })
+            $failed = @($results | Where-Object { $_.Result -ne 'PASS' }).Count
+            $ui.PlanGrid.ItemsSource = $null
+            $ui.PlanGrid.ItemsSource = $results
+            # The self-test used the demo store; reset so real work starts clean.
+            if ($state.Demo) { Connect-SmtpMigrationDemo | Out-Null } else { InModuleScopeReset }
+            Update-ConnectionText
+            if ($failed -eq 0) {
+                Set-Status "Self-test passed: all $($results.Count) checks." 100
+                Show-Message "All $($results.Count) self-test checks passed on PowerShell $($PSVersionTable.PSVersion)."
+            }
+            else {
+                Set-Status "Self-test: $failed of $($results.Count) checks FAILED." 0
+                Show-Message "$failed of $($results.Count) self-test checks failed. Details are in the log at the bottom of the window. Please send them to whoever supports this tool." -Icon 'Warning'
+            }
+        }
+    })
+
+$ui.ConnectAdButton.Add_Click({
+        Invoke-Guarded 'Could not connect to Active Directory.' { Connect-Ad; Set-Status 'Connected to Active Directory.' 100 }
+    })
+
+$ui.CloudCheckButton.Add_Click({
+        Invoke-Guarded 'Check failed.' {
+            $rows = @(Get-SmtpMigrationCloudPrerequisites)
+            foreach ($r in $rows) { Write-Log ("  {0}  {1}: {2}" -f $(if ($r.Ok) { 'OK  ' } else { 'MISSING' }), $r.Check, $r.Detail) }
+            $missing = @($rows | Where-Object { -not $_.Ok })
+            if ($missing.Count -eq 0) { Show-Message 'This computer has everything needed for Exchange Online.' }
+            else { Show-Message ("This computer needs the following for Exchange Online (the Active Directory part works without them):`n`n" + (($missing | ForEach-Object { "- $($_.Check): $($_.Detail)" }) -join "`n")) -Icon 'Warning' }
+        }
+    })
+
+$ui.CloudInstallButton.Add_Click({
+        Invoke-Guarded 'Could not install the Exchange Online module.' {
+            if (-not (Confirm-Action 'Download and install Microsoft''s Exchange Online PowerShell module for your account? This needs internet access.' 'Install module')) { return }
+            Set-Status 'Installing the Exchange Online module (this can take a minute)...'
+            Install-SmtpMigrationExchangeModule
+            Write-Log 'Exchange Online module installed.'
+            Set-Status 'Exchange Online module installed.' 100
+            Show-Message 'Installed. Click Connect next to Exchange Online to sign in.'
+        }
+    })
+
+$ui.ConnectCloudButton.Add_Click({
+        Invoke-Guarded 'Could not connect to Exchange Online.' {
+            if ($state.Demo) {
+                $info = Connect-SmtpMigrationDemoCloud
+            }
+            else {
+                Set-Status 'Signing in to Exchange Online (a Microsoft sign-in window will open)...'
+                $info = Connect-SmtpMigrationExchangeOnline -UserPrincipalName $ui.CloudAdminBox.Text.Trim() -Environment (Get-ComboTag $ui.CloudEnvBox 'O365Default')
+            }
+            Write-Log "Exchange Online: connected to $($info.Organization). Accepted domains: $(@($info.AcceptedDomains) -join ', ')"
+            Update-ConnectionText
+            Set-Status 'Connected to Exchange Online.' 100
+            Clear-Plan
+        }
+    })
+
+$ui.BrowseCsvButton.Add_Click({
+        $file = Select-File -Filter 'CSV files (*.csv)|*.csv|All files (*.*)|*.*' -Title 'Select the list of accounts to change' -Current $ui.CsvBox.Text
+        if ($file) { $ui.CsvBox.Text = $file }
+    })
+
+$ui.BrowseOutputButton.Add_Click({
+        $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+        $dialog.Description = 'Folder for backups, plans and results'
+        if ($ui.OutputBox.Text -and (Test-Path -LiteralPath $ui.OutputBox.Text)) { $dialog.SelectedPath = $ui.OutputBox.Text }
+        if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $ui.OutputBox.Text = $dialog.SelectedPath }
+    })
+
+$ui.OpenFolderButton.Add_Click({
+        if ($state.Paths -and (Test-Path -LiteralPath $state.Paths.Folder)) { Start-Process explorer.exe -ArgumentList "`"$($state.Paths.Folder)`"" }
+    })
+
+$ui.FindAllButton.Add_Click({
+        Invoke-Guarded 'Search failed.' {
+            $dir = Get-Directory
+            $change = Get-Change
+            $routing = Test-RoutingChange
+            $old = ''
+            $routingDomain = ''
+            if ($routing) {
+                if ($change -eq 'RoutingAddress') { $routingDomain = ConvertTo-SmtpMigrationDomain $ui.RoutingDomainBox.Text }
+            }
+            else { $old = ConvertTo-SmtpMigrationDomain $ui.OldDomainBox.Text }
+            if ($dir -eq 'AD') { Connect-Ad -IfNeeded } else { Assert-CloudConnected }
+            Set-Status 'Searching...'
+            $found = @(Find-SmtpMigrationCandidates -OldDomain $old -Directory $dir -Change $change -SearchBase $ui.LimitOuBox.Text -MemberOfGroup $ui.LimitGroupBox.Text -RoutingDomain $routingDomain)
+            $ui.UseListRadio.IsChecked = $true
+            $what = switch ($change) {
+                'UpnOnly' { "whose sign-in name is @$old" }
+                'RoutingAddress' { "without an @$routingDomain routing address" }
+                'ClearTargetAddress' { 'with an on-premises mailbox but a Microsoft 365 targetAddress' }
+                default { "whose main address is @$old" }
+            }
+            $ui.IdentityListBox.Text = "# $($found.Count) account(s) $what. Delete lines you do not want.`r`n" + (($found | ForEach-Object { if ($_.PSObject.Properties['EmailAddress']) { $_.EmailAddress } else { $_.Username } }) -join "`r`n")
+            Write-Log "Found $($found.Count) account(s) $what in $(if ($dir -eq 'EXO') { 'Exchange Online (cloud-only)' } else { 'Active Directory' })."
+            Set-Status "Found $($found.Count) account(s). Review the list, then run the check." 100
+        }
+    })
+
+function Assert-CloudConnected {
+    if (-not (Get-SmtpMigrationConnection).CloudConnected) {
+        throw 'Connect to Exchange Online first (Step 1, right-hand side).'
+    }
+}
+
+$ui.PreflightButton.Add_Click({
+        Invoke-Guarded 'Check failed.' {
+            Clear-Plan
+
+            $routing = Test-RoutingChange
+            $old = ''; $new = ''; $routingDomain = ''
+            if ($routing) {
+                if ((Get-Change) -ne 'ClearTargetAddress') { $routingDomain = ConvertTo-SmtpMigrationDomain $ui.RoutingDomainBox.Text }
+            }
+            else {
+                $old = ConvertTo-SmtpMigrationDomain $ui.OldDomainBox.Text
+                $new = ConvertTo-SmtpMigrationDomain $ui.NewDomainBox.Text
+                if ($old -eq $new) { throw 'The old and new domains are the same.' }
+            }
+
+            if ($ui.UseCsvRadio.IsChecked) {
+                $targets = @(Import-SmtpMigrationTargets -CsvPath $ui.CsvBox.Text.Trim().Trim('"'))
+            }
+            else {
+                $targets = @(Import-SmtpMigrationTargets -Identity @($ui.IdentityListBox.Text))
+            }
+            if ($targets.Count -eq 0) { throw 'The list of accounts is empty.' }
+
+            $dir = Get-Directory
+            if ($dir -eq 'AD') { Connect-Ad -IfNeeded } else { Assert-CloudConnected }
+
+            $key = Get-SettingsKey
+            $change = Get-Change
+            $upn = ($change -eq 'Smtp') -and [bool]$ui.UpdateUpnBox.IsChecked
+            $mode = Get-ComboTag $ui.UpnModeBox 'KeepUpnPrefix'
+            $localPart = Get-ComboTag $ui.NewLocalPartBox 'Current'
+            if ($routing) {
+                Write-Log "Check: $($targets.Count) account(s) in AD, hybrid routing change '$change'$(if ($routingDomain) { " using $routingDomain" })."
+            }
+            else {
+                $what = if ($change -eq 'UpnOnly') { 'sign-in names only' } elseif ($upn) { "email addresses + sign-in names ($mode)" } else { 'email addresses (sign-in names unchanged)' }
+                Write-Log "Check: $($targets.Count) account(s) in $dir, $old -> $new, changing $what$(if ($change -eq 'Smtp' -and $localPart -eq 'Username') { ', new address = logon name' })."
+            }
+
+            $preflight = Invoke-SmtpMigrationPreflight -Directory $dir -Change $change -Targets $targets -OldDomain $old -NewDomain $new -UpdateUpn:$upn -UpnMode $mode -RoutingDomain $routingDomain -NewLocalPart $localPart -OnProgress $progressCallback
+
+            $folder = New-SmtpMigrationOutputFolder -Root $ui.OutputBox.Text.Trim() -Label $(if ($dir -eq 'EXO') { 'Cloud' } else { 'AD' })
+            $paths = Save-SmtpMigrationPreflight -Preflight $preflight -OutputFolder $folder
+
+            $state.Preflight = $preflight
+            $state.Paths = $paths
+            $state.SettingsKey = $key
+            $ui.BackupBox.Text = $paths.BackupJson
+            Show-Plan
+
+            $s = Get-SmtpMigrationSummary -Preflight $preflight
+            Write-Log "Check done: ready $($s.Ready), left out $($s.Excluded), skipped $($s.Skip), errors $($s.Errors). Nothing was changed."
+            Write-Log "Backup and plan saved in $($paths.Folder)"
+            Set-Status 'Check complete. Review the list (leave out any you do not want), then type APPLY.' 100
+        }
+    })
+
+function Get-SelectedGuids {
+    @($ui.PlanGrid.SelectedItems | ForEach-Object { if ($_.PSObject.Properties['ObjectGUID'] -and $_.ObjectGUID) { [string]$_.ObjectGUID } })
+}
+
+function Save-PlanCsv {
+    Save-SmtpMigrationPreflight -Preflight $state.Preflight -OutputFolder $state.Paths.Folder | Out-Null
+}
+
+$ui.ExcludeButton.Add_Click({
+        if (-not $state.Preflight) { return }
+        $n = Set-SmtpMigrationPlanInclusion -Preflight $state.Preflight -ObjectGUID (Get-SelectedGuids) -Include $false
+        Save-PlanCsv; Show-Plan; Update-ApplyState
+        Write-Log "Left out $n account(s) from this run."
+    })
+
+$ui.IncludeButton.Add_Click({
+        if (-not $state.Preflight) { return }
+        $n = Set-SmtpMigrationPlanInclusion -Preflight $state.Preflight -ObjectGUID (Get-SelectedGuids) -Include $true
+        Save-PlanCsv; Show-Plan; Update-ApplyState
+        Write-Log "Put back $n account(s)."
+    })
+
+$ui.FirstNButton.Add_Click({
+        if (-not $state.Preflight) { return }
+        $first = 0
+        if (-not [int]::TryParse($ui.FirstNBox.Text.Trim(), [ref]$first) -or $first -lt 1) { Show-Error 'Enter a number of 1 or more.'; return }
+        $n = Limit-SmtpMigrationPlan -Preflight $state.Preflight -First $first
+        Save-PlanCsv; Show-Plan; Update-ApplyState
+        Write-Log "Keeping only the first $first READY account(s); left out $n."
+    })
+
+$ui.BatchButton.Add_Click({
+        if (-not $state.Preflight) { return }
+        $size = 0
+        if (-not [int]::TryParse($ui.BatchSizeBox.Text.Trim(), [ref]$size) -or $size -lt 1) { Show-Error 'Enter a batch size of 1 or more.'; return }
+        $folder = Join-Path $state.Paths.Folder 'Batches'
+        $files = @(Export-SmtpMigrationBatches -Preflight $state.Preflight -BatchSize $size -OutputFolder $folder)
+        Write-Log "Saved $($files.Count) batch file(s) in $folder. Load one at a time as the CSV list."
+        Show-Message "Saved $($files.Count) batch file(s) in:`n$folder`n`nFor each batch: choose the file in Step 3, run the check, then apply."
+    })
+
+$ui.NoticeButton.Add_Click({
+        if (-not $state.Preflight) { return }
+        $rows = if ($state.Results) { $state.Results } else { $state.Preflight.Plan }
+        $notice = Export-SmtpMigrationUserNotice -Rows $rows -OutputFolder $state.Paths.Folder
+        Write-Log "User notice: $($notice.Count) person/people. List: $($notice.ListCsv)  Template: $($notice.Template)"
+        Show-Message "Saved a list of $($notice.Count) affected account(s) and a ready-to-edit notice:`n`n$($notice.ListCsv)`n$($notice.Template)"
+    })
+
+$ui.ApplyButton.Add_Click({
+        if ($state.Busy -or -not $state.Preflight -or $ui.ApplyConfirmBox.Text -cne 'APPLY') { return }
+        $readyCount = @($state.Preflight.Plan | Where-Object { $_.Status -eq 'READY' }).Count
+        $where = if ($state.Demo) { 'the DEMO data' } elseif ((Get-Directory) -eq 'EXO') { "Exchange Online ($((Get-SmtpMigrationConnection).Organization))" } else { "Active Directory ($((Get-SmtpMigrationConnection).AdServer))" }
+        if (-not (Confirm-Action "Change $readyCount account(s) in $where now?`n`nA backup was saved to:`n$($state.Paths.BackupJson)" 'Confirm changes')) {
+            Write-Log 'Apply cancelled. Nothing was changed.'
+            return
+        }
+
+        Invoke-Guarded 'Apply failed.' {
+            Write-Log "Applying $readyCount change(s)..."
+            $results = @(Invoke-SmtpMigrationApply -Preflight $state.Preflight -Confirmation $ui.ApplyConfirmBox.Text -OnProgress $progressCallback)
+            Save-SmtpMigrationResults -Results $results -Path $state.Paths.ResultsCsv
+            $state.Results = $results
+
+            foreach ($r in $results) {
+                if ($r.Result -eq 'SUCCESS' -and (Test-RoutingChange)) { Write-Log "  OK    $($r.Name): targetAddress now '$($r.TargetAddress)'" }
+                elseif ($r.Result -eq 'SUCCESS') { Write-Log "  OK    $($r.Name): $($r.OldPrimarySMTP) -> $($r.NewPrimarySMTP) (sign-in: $($r.UPNResult))" }
+                else { Write-Log "  FAIL  $($r.Name): $($r.Error)  Partial change: $($r.PartialChange)" }
+            }
+
+            $ok = @($results | Where-Object { $_.Result -eq 'SUCCESS' }).Count
+            $bad = $results.Count - $ok
+            $ui.PlanGrid.ItemsSource = $null
+            $ui.PlanGrid.ItemsSource = $results
+            $ui.SummaryText.Text = "Applied: $ok succeeded, $bad failed."
+            $ui.ApplyConfirmBox.Text = ''
+            Write-Log "Results saved: $($state.Paths.ResultsCsv)"
+            Set-Status "Apply complete: $ok succeeded, $bad failed." 100
+
+            $next = if ((Get-Directory) -eq 'AD') { "`n`nNext: click 'Run delta sync now' (or wait for the next automatic sync) so Microsoft 365 picks up the change." } else { '' }
+            Show-Message "$ok account(s) changed and verified, $bad failed.$next`n`nTo undo, use the 'Undo a run' tab with:`n$($state.Paths.BackupJson)" -Icon $(if ($bad) { 'Warning' } else { 'Information' })
+        }
+    })
+
+$ui.SyncButton.Add_Click({
+        Invoke-Guarded 'Delta sync failed.' {
+            if ($state.Demo) { Write-Log 'Demo mode: a delta sync would start now on the Entra Connect server.'; Show-Message 'Demo mode: no sync was started.'; return }
+            $server = $ui.SyncServerBox.Text.Trim()
+            Set-Status "Starting delta sync on $(if ($server) { $server } else { 'this computer' })..."
+            $r = Invoke-SmtpMigrationDeltaSync -SyncServer $server -Credential $(if ($ui.AltCredBox.IsChecked) { $state.Credential } else { $null })
+            Write-Log "Delta sync started on $($r.Server): $($r.Result)"
+            Set-Status 'Delta sync started.' 100
+            Show-Message "Delta sync started on $($r.Server) ($($r.Result)). Changes usually appear in Microsoft 365 within a few minutes."
+        }
+    })
+
+$ui.BrowseBackupButton.Add_Click({
+        $file = Select-File -Filter 'Backup (PreChange-Backup.json)|PreChange-Backup.json|JSON files (*.json)|*.json' -Title 'Select a PreChange-Backup.json' -Current $ui.BackupBox.Text
+        if ($file) { $ui.BackupBox.Text = $file }
+    })
+
+$ui.BackupBox.Add_TextChanged({ $state.RollbackPlan = $null; $ui.RollbackGrid.ItemsSource = $null; Update-RollbackState })
+
+$ui.RollbackPreviewButton.Add_Click({
+        Invoke-Guarded 'Preview failed.' {
+            $state.RollbackPlan = $null
+            $ui.RollbackConfirmBox.Text = ''
+            $path = $ui.BackupBox.Text.Trim().Trim('"')
+            $kind = ''
+            try {
+                $doc = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+                if ($doc.PSObject.Properties['Kind']) { $kind = [string]$doc.Kind }
+                $needsAd = ($kind -ne 'MailboxType') -and (@($doc.Objects | Where-Object { $_ -and (-not $_.PSObject.Properties['Directory'] -or [string]$_.Directory -eq 'AD') }).Count -gt 0)
+            }
+            catch { $needsAd = $true }
+            if ($needsAd -and -not (Get-SmtpMigrationConnection).AdConnected) { Connect-Ad -IfNeeded }
+            Write-Log "Undo preview from $path"
+            $plan = @(Get-SmtpMigrationRollbackPlan -BackupPath $path -OnProgress $progressCallback)
+            $state.RollbackPlan = $plan
+            $ui.RollbackGrid.ItemsSource = $plan
+            $restore = @($plan | Where-Object { $_.Status -eq 'RESTORE' }).Count
+            Write-Log "Undo preview: $restore of $($plan.Count) account(s) differ from the backup. Nothing was changed."
+            Set-Status 'Preview complete.' 100
+        }
+    })
+
+$ui.RollbackButton.Add_Click({
+        if ($state.Busy -or -not $state.RollbackPlan -or $ui.RollbackConfirmBox.Text -cne 'ROLLBACK') { return }
+        $count = @($state.RollbackPlan | Where-Object { $_.Status -eq 'RESTORE' }).Count
+        if (-not (Confirm-Action "Put $count account(s) back exactly as they were in the backup?" 'Confirm undo')) { Write-Log 'Undo cancelled.'; return }
+
+        Invoke-Guarded 'Undo failed.' {
+            $results = @(Invoke-SmtpMigrationRollback -RollbackPlan $state.RollbackPlan -Confirmation $ui.RollbackConfirmBox.Text -OnProgress $progressCallback)
+            $folder = Split-Path -Parent $ui.BackupBox.Text.Trim().Trim('"')
+            $csv = Join-Path $folder ('Rollback-Results-{0}.csv' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+            Save-SmtpMigrationResults -Results $results -Path $csv
+            foreach ($r in $results) { Write-Log ("  {0,-8} {1} {2}" -f $r.Result, $r.Name, $r.Error) }
+            $ok = @($results | Where-Object { $_.Result -eq 'RESTORED' }).Count
+            $state.RollbackPlan = $null
+            $ui.RollbackConfirmBox.Text = ''
+            $ui.RollbackGrid.ItemsSource = $results
+            Write-Log "Undo results: $csv"
+            Set-Status "Undo complete: $ok restored, $($results.Count - $ok) failed." 100
+            Clear-Plan    # the directory changed, so any earlier check is out of date
+            Show-Message "$ok account(s) restored, $($results.Count - $ok) failed. Run a delta sync so Microsoft 365 picks up the change."
+        }
+    })
+
+# -----------------------------------------------------------------------------
+# Reports and tools tab
+# -----------------------------------------------------------------------------
+
+function Get-OptionalDomain {
+    param([string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return '' }
+    try { return (ConvertTo-SmtpMigrationDomain $Text) } catch { return '' }
+}
+
+$ui.MbxConfirmBox.Add_TextChanged({ Update-ToolsState })
+$ui.ApproveConfirmBox.Add_TextChanged({ Update-ToolsState })
+
+$ui.ExchConnectButton.Add_Click({
+        Invoke-Guarded 'Could not connect to the Exchange server.' {
+            if ($state.Demo) { throw 'Demo mode has no Exchange server. Use Exchange Online (connect the demo Exchange Online in Step 1).' }
+            $cred = $null
+            if ($ui.AltCredBox.IsChecked) {
+                if (-not $state.Credential) { $state.Credential = Get-Credential -Message 'Exchange / AD admin account (DOMAIN\user)' }
+                $cred = $state.Credential
+            }
+            Set-Status "Connecting to $($ui.ExchServerBox.Text.Trim())..."
+            $info = Connect-SmtpMigrationExchangeServer -Server $ui.ExchServerBox.Text -Credential $cred
+            Write-Log "Exchange server: connected to $($info.Server)$(if ($info.Organization) { " ($($info.Organization))" })."
+            Update-ConnectionText
+            Set-Status 'Connected to the Exchange server.' 100
+        }
+    })
+
+$ui.RunReportButton.Add_Click({
+        Invoke-Guarded 'Report failed.' {
+            $report = Get-ComboTag $ui.ReportBox 'AdMailAccounts'
+            $source = Get-ComboTag $ui.ReportSourceBox 'EXO'
+            if (@('AdMailAccounts', 'AdGroupMembers', 'NameLookup') -contains $report) { $source = 'AD'; Connect-Ad -IfNeeded }
+            if (@('SyncStatus', 'MailboxMoves') -contains $report) { $source = 'EXO' }
+            if ($report -eq 'NameLookup' -and (Get-ToolsList).Count -eq 0) { throw 'Type the names to look up in the list box first (one per line).' }
+            Write-Log "Report: $report ($source)..."
+            $result = Export-SmtpMigrationReport -Report $report -Source $source -OutputRoot $ui.OutputBox.Text.Trim() -OldDomain (Get-OptionalDomain $ui.OldDomainBox.Text) -NewDomain (Get-OptionalDomain $ui.NewDomainBox.Text) `
+                -SearchBase $ui.LimitOuBox.Text.Trim() -Identities (Get-ToolsList) -IncludeStatistics:([bool]$ui.IncludeStatsBox.IsChecked) -OnProgress $progressCallback
+            $state.Report = $result
+            Show-ToolsRows -Rows $result.Rows -Summary $result.Summary
+            Write-Log "Report saved in $($result.Folder): $($result.Summary)"
+            Set-Status 'Report complete. Nothing was changed.' 100
+        }
+    })
+
+$ui.OpenReportButton.Add_Click({
+        if ($state.Report -and (Test-Path -LiteralPath $state.Report.Folder)) { Start-Process explorer.exe -ArgumentList "`"$($state.Report.Folder)`"" }
+    })
+
+$ui.MbxPreviewButton.Add_Click({
+        Invoke-Guarded 'Preview failed.' {
+            $state.MbxPlan = $null; $state.MbxDone = $false; $ui.MbxConfirmBox.Text = ''
+            $ids = Get-ToolsList
+            if ($ids.Count -eq 0) { throw 'Type the mailboxes to convert in the list box (one per line).' }
+            $source = Get-ComboTag $ui.MbxSourceBox 'EXO'
+            $target = Get-ComboTag $ui.MbxTargetBox 'Shared'
+            $plan = @(Get-SmtpMigrationMailboxTypePlan -Identities $ids -Source $source -TargetType $target -OnProgress $progressCallback)
+            $state.MbxPlan = $plan
+            $ready = @($plan | Where-Object { $_.Status -eq 'READY' }).Count
+            Show-ToolsRows -Rows $plan -Summary "Convert to $($target.ToLowerInvariant()): $ready READY, $($plan.Count - $ready) skipped. Nothing was changed. Type APPLY to convert the READY ones."
+            Write-Log "Mailbox conversion preview: $ready of $($plan.Count) ready."
+            Set-Status 'Preview complete.' 100
+        }
+    })
+
+$ui.MbxApplyButton.Add_Click({
+        if ($state.Busy -or -not $state.MbxPlan -or $ui.MbxConfirmBox.Text -cne 'APPLY') { return }
+        $ready = @($state.MbxPlan | Where-Object { $_.Status -eq 'READY' }).Count
+        if (-not (Confirm-Action "Convert $ready mailbox(es) now? A backup is saved first so you can undo it on the 'Undo a run' tab." 'Confirm conversion')) { return }
+        Invoke-Guarded 'Conversion failed.' {
+            $out = Invoke-SmtpMigrationMailboxTypeChange -Plan $state.MbxPlan -Confirmation $ui.MbxConfirmBox.Text -OutputRoot $ui.OutputBox.Text.Trim() -OnProgress $progressCallback
+            $state.MbxDone = $true
+            $ui.MbxConfirmBox.Text = ''
+            $ok = @($out.Results | Where-Object { $_.Result -eq 'SUCCESS' }).Count
+            Show-ToolsRows -Rows $out.Results -Summary "Converted $ok, failed $($out.Results.Count - $ok). Undo: 'Undo a run' tab with $($out.Paths.BackupJson)"
+            foreach ($r in $out.Results) { Write-Log ("  {0,-8} {1} {2} -> {3} {4}" -f $r.Result, $r.Name, $r.OldType, $r.NewType, $r.Error) }
+            $ui.BackupBox.Text = $out.Paths.BackupJson
+            Set-Status "Conversion complete: $ok succeeded." 100
+            Show-Message "$ok mailbox(es) converted, $($out.Results.Count - $ok) failed.`n`nTo undo, use the 'Undo a run' tab with:`n$($out.Paths.BackupJson)"
+        }
+    })
+
+$ui.MovesPreviewButton.Add_Click({
+        Invoke-Guarded 'Could not read mailbox moves.' {
+            $state.Moves = $null; $ui.ApproveConfirmBox.Text = ''
+            $moves = @(Get-SmtpMigrationMovesNeedingApproval)
+            $state.Moves = $moves
+            Show-ToolsRows -Rows $moves -Summary "$($moves.Count) mailbox move(s) need approval. Type APPROVE to accept their skipped items."
+            Write-Log "Mailbox moves needing approval: $($moves.Count)."
+            Set-Status 'Done.' 100
+        }
+    })
+
+$ui.ApproveButton.Add_Click({
+        if ($state.Busy -or -not $state.Moves -or $ui.ApproveConfirmBox.Text -cne 'APPROVE') { return }
+        $count = @($state.Moves | Where-Object { $_.Status -eq 'READY' }).Count
+        if (-not (Confirm-Action "Approve the skipped items of $count mailbox move(s)? Those items will not be copied. This cannot be undone." 'Confirm approval')) { return }
+        Invoke-Guarded 'Approval failed.' {
+            $results = @(Approve-SmtpMigrationSkippedItems -Moves $state.Moves -Confirmation $ui.ApproveConfirmBox.Text)
+            $state.Moves = $null
+            $ui.ApproveConfirmBox.Text = ''
+            $folder = New-SmtpMigrationOutputFolder -Root $ui.OutputBox.Text.Trim() -Label 'MoveApproval'
+            Save-SmtpMigrationResults -Results $results -Path (Join-Path $folder 'Approval-Results.csv')
+            $ok = @($results | Where-Object { $_.Result -eq 'SUCCESS' }).Count
+            Show-ToolsRows -Rows $results -Summary "Approved $ok, failed $($results.Count - $ok). Results saved in $folder"
+            Write-Log "Approved skipped items for $ok move(s). Results: $folder"
+            Set-Status 'Approval complete.' 100
+        }
+    })
+
+# -----------------------------------------------------------------------------
+# Start
+# -----------------------------------------------------------------------------
+
+$window.Add_Loaded({ Set-ConsoleVisible $false })
+
+# Settings, theme and remembered entries.
+$script:AppSettings = Get-AppSettings -DataRoot $DataRoot
+$ui.AppVersionText.Text = $(if ($AppVersion -eq 'dev') { 'dev' } else { "v$AppVersion" })
+$ui.DataFolderText.Text = "Settings, update downloads and the previous version (for recovery) are kept in $DataRoot. Reports and backups are saved where 'Save reports to' points (by default Documents\SMTP-Migration)."
+$ui.AutoCheckBox.IsChecked = [bool]$script:AppSettings.AutoCheck
+foreach ($item in $ui.ThemeBox.Items) { if ([string]$item.Tag -eq $script:AppSettings.Theme) { $ui.ThemeBox.SelectedItem = $item } }
+Set-AppTheme $script:AppSettings.Theme
+if (-not $DemoMode -and -not $SmokeTest) {
+    foreach ($n in $script:RememberedFields) {
+        if ($script:AppSettings.Form.ContainsKey($n) -and $script:AppSettings.Form[$n]) { $ui[$n].Text = $script:AppSettings.Form[$n] }
+    }
+}
+
+$window.Add_SizeChanged({ Set-ResponsiveLayout })
+$window.Add_Closing({ Save-FormSettings })
+$window.Add_Activated({ if ($script:AppStarted) { Start-AppUpdateCheck -Reason Focus } })
+
+# One timer collects background update work; another runs the 5-minute check.
+$pump = New-Object System.Windows.Threading.DispatcherTimer
+$pump.Interval = [TimeSpan]::FromMilliseconds(400)
+$pump.Add_Tick({ try { Invoke-AppUpdatePump } catch { Write-Log "Update: $($_.Exception.Message)" } })
+$schedule = New-Object System.Windows.Threading.DispatcherTimer
+$schedule.Interval = [TimeSpan]::FromSeconds(60)
+$schedule.Add_Tick({ Start-AppUpdateCheck -Reason Timer })
+
+$window.Add_ContentRendered({
+        Set-ResponsiveLayout
+        # Tell an update helper that this version opened its window.
+        try {
+            $dir = Join-Path $DataRoot 'update'
+            if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+            [IO.File]::WriteAllText((Join-Path $dir "healthy-$AppVersion.txt"), [string]$PID)
+            Get-ChildItem -LiteralPath $dir -Filter 'SmtpMigrationUtility-*.exe' -ErrorAction SilentlyContinue | Where-Object {
+                $v = $_.BaseName -replace '^SmtpMigrationUtility-', ''; (Compare-AppVersion $v $AppVersion) -le 0 } | Remove-Item -Force -ErrorAction SilentlyContinue
+        }
+        catch { }
+        if ($SmokeTest) { Invoke-SmokeAndScreenshots; return }
+        if ($UpdatePreview) { Set-AppUpdatePreview $UpdatePreview }
+        $pump.Start()
+        $schedule.Start()
+        $script:AppStarted = $true
+        # The startup check runs in the background and never delays the window.
+        Start-AppUpdateCheck -Reason Startup
+    })
+
+Update-ConnectionText
+Update-ApplyState
+Update-RollbackState
+Update-ToolsState
+Write-Log "Ready. PowerShell $($PSVersionTable.PSVersion) on $([Environment]::OSVersion.VersionString)."
+
+if ($DemoMode) {
+    $ui.DemoModeBox.IsChecked = $true
+    Set-DemoMode $true
+    $ui.Tabs.SelectedIndex = 1
+}
+else {
+    Write-Log 'Step 1: connect. Step 2-3: say what to change and for whom. Step 4: check. Step 5: apply. Nothing changes until you type APPLY.'
+    Write-Log 'New here? Tick "Demo mode" at the top right to practise with sample accounts.'
+}
+$script:AppStarted = $false
+
+[void]$window.ShowDialog()
+
+}
+catch {
+    $message = $_.Exception.Message
+    try { Add-Content -LiteralPath $startupLog -Value ("[{0}] {1}`r`n{2}" -f (Get-Date), $message, $_.ScriptStackTrace) } catch { }
+    Set-ConsoleVisible $true
+    Write-Host ''
+    Write-Host "The SMTP Migration Utility stopped because of an error:" -ForegroundColor Red
+    Write-Host "  $message" -ForegroundColor Red
+    Write-Host "Details were saved to $startupLog" -ForegroundColor Yellow
+    try { [void][System.Windows.MessageBox]::Show("The SMTP Migration Utility stopped because of an error:`n`n$message`n`nDetails: $startupLog", 'SMTP Migration Utility', 'OK', 'Error') } catch { }
+    exit 1
+}

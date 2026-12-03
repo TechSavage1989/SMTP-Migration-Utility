@@ -1,0 +1,77 @@
+# Development handoff
+
+Current state for whoever continues this app. Read [AGENTS.md](AGENTS.md) first.
+
+## Current version
+
+- `VERSION`: **1.0.0** (not yet published).
+- Repository: https://github.com/TechSavage1989/SMTP-Migration-Utility (public; source and releases in the same repository).
+- Update feed: GitHub `releases/latest` of that repository, asset `SmtpMigrationUtility.exe` plus `SmtpMigrationUtility.exe.sha256`.
+- The PowerShell module inside is `SmtpMigration` 3.1.0 (the earlier folder-based v3 tool, now embedded).
+
+## Build and test
+
+```powershell
+# Windows, Go 1.20.14 and Python 3 on PATH
+.\scripts\build.ps1 -Version 1.0.0 -OutputDir dist
+go test ./src
+Invoke-Pester .\tests                       # Pester 5.6.1, Windows PowerShell 5.1
+.\src\app\SelfTest\Invoke-SelfTest.ps1
+python scripts/check_layout.py; python scripts/check_layout.py --self-test
+.\tests\Test-Package.ps1 -Exe dist\SmtpMigrationUtility.exe -Version 1.0.0 -NextExe dist-next\SmtpMigrationUtility.exe -NextVersion 1.0.1 -ScreenshotDir screenshots
+```
+
+`go test` and `check_layout.py` also run on Linux. Everything else needs Windows.
+
+## Code map
+
+| Path | What |
+|---|---|
+| `src/main.go` | Payload embed, unpack/verify/repair, argument parsing, version compare, PE check (platform-neutral, unit-tested) |
+| `src/launcher_windows.go` | Modes, consoles, message boxes, starting PowerShell |
+| `src/update_windows.go` | `--install-update` helper: verify, swap, health wait, restore |
+| `src/app/Start-SmtpMigrationGui.ps1` | WPF window: theme, responsive layout, pages, pickers, update UI, smoke test and screenshots |
+| `src/app/AppUpdates.ps1` | Update check/download jobs and pure helpers |
+| `src/app/SmtpMigration/` | The migration module (`Domains.ps1` = domain detection, OU/group listing, UPN suffix add/undo) |
+| `scripts/build.ps1`, `scripts/build_resources.py` | Build; Windows version resource (.syso) without third-party tools |
+| `tests/` | Pester tests and `Test-Package.ps1` (the built exe end to end) |
+
+## Settings and data
+
+- `%LOCALAPPDATA%\SmtpMigrationUtility\settings.json`: theme, automatic update checks, postponed version, update cache (ETag), remembered form fields.
+- Same folder: `launcher.log`, `startup-error.log`, `app\<version>-<id>\` (unpacked scripts), `update\` (downloads, health markers), `rollback\` (one previous exe).
+- Run output: `Documents\SMTP-Migration\`.
+
+## Verification record
+
+| What | Where / commit | Result |
+|---|---|---|
+| `go test ./src`, `go vet` (linux and windows), `gofmt` | Linux container, before the first push | Passed |
+| `check_layout.py` and `--self-test` | Linux container, before the first push | Passed |
+| PowerShell syntax of every script | Parser check in the container | Passed |
+| Pester, self-test, build, `Test-Package.ps1` (real window, screenshots, update install and rollback) | Hosted CI `windows-latest` | See the first pull request's CI run |
+| Signed release | `release.yml` | Not run yet: waiting for the federated credential and secrets |
+
+Never re-run a row above on unchanged files; add a row when something new is verified.
+
+## Known limitations
+
+- **Not yet tested on Windows Server 2012 / PowerShell 3.0.** CI runs Windows PowerShell 5.1. The code avoids PS 4+/5 syntax on AD paths, and Go is pinned to 1.20.14 so the launcher runs on 2012, but a real 2012 run is still owed.
+- Not tested against a live Active Directory, Exchange Server or Exchange Online tenant in CI: tests use the module's built-in fake directory.
+- Adding a UPN suffix needs Enterprise Admin (or delegated rights on `CN=Partitions`); the app checks `allowedAttributesEffective` first.
+- Unsigned local builds still update, but the "same publisher" check only applies when the running copy is signed.
+
+## Documentation and test exceptions
+
+- **No browser test runner:** the app is WPF, not HTML. The shared standard's browser-test items for the update UI are covered by `--smoke-test` (real window, progress value 46, focus kept during progress, release notes with an `<img onerror>` line rendered as plain text) and the screenshots it captures, run by `tests/Test-Package.ps1`.
+- No app logo exists, so the README uses a text header.
+- No license file yet; the README has no License section until the owner chooses one.
+
+## Task history and approvals
+
+- 2026-12-03: owner asked for a single-file app in a new GitHub repository, signed with their Azure Artifact Signing like their other apps; approved a **public** repository with a README; asked for a modern responsive UI, a sample CSV, OU/group browsing, domain detection with adding a missing sign-in suffix, and the no-retest/fast-release rule for all projects.
+- The repository was created empty from the owner's computer. `main` was bootstrapped with one commit (README and .gitignore) so the first pull request had a base; all other work goes through pull requests.
+- Pending owner actions: the Azure federated credential and the three `AZURE_*` secrets ([docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)); a decision on merging and publishing 1.0.0.
+- The same no-retest rule was added to `docs/REPOSITORY_STANDARDS.md` here; the identical edit is still owed in the owner's other app repositories.
+
+These approvals are history for this change set, not standing permission for future ones.
