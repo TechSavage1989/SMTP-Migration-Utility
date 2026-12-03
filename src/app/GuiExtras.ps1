@@ -945,7 +945,13 @@ function Show-SendNotices {
     $copy.Add_Click({ Copy-TextToClipboard (ConvertTo-TabText $run.Rows) 'the results' })
     $openLog.Add_Click({ try { Start-Process -FilePath $logPath } catch { Show-Error "Could not open the send log: $($_.Exception.Message)" } })
     $close.Add_Click({ $d.Close() })
-    $d.Add_Closing({ param($from, $e) if ($run.Sending) { $e.Cancel = $true } })
+    # The window cannot be closed in the middle of a send (its state travels in Tag, so this
+    # handler also works after this function has returned).
+    $d.Tag = $run
+    $d.Add_Closing({
+            param($from, $e)
+            if ($this.Tag -and $this.Tag.Sending) { $e.Cancel = $true }
+        })
 
     $d.Content = $scroll
     & $refresh
