@@ -50,7 +50,7 @@ python scripts/check_layout.py; python scripts/check_layout.py --self-test
 | `check_layout.py` and `--self-test` | Linux container, before the first push | Passed |
 | PowerShell syntax of every script | Parser check in the container | Passed |
 | Pester, self-test, build, `Test-Package.ps1` (real window, screenshots, update install and rollback) | Hosted CI `windows-latest` | See the first pull request's CI run |
-| Signed release | `release.yml` | Not run yet: waiting for the federated credential and secrets |
+| Signed release | `release.yml` | Not run yet. Federated credential and `release` environment secrets added 2026-12-03 |
 
 Never re-run a row above on unchanged files; add a row when something new is verified.
 
@@ -71,7 +71,7 @@ Never re-run a row above on unchanged files; add a row when something new is ver
 
 - 2026-12-03: owner asked for a single-file app in a new GitHub repository, signed with their Azure Artifact Signing like their other apps; approved a **public** repository with a README; asked for a modern responsive UI, a sample CSV, OU/group browsing, domain detection with adding a missing sign-in suffix, and the no-retest/fast-release rule for all projects.
 - The repository was created empty from the owner's computer. `main` was bootstrapped with one commit (README and .gitignore) so the first pull request had a base; all other work goes through pull requests.
-- Pending owner actions: the Azure federated credential and the three `AZURE_*` secrets ([docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)); a decision on merging and publishing 1.0.0.
+- 2026-12-03: owner approved merging and publishing signed 1.0.0 once all checks pass, and asked Claude to set up signing itself. Done in the built-in browser: federated credential `smtp-migration-utility-release` on `github-codesign`, environment `release` with the three `AZURE_*` secrets.
 - The same no-retest rule was added to `docs/REPOSITORY_STANDARDS.md` here; the identical edit is still owed in the owner's other app repositories.
 
 These approvals are history for this change set, not standing permission for future ones.

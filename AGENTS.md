@@ -30,6 +30,7 @@ A Windows app that moves mail addresses and sign-in names between domains in AD,
 - To release: bump `VERSION`, add `docs/releases/vX.Y.Z.md`, merge to `main`. `release.yml` signs (Azure Artifact Signing, see [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)), publishes `SmtpMigrationUtility.exe` and `SmtpMigrationUtility.exe.sha256`, and verifies the uploaded asset. It refuses to publish unsigned builds and never overwrites an existing tag or release.
 - Documentation-only or organization-only changes never bump the version or publish.
 - `workflow_dispatch` with `dry_run` builds and signs without publishing.
+- Signing setup for a new repo (one federated credential on the shared `github-codesign` app, with the **immutable-ID subject** `repo:TechSavage1989@44094233/<Repo>@<repo id>:environment:release`, plus the `release` environment and its three `AZURE_*` secrets) is in [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md). Do it yourself in the built-in browser; never create new app registrations or client secrets.
 
 ## Updates (UI and install)
 

@@ -914,9 +914,13 @@ function Set-AppTheme {
     $state.ThemeName = $name
     $palette = $script:Palettes[$name]
     foreach ($key in $palette.Keys) {
-        $brush = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString($palette[$key]))
+        $color = [System.Windows.Media.Color]([System.Windows.Media.ColorConverter]::ConvertFromString($palette[$key]))
+        $brush = New-Object System.Windows.Media.SolidColorBrush -ArgumentList $color
         $brush.Freeze()
-        $window.Resources[$key] = $brush
+        # Store the brush itself, not PowerShell's wrapper: a wrapped value
+        # reaches DynamicResource consumers as text and WPF rejects it.
+        [void]$window.Resources.Remove($key)
+        $window.Resources.Add($key, [System.Windows.Media.SolidColorBrush]$brush.PSObject.BaseObject)
     }
     Update-AppUpdateViews
 }
