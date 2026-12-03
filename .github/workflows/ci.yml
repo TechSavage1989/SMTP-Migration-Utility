@@ -1,7 +1,7 @@
 name: CI
-# Tests every pull request and every push to main. The release workflow reuses
-# a green run of this workflow for the same git tree instead of testing again
-# (AGENTS.md: never re-run tests on unchanged code).
+# Tests every pull request and every push to main. Never re-runs tests on code
+# that already passed (AGENTS.md): when only documentation changed since a green
+# run, the Windows job is skipped, and the release workflow reuses that result.
 on:
   pull_request:
   push:
@@ -9,6 +9,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -36,8 +37,30 @@ jobs:
           GOOS=windows GOARCH=amd64 go vet ./src
           go test ./src
 
+  tested:
+    name: Already tested?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look for a green run of the same code (documentation excluded)
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if run=$(python3 scripts/tested_before.py --repo "$GITHUB_REPOSITORY" --exclude-run "$GITHUB_RUN_ID"); then
+            echo "Same code already passed in $run. The Windows job is skipped." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+          else
+            echo "No green run of this code yet; the Windows job runs."
+          fi
+
   windows:
     name: Windows tests and package
+    needs: tested
+    if: needs.tested.outputs.run == ''
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

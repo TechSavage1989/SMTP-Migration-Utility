@@ -1,7 +1,8 @@
 name: Release
 # Publishes a signed release when VERSION changes on main (or on demand).
-# Fast path (AGENTS.md): if CI already passed for this exact git tree, the test
-# suite is not run again; only the bytes that signing changes are checked.
+# Fast path (AGENTS.md): if CI already passed for this code (documentation
+# excluded), the test suite is not run again; only the bytes that signing
+# changes are checked.
 on:
   push:
     branches: [main]
@@ -66,22 +67,16 @@ jobs:
           "version=$v" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
           "dry=$($dry.ToString().ToLowerInvariant())" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      - name: Was this exact tree already tested?
+      - name: Was this code already tested? (documentation excluded)
         id: tested
         shell: powershell
         run: |
-          $tree = (git rev-parse 'HEAD^{tree}').Trim()
-          $runs = gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?status=success&per_page=50" | ConvertFrom-Json
-          $hit = $null
-          foreach ($r in @($runs.workflow_runs)) {
-            $t = (gh api "repos/${{ github.repository }}/git/commits/$($r.head_sha)" --jq .tree.sha).Trim()
-            if ($t -eq $tree) { $hit = $r; break }
-          }
-          if ($hit) {
-            Write-Output "CI already passed for this tree: $($hit.html_url). Not testing again."
+          $run = python scripts/tested_before.py --repo '${{ github.repository }}'
+          if ($LASTEXITCODE -eq 0) {
+            Write-Output "CI already passed for this code: $run. Not testing again."
             'tested=true' | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
           } else {
-            Write-Output 'No green CI run for this tree; running the tests here.'
+            Write-Output 'No green CI run for this code; running the tests here.'
             'tested=false' | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
 

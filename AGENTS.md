@@ -21,7 +21,7 @@ A Windows app that moves mail addresses and sign-in names between domains in AD,
 ## Never re-run tests on unchanged code; release fast
 
 - **Never re-run tests that already passed on the same code, data or files.** Re-test only what changed, plus anything that depends on it. Record what was verified, and at which commit, in `DEVELOPMENT_HANDOFF.md`.
-- `release.yml` looks for a green `ci.yml` run on the **same git tree** and skips the test suite when it finds one. It still checks the bytes signing changed (`Test-Package.ps1 -Signed`: signature, version resource, embedded scripts, real window).
+- `scripts/tested_before.py` fingerprints every tracked file except documentation (`docs/`, `*.md`) and finds a green `ci.yml` run of the same code. CI skips the Windows job when one exists (so docs-only changes, such as new screenshots, aren't re-tested), and `release.yml` skips its test suite. The release still checks the bytes signing changed (`Test-Package.ps1 -Signed`: signature, version resource, embedded scripts, real window).
 - **Ship releases, signed ones included, as fast as possible.** Build, sign and publish in one pass. Never skip signing, hash verification or checks for anything that changed.
 
 ## Versions and releases
