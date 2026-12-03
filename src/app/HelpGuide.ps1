@@ -54,7 +54,7 @@ function Get-HelpGuideTopics {
                 @{ Click = 'Type or paste names'; Text = 'One logon name, email address or display name per line.' },
                 @{ Click = 'Find all on the old domain'; Text = 'Finds every account still on the old domain. Limit it to one OU with "Browse OUs..." or to one group''s members with "Search groups...".' }
             )
-            Tips = @('Add a Migrate column (Yes/No) to leave rows out, or a NewEmailAddress column to choose an exact new address for a row.')
+            Tips = @('Add a Migrate column (Yes/No) to leave rows out, or a NewEmailAddress column to choose an exact new address for a row.', 'Add an UpdateUpn column and write No for anyone who gets the new email address but keeps their sign-in name. It only counts when "Also change sign-in names" is ticked.', 'Browse... also opens a review workbook (.xlsx) with Users Review and Groups Review tabs. The rows marked Yes become lists, one for Active Directory and one for cloud-only accounts and groups, and you load the one you want. The workbook is not changed.')
         },
         @{
             Key = 'check'; Title = '4. Check (no changes)'; Stage = 2
