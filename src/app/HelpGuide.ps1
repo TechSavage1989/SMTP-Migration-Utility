@@ -50,7 +50,8 @@ function Get-HelpGuideTopics {
             Key = 'accounts'; Title = '3. Which accounts'; Stage = 1
             Intro = 'Three ways to say which accounts to change.'
             Steps = @(
-                @{ Click = 'From a CSV list'; Text = 'Use a spreadsheet saved as CSV. "Save sample CSV..." gives you a file to start from. One column is enough: Username, LogonName, SamAccountName, GroupName or EmailAddress.' },
+                @{ Click = 'Open review workbook...'; Text = 'Opens an Excel review workbook (.xlsx with Users Review and Groups Review tabs), reads the rows marked Yes and makes the lists for you. Excel is not needed.' },
+                @{ Click = 'From a file'; Text = 'Use a spreadsheet saved as CSV. "Save sample CSV..." gives you a file to start from. One column is enough: Username, LogonName, SamAccountName, GroupName or EmailAddress.' },
                 @{ Click = 'Type or paste names'; Text = 'One logon name, email address or display name per line.' },
                 @{ Click = 'Find all on the old domain'; Text = 'Finds every account still on the old domain. Limit it to one OU with "Browse OUs..." or to one group''s members with "Search groups...".' }
             )

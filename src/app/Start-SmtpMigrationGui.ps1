@@ -1008,8 +1008,9 @@ catch { }
                   </DockPanel>
                   <DockPanel>
                     <Button x:Name="BatchesButton" DockPanel.Dock="Right" Content="Batches..." Padding="12,2" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Saved batches: choose one and check it, see which are done, run the next one or run failures again. Make batches with 'Save batch files...' under the list after a check."/>
+                    <Button x:Name="WorkbookButton" DockPanel.Dock="Right" Content="Open review workbook..." Padding="12,2" MinHeight="24" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Opens an Excel review workbook (.xlsx with Users Review and Groups Review tabs). The app reads the rows marked Yes and makes the lists for you. Excel is not needed and the workbook is not changed."/>
                     <WrapPanel>
-                      <RadioButton GroupName="Source" x:Name="UseCsvRadio" Content="From a CSV list" IsChecked="True"/>
+                      <RadioButton GroupName="Source" x:Name="UseCsvRadio" Content="From a file" IsChecked="True" ToolTip="A CSV list of accounts, or an Excel review workbook"/>
                       <RadioButton GroupName="Source" x:Name="UseListRadio" Content="Type or paste names"/>
                     </WrapPanel>
                   </DockPanel>
@@ -1020,7 +1021,7 @@ catch { }
                       <TextBox x:Name="CsvBox"/>
                     </DockPanel>
                     <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" FontSize="12"
-                               Text="One column is enough: Username, LogonName, SamAccountName, GroupName or EmailAddress. Optional: Migrate, NewEmailAddress."
+                               Text="A CSV list or an Excel review workbook (.xlsx). In a CSV one column is enough: Username, LogonName, SamAccountName, GroupName or EmailAddress."
                                ToolTip="Optional columns: Migrate (Yes/No) leaves rows out; NewEmailAddress gives someone a specific new address. Not sure? Save the sample CSV and fill it in."/>
                   </StackPanel>
                   <Grid>
@@ -4139,7 +4140,7 @@ function Update-RollbackState {
 function Set-Busy {
     param([bool]$Busy)
     $state.Busy = $Busy
-    foreach ($name in @('PreflightButton', 'FindAllButton', 'BrowseCsvButton', 'BrowseOutputButton', 'RollbackPreviewButton', 'BrowseBackupButton',
+    foreach ($name in @('PreflightButton', 'FindAllButton', 'BrowseCsvButton', 'WorkbookButton', 'BrowseOutputButton', 'RollbackPreviewButton', 'BrowseBackupButton',
             'ConnectAdButton', 'ConnectCloudButton', 'CloudCheckButton', 'CloudInstallButton', 'SelfTestButton', 'SyncButton', 'DemoModeBox',
             'ExchConnectButton', 'RunReportButton', 'MbxPreviewButton', 'MovesPreviewButton', 'PickOuButton', 'PickGroupButton', 'RefreshDomainsButton')) {
         $ui[$name].IsEnabled = -not $Busy
@@ -4692,6 +4693,11 @@ $ui.BrowseCsvButton.Add_Click({
         $file = Select-File -Filter 'Lists and review workbooks (*.csv;*.xlsx)|*.csv;*.xlsx|CSV files (*.csv)|*.csv|Excel workbooks (*.xlsx)|*.xlsx|All files (*.*)|*.*' -Title 'Select the list of accounts to change, or a review workbook' -Current $ui.CsvBox.Text
         if ($file -and [System.IO.Path]::GetExtension($file) -ieq '.xlsx') { Import-WorkbookFile -Path $file }
         elseif ($file) { $ui.CsvBox.Text = $file }
+    })
+
+$ui.WorkbookButton.Add_Click({
+        $file = Select-File -Filter 'Excel review workbooks (*.xlsx)|*.xlsx|All files (*.*)|*.*' -Title 'Select the review workbook' -Current ''
+        if ($file) { Import-WorkbookFile -Path $file }
     })
 
 $ui.BrowseOutputButton.Add_Click({
