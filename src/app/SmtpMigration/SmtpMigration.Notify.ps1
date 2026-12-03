@@ -161,7 +161,7 @@ function Send-SmtpMigrationNoticeTest {
     $n = Get-SmtpMigrationUserNoticeText -Person $person -ChangeDate $ChangeDate -Organization $Organization -Contact $Contact
     $testLine = "This is a test. The real notice goes to $($n.To)."
     $testHtml = ([string]$n.Html).Replace('<!--TEST-->', '<p style="margin:0 0 14px 0;padding:8px 12px;background-color:#fff4d6;border:1px solid #e0b84a;font-size:13px;line-height:18px;color:#5c4400;">' + (ConvertTo-MigHtmlText $testLine) + '</p>')
-    Send-MigMailMessage -From $From -To @($TestTo) -Subject "[TEST] $($n.Subject)" -Body ("$testLine`r`n`r`n" + $n.Body) -Html $testHtml
+    Send-MigMailMessage -From $From -To @($TestTo) -Subject "[TEST] $($n.Subject)" -Body ("$testLine`r`n`r`n" + $n.Body) -Html $testHtml -Logo $n.Logo
     return [pscustomobject]@{ Result = $(if ($script:Fake) { 'DEMO' } else { 'SENT' }); To = $TestTo; For = $person.Name }
 }
 

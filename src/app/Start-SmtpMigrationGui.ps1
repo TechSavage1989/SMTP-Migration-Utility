@@ -2795,15 +2795,19 @@ function Invoke-SmokeAndScreenshots {
             $whenPicked = Get-NoticeOptionsDate $nst
             # The pop-up calendar: it opens from the button, shows big day buttons in the app's
             # colours, and choosing a day sets the date and closes it.
+            # This window is never shown, and a pop-up that closes on a click outside cannot stay
+            # open without one: the check is that the button asked for it and drew the month.
+            $nst.Popup.StaysOpen = $true
             $nst.PickButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
-            $calendarOpened = [bool]$nst.Popup.IsOpen
+            $calendarOpened = ([int]$nst.PopupOpens -eq 1 -and [string]$nst.MonthText.Text -eq [datetime]::Today.ToString('MMMM yyyy'))
+            $calendarShown = [bool]$nst.Popup.IsOpen
             $wanted = [datetime]::Today.AddDays(3)
             if ($wanted.Month -ne [datetime]::Today.Month) { $nst.Month = (Get-Date -Year $wanted.Year -Month $wanted.Month -Day 1).Date; Update-NoticeCalendar $nst }
             $dayButton = @($nst.DayButtons | Where-Object { $_.Tag.Date -eq $wanted })[0]
             $dayBig = ([double]$dayButton.Height -ge 40)
             $dayButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
             $calendarClosed = (-not $nst.Popup.IsOpen)
-            $log.Add("Pop-up calendar: opened $calendarOpened, 42 day buttons $($nst.DayButtons.Count -eq 42), big $dayBig, closed after a pick $calendarClosed, month '$($nst.MonthText.Text)'")
+            $log.Add("Pop-up calendar: asked to open $calendarOpened (on screen in this hidden window: $calendarShown), 42 day buttons $($nst.DayButtons.Count -eq 42), big $dayBig, closed after a pick $calendarClosed, month '$($nst.MonthText.Text)'")
             if (-not ($calendarOpened -and $nst.DayButtons.Count -eq 42 -and $dayBig -and $calendarClosed)) { $ok = $false; $log.Add('The pop-up calendar of the notice window did not work as expected.') }
             $whenCalendar = Get-NoticeOptionsDate $nst
             $noticeHtml = [string]$nst.Html

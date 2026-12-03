@@ -1236,6 +1236,7 @@ function Show-NoticeOptions {
             if ($null -ne $s.Date) { $s.Month = (Get-Date -Year ([datetime]$s.Date).Year -Month ([datetime]$s.Date).Month -Day 1).Date }
             Update-NoticeCalendar $s
             $s.Popup.IsOpen = $true
+            $s.PopupOpens = [int]$s.PopupOpens + 1
         })
     $logoPick.Add_Click({ param($src, $e)
             $file = Select-File -Filter 'Pictures (*.png;*.jpg;*.jpeg;*.gif;*.bmp)|*.png;*.jpg;*.jpeg;*.gif;*.bmp|All files (*.*)|*.*' -Title 'Choose a logo for the notice'
