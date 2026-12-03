@@ -821,6 +821,7 @@ catch { }
             <Button x:Name="NoticeButton" Content="Save user notice..." Margin="0,0,8,6" ToolTip="Writes a filled-in notice for each person (name, old and new address, sign-in change, the date and who to contact), plus a list for a mail merge"/>
             <Button x:Name="OutlookDraftsButton" Content="Create Outlook drafts..." Margin="0,0,8,6" IsEnabled="False" ToolTip="After Save user notice: puts each person's filled-in notice in the Drafts folder of Outlook on this computer, so you can review and send them. Nothing is sent by the app."/>
             <Button x:Name="SendNoticesButton" Content="Send notices..." Margin="0,0,8,6" IsEnabled="False" ToolTip="After Save user notice: sign in to Microsoft 365 and send each person their notice from the app, with a test message first, a typed confirmation and a send log. Best for hundreds or thousands of people."/>
+            <Button x:Name="AnnounceButton" Content="Announcement..." Margin="0,0,8,6" ToolTip="One general message for anyone or everyone: the addresses are changing, when, and what to expect. Choose who gets it, then save it as Outlook drafts or send it through Microsoft 365"/>
             <Button x:Name="OpenNoticeButton" Content="Open notice" Margin="0,0,8,6" IsEnabled="False" ToolTip="Open the saved, filled-in notices in their default app"/>
             <Button x:Name="CopyRowsButton" Content="Copy rows" Margin="0,0,8,6" ToolTip="Copies the selected rows, or every row when none is selected, so you can paste them into Excel or an email"/>
             <Button x:Name="ReportButton" Content="Build a report..." Margin="0,0,8,6" ToolTip="Save any list from this run (the plan, skipped rows, results, the Microsoft 365 comparison and more) as CSV or a printable page, with the columns and filters you choose"/>
@@ -2832,6 +2833,52 @@ function Invoke-SmokeAndScreenshots {
             $log.Add("Confirmation window: $($confirmRows.Count) row(s), $($confirmTexts.Count) text(s), complete $confirmOk")
             if (-not $confirmOk) { $ok = $false; $log.Add("The confirmation window is missing something. Texts: $((@($confirmTexts) | Select-Object -First 14) -join ' | ')") }
 
+            # The announcement: the same windows in their second mode, the old-address wording,
+            # the list of recipients, and a demo send that mails nobody twice.
+            $about = Get-AnnouncementDomains
+            $annWindow = Show-NoticeOptions -Rows $state.Preflight.Plan -Announcement $about -NoShow
+            $ast = $annWindow.Tag
+            $annGeneral = [string]$ast.PlainBox.Text
+            Set-ComboByTag $ast.OldPick 'For'
+            $ast.OldCount.Text = '6'
+            $annFor = [string]$ast.PlainBox.Text
+            $annForShown = ($ast.OldCount.Visibility -eq 'Visible' -and $ast.OldUntilButton.Visibility -eq 'Collapsed')
+            Set-ComboByTag $ast.OldPick 'Until'
+            $annUntilEmpty = [string]$ast.PlainBox.Text
+            $ast.OldUntilButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+            $untilDay = [datetime]::Today.AddDays(2)
+            if ($untilDay.Month -ne [datetime]::Today.Month) { $ast.Until.Month = (Get-Date -Year $untilDay.Year -Month $untilDay.Month -Day 1).Date; Update-NoticeCalendar $ast.Until }
+            @($ast.Until.DayButtons | Where-Object { $_.Tag.Date -eq $untilDay })[0].RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+            $annUntil = [string]$ast.PlainBox.Text
+            $annHtml = [string]$ast.Html
+            $changeDateKept = ($null -eq $ast.Date)
+            $annWindow.Close()
+            # A user notice opened now carries the same wording; then back to the general one.
+            $noteWindow = Show-NoticeOptions -Rows $state.Preflight.Plan -NoShow
+            $noteCarries = ([string]$noteWindow.Tag.PlainBox.Text).Contains('keeps working until ' + $untilDay.ToString('dddd d MMMM yyyy'))
+            Set-ComboByTag $noteWindow.Tag.OldPick 'None'
+            $noteGeneral = ([string]$noteWindow.Tag.PlainBox.Text).Contains('will still reach you') -and (Get-SmtpMigrationNoticeOldAddressNote) -eq ''
+            $noteWindow.Close()
+            $annText = Get-SmtpMigrationAnnouncementText -OldDomain $about.OldDomain -NewDomain $about.NewDomain -ChangeDate 'Monday' -Organization 'Example Org' -SignIn $about.SignIn -PersonalNoticeFollows
+            $annSend = Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -Announcement $annText -OldDomain $about.OldDomain -NoShow
+            $annTexts = @(Get-LogicalText $annSend.Content)
+            $annParsed = ConvertTo-SmtpMigrationAddressList -Text "one@example.com; Two Person <two@example.org>`r`nnot-an-address@`r`nONE@example.com"
+            $annCount = @($annParsed.Valid).Count
+            $annButtons = @(Get-LogicalButtons $annSend.Content)
+            $annSend.Close()
+            $annLog = Join-Path ([IO.Path]::GetTempPath()) ("smoke-announce-{0}.csv" -f [Guid]::NewGuid().ToString('N'))
+            [void](Connect-SmtpMigrationMailSender)
+            $annSent = @(Send-SmtpMigrationAnnouncement -Announcement $annText -Recipients @('one@example.com', 'two@example.org') -Confirmation 'SEND' -LogPath $annLog)
+            $annAgain = @(Send-SmtpMigrationAnnouncement -Announcement $annText -Recipients @('one@example.com', 'two@example.org', 'three@example.org') -Confirmation 'SEND' -LogPath $annLog)
+            Remove-Item -LiteralPath $annLog -Force -ErrorAction SilentlyContinue
+            $annOk = ($annGeneral.Contains("@$($about.OldDomain)") -and $annGeneral.Contains('Our email addresses are changing') -and $annGeneral.Contains('will still reach its owner') -and
+                $annFor.Contains('keeps working for 6 months after the change') -and $annForShown -and $annUntilEmpty.Contains('will still reach its owner') -and
+                $annUntil.Contains('keeps working until ' + $untilDay.ToString('dddd d MMMM yyyy')) -and $annHtml.Contains('Our email addresses are changing') -and $annHtml -notmatch '\{\{' -and $changeDateKept)
+            $annSendOk = ($annCount -eq 2 -and @($annParsed.Invalid).Count -eq 1 -and $annSend.Tag.WhoBox.Name -eq 'AnnouncementRecipients' -and $annTexts -contains 'Send the announcement' -and $annButtons -contains 'Save as drafts and files...' -and $annButtons -contains 'Send announcement' -and
+                @($annSent | Where-Object { $_.Result -eq 'DEMO' }).Count -eq 2 -and @($annAgain | Where-Object { $_.Result -eq 'ALREADY SENT' }).Count -eq 2 -and @($annAgain | Where-Object { $_.Result -eq 'DEMO' }).Count -eq 1)
+            $log.Add("Announcement: wording follows the old-address choice $annOk, the user notice carries it $noteCarries and goes back to general $noteGeneral, recipients window $annSendOk ($annCount address(es) from pasted text), button enabled $($ui.AnnounceButton.IsEnabled)")
+            if (-not ($annOk -and $noteCarries -and $noteGeneral -and $annSendOk -and $ui.AnnounceButton.IsEnabled)) { $ok = $false; $log.Add("The announcement did not work as expected. General '$($annGeneral.Length)' for $($annFor.Contains('keeps working for 6 months')) until-empty $($annUntilEmpty.Contains('will still reach its owner')) until $($annUntil.Contains('keeps working until')) date kept $changeDateKept texts $($annTexts -contains 'Send the announcement') buttons $($annButtons -join ' | ') sent $($annSent.Count) again $($annAgain.Count)") }
+
             $sendWindow = Show-SendNotices -Rows $state.Preflight.Plan -Options @{ ChangeDate = 'Monday'; Organization = 'Example Org'; Contact = '' } -NoShow
             $sendTexts = @(Get-LogicalText $sendWindow.Content)
             # Direct send: the window says to stay open, refuses to close mid-send and says why,
@@ -3360,6 +3407,7 @@ function Update-ApplyState {
         $ui[$n].IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight -and (-not $applied))
     }
     $ui.NoticeButton.IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight -and -not (Test-RoutingChange))
+    $ui.AnnounceButton.IsEnabled = [bool]((-not $state.Busy) -and $state.Preflight -and (Get-Change) -eq 'Smtp')
     $ui.OpenFolderButton.IsEnabled = [bool]$state.Paths
 
     if (-not $state.Preflight) { $ui.ApplyHint.Text = 'Run the check first.' }
@@ -4111,6 +4159,24 @@ $ui.NoticeButton.Add_Click({
         Update-ApplyState
         $text = "Saved a filled-in notice for each of $($notice.Count) account(s). To send them, choose 'Send notices...' (through Microsoft 365, best for many people) or 'Create Outlook drafts...' (review and send yourself).`n`nAll in one file:`n$($notice.Filled)`n`nOne .txt and one .eml (opens as an email draft) per person:`n$($notice.Folder)`n`nList for a mail merge and the template:`n$($notice.ListCsv)`n$($notice.Template)`n`nOpen the filled-in notices now?"
         if (Confirm-Action -Text $text -Title 'Notices saved' -OkText 'Open the notices' -CancelText 'Close' -Kind 'Information') { Open-NoticeFile }
+    })
+
+function Get-AnnouncementDomains {
+    # The domains and the sign-in wording of the announcement, from the form.
+    $old = ''; $new = ''
+    try { $old = ConvertTo-SmtpMigrationDomain $ui.OldDomainBox.Text; $new = ConvertTo-SmtpMigrationDomain $ui.NewDomainBox.Text } catch { }
+    return @{ OldDomain = $old; NewDomain = $new; SignIn = $(if ([bool]$ui.UpdateUpnBox.IsChecked) { 'Changes' } else { 'Same' }) }
+}
+
+$ui.AnnounceButton.Add_Click({
+        if (-not $state.Preflight) { return }
+        $about = Get-AnnouncementDomains
+        if (-not $about.OldDomain -or -not $about.NewDomain) { Show-Message 'The announcement names the old and the new domain. Fill in both in step 2 first.' -Icon 'Warning'; return }
+        $rows = if ($state.Results) { $state.Results } else { $state.Preflight.Plan }
+        $opts = Show-NoticeOptions -Rows $rows -Announcement $about
+        if ($null -eq $opts) { return }
+        $text = Get-SmtpMigrationAnnouncementText -OldDomain $about.OldDomain -NewDomain $about.NewDomain -ChangeDate $opts.ChangeDate -Organization $opts.Organization -Contact $opts.Contact -SignIn $about.SignIn -PersonalNoticeFollows:([bool]$opts.PersonalNoticeFollows)
+        Show-SendNotices -Rows $rows -Options $opts -Announcement $text -OldDomain $about.OldDomain
     })
 
 $ui.OutlookDraftsButton.Add_Click({

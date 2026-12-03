@@ -86,10 +86,12 @@ Never re-run a row above on unchanged files; add a row when something new is ver
 - The repository was created empty from the owner's computer. `main` was bootstrapped with one commit (README and .gitignore) so the first pull request had a base; all other work goes through pull requests.
 - 2026-12-03: owner approved merging and publishing signed 1.0.0 once all checks pass, and asked Claude to set up signing itself. Done in the built-in browser: federated credential `smtp-migration-utility-release` on `github-codesign`, environment `release` with the three `AZURE_*` secrets.
 - The same no-retest rule was added to `docs/REPOSITORY_STANDARDS.md` here; the identical edit is still owed in the owner's other app repositories.
+| 1.1.8 (general announcement: text, recipients list, Bcc drafts, direct send; old-address wording on the notice and the announcement) | Hosted CI `windows-latest` | See the pull request. `tests/Announcement.Tests.ps1` covers the wording, the address list, the drafts and the demo send; the window test opens both windows in announcement mode, changes the old-address choice (including the second calendar) and checks the user notice follows. Not tested with a real Microsoft 365 send or real Outlook. |
 
 These approvals are history for this change set, not standing permission for future ones.
 
 ## Planned next (asked for by the owner on 2026-12-03)
 
 - **1.1.7: batches in the app** (asked 2026-12-03): after saving batch files, pick a batch and run it from the app; show each batch's status (not run, checked, applied, partly failed, undone) with its date and its run on the Undo page; run the next pending batch; re-run only the failures; mark done or skipped; open or delete batch files; progress across all batches.
+- **1.1.9: banner on outgoing mail** (asked 2026-12-03): an Exchange Online mail flow rule that adds a notice to mail from migrated accounts to outside recipients, saying the address has changed. Create, update and remove with the full safety path (preview, backup or log, confirmation, verify, undo). Check the cmdlet parameters against Microsoft's documentation first.
 - **1.2.0:** apply fixes from "How to fix" in the app: use a different address for a row (no CSV edit), remove the clashing address from the other object, delete a duplicate contact. Every one of these is a directory write and needs the full path: preview, backup, confirmation, re-check, verify, and an undo entry (a new rollback `Kind`).

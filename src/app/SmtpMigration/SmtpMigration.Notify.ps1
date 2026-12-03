@@ -234,6 +234,81 @@ function Send-SmtpMigrationUserNotices {
 }
 
 
+function Send-SmtpMigrationAnnouncementTest {
+    <#
+    .SYNOPSIS
+        Sends the announcement once, marked as a test, to an address you choose (normally your own).
+    #>
+    param(
+        [Parameter(Mandatory = $true)]$Announcement,
+        [Parameter(Mandatory = $true)][string]$TestTo,
+        [string]$From, [int]$RecipientCount = 0
+    )
+    if ($null -eq $script:MailSender) { throw 'Sign in to Microsoft 365 first.' }
+    if ($TestTo -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') { throw "'$TestTo' is not an email address." }
+    $testLine = "This is a test. The real announcement goes to $RecipientCount recipient(s), one message each."
+    $testHtml = ([string]$Announcement.Html).Replace('<!--TEST-->', '<p style="margin:0 0 14px 0;padding:8px 12px;background-color:#fff4d6;border:1px solid #e0b84a;font-size:13px;line-height:18px;color:#5c4400;">' + (ConvertTo-MigHtmlText $testLine) + '</p>')
+    Send-MigMailMessage -From $From -To @($TestTo) -Subject "[TEST] $($Announcement.Subject)" -Body ("$testLine`r`n`r`n" + $Announcement.Body) -Html $testHtml -Logo $Announcement.Logo
+    return [pscustomobject]@{ Result = $(if ($script:Fake) { 'DEMO' } else { 'SENT' }); To = $TestTo; For = 'everyone' }
+}
+
+function Send-SmtpMigrationAnnouncement {
+    <#
+    .SYNOPSIS
+        Sends the general announcement to a list of addresses through Microsoft 365: one message
+        per recipient, so nobody sees who else got it, paced and logged like the user notices
+        and just as safe to stop and resume.
+    .PARAMETER Confirmation
+        Must be exactly SEND.
+    .OUTPUTS
+        One row per recipient: Status, Result (SENT, DEMO, FAILED, ALREADY SENT, NOT SENT), Name, To, Error, Time.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]$Announcement,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Recipients,
+        [Parameter(Mandatory = $true)][string]$Confirmation,
+        [Parameter(Mandatory = $true)][string]$LogPath,
+        [string]$From,
+        [int]$DelayMilliseconds = 2100,
+        [int]$MaxCount = 0,
+        [scriptblock]$OnProgress, [scriptblock]$OnIdle, [scriptblock]$ShouldStop
+    )
+    if ($Confirmation -cne 'SEND') { throw 'Sending was not confirmed. Nothing was sent.' }
+    if ($null -eq $script:MailSender) { throw 'Sign in to Microsoft 365 first.' }
+
+    $list = @((ConvertTo-SmtpMigrationAddressList -Text $Recipients).Valid)
+    $done = @{}
+    foreach ($r in @(Get-SmtpMigrationNoticeSendLog -LogPath $LogPath)) {
+        if ($r -and @('SENT', 'DEMO') -contains [string]$r.Result) { $done[([string]$r.To).ToLowerInvariant()] = $true }
+    }
+    $folder = Split-Path -Parent $LogPath
+    if ($folder -and -not (Test-Path -LiteralPath $folder)) { New-Item -ItemType Directory -Path $folder -Force | Out-Null }
+
+    $index = 0; $sentNow = 0; $stopped = $false
+    foreach ($to in $list) {
+        $index++
+        $row = [pscustomobject]@{ Status = 'OK'; Result = ''; Name = $to; To = $to; Error = ''; Time = (Get-Date).ToString('s') }
+        if ($done.ContainsKey($to.ToLowerInvariant())) { $row.Result = 'ALREADY SENT'; $row; continue }
+        if (-not $stopped -and $ShouldStop -and (& $ShouldStop)) { $stopped = $true }
+        if (-not $stopped -and $MaxCount -gt 0 -and $sentNow -ge $MaxCount) { $stopped = $true }
+        if ($stopped) { $row.Status = 'WARN'; $row.Result = 'NOT SENT'; $row.Error = 'The run was stopped before this one. Send again to continue.'; $row; continue }
+
+        if ($OnProgress) { & $OnProgress $index $list.Count "Sending to $to" }
+        if ($sentNow -gt 0 -and $DelayMilliseconds -gt 0 -and -not $script:Fake) { Wait-MigMail -Milliseconds $DelayMilliseconds -OnIdle $OnIdle }
+        try {
+            Send-MigMailMessage -From $From -To @($to) -Subject $Announcement.Subject -Body $Announcement.Body -Html $Announcement.Html -OnIdle $OnIdle -Logo $Announcement.Logo
+            $row.Result = $(if ($script:Fake) { 'DEMO' } else { 'SENT' })
+            $done[$to.ToLowerInvariant()] = $true
+        }
+        catch { $row.Status = 'ERROR'; $row.Result = 'FAILED'; $row.Error = $_.Exception.Message }
+        $sentNow++
+        $row | Select-Object Time, Result, Name, To, Error | Export-Csv -LiteralPath $LogPath -NoTypeInformation -Encoding UTF8 -Append
+        $row
+        if ($OnIdle) { & $OnIdle }
+    }
+}
+
+
 function Format-SmtpMigrationTimeLeft {
     <#
     .SYNOPSIS

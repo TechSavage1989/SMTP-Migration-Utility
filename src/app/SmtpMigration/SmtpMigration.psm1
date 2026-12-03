@@ -1649,7 +1649,7 @@ function Get-SmtpMigrationUserNoticeText {
         "Your email address is changing from $old to $new $when.",
         '',
         'What this means for you:',
-        '  * Email sent to your old address will still reach you. Nothing is lost.',
+        "  * $(Get-MigOldAddressPoint)",
         '  * Replies and new messages you send will show your new address.',
         "  * $signIn",
         '  * Please update your email signature and business cards, and give your new',
@@ -1662,6 +1662,167 @@ function Get-SmtpMigrationUserNoticeText {
     if ($Organization) { $lines += @('', $Organization) }
     $html = Get-MigNoticeHtml -Name $name -Old $old -New $new -SignIn $signIn -ChangeDate $ChangeDate -Organization $Organization -Help $help
     return [pscustomobject]@{ To = $old; Subject = "Your email address is changing $when"; Body = ($lines -join "`r`n"); Html = $html; Logo = (Get-SmtpMigrationNoticeLogo) }
+}
+
+$script:NoticeOldAddressNote = ''
+
+function Get-MigOldAddressPoint {
+    # What the notice says about the old address: the wording that was chosen, or the general one.
+    param([switch]$Everyone)
+    if ($script:NoticeOldAddressNote) { return $script:NoticeOldAddressNote }
+    if ($Everyone) { return 'Email sent to an old address will still reach its owner. Nothing is lost.' }
+    return 'Email sent to your old address will still reach you. Nothing is lost.'
+}
+
+function Format-SmtpMigrationOldAddressNote {
+    <#
+    .SYNOPSIS
+        The sentence that says how long the old address keeps working: with no end date (Always),
+        until a date (Until), or for a number of days, weeks or months after the change (For).
+        None returns nothing, which leaves the general wording in the notice.
+    #>
+    param(
+        [ValidateSet('None', 'Always', 'Until', 'For')][string]$Mode = 'None',
+        $Until, [int]$Count = 0, [ValidateSet('Days', 'Weeks', 'Months')][string]$Unit = 'Months'
+    )
+    $after = ' After that, mail sent to it may no longer be delivered, so please give people the new address before then.'
+    switch ($Mode) {
+        'Always' { return 'The old address keeps working, with no end date: mail sent to it is still delivered.' }
+        'Until' {
+            if ($null -eq $Until -or "$Until" -eq '') { return '' }
+            return "The old address keeps working until $(([datetime]$Until).ToString('dddd d MMMM yyyy')): mail sent to it is still delivered.$after"
+        }
+        'For' {
+            if ($Count -lt 1) { return '' }
+            $word = $Unit.ToLowerInvariant()
+            if ($Count -eq 1) { $word = $word.TrimEnd('s') }
+            return "The old address keeps working for $Count $word after the change: mail sent to it is still delivered.$after"
+        }
+    }
+    return ''
+}
+
+function Set-SmtpMigrationNoticeOldAddressNote {
+    <#
+    .SYNOPSIS
+        Sets (or, with no text, clears) the sentence about the old address that the user notice
+        and the announcement use. The app writes the sentence only: the old address really keeps
+        working for as long as the old domain and the alias stay in place.
+    #>
+    param([string]$Text)
+    $script:NoticeOldAddressNote = ([string]$Text).Trim()
+}
+
+function Get-SmtpMigrationNoticeOldAddressNote { return $script:NoticeOldAddressNote }
+
+function Get-SmtpMigrationAnnouncementText {
+    <#
+    .SYNOPSIS
+        The general announcement of the change, for anyone or everyone: @{ Subject; Body; Html; Logo }.
+        It names the domains, not a person, so the same message goes to all.
+    .PARAMETER SignIn
+        Same (sign-in names stay), Changes (they change too) or Unstated (not mentioned).
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$OldDomain, [Parameter(Mandatory = $true)][string]$NewDomain,
+        [string]$ChangeDate, [string]$Organization, [string]$Contact,
+        [ValidateSet('Same', 'Changes', 'Unstated')][string]$SignIn = 'Unstated',
+        [switch]$PersonalNoticeFollows
+    )
+    $when = $(if ($ChangeDate) { "on $ChangeDate" } else { 'soon' })
+    $help = $(if ($Contact) { $Contact } else { 'the IT help desk' })
+    $old = '@' + $OldDomain.TrimStart('@'); $new = '@' + $NewDomain.TrimStart('@')
+    $points = New-Object System.Collections.Generic.List[string]
+    $points.Add('You do not need to do anything before the change.')
+    $points.Add((Get-MigOldAddressPoint -Everyone))
+    $points.Add('After the change, replies and new messages show the new address.')
+    if ($SignIn -eq 'Same') { $points.Add('How you sign in does not change.') }
+    elseif ($SignIn -eq 'Changes') { $points.Add('Sign-in names change in the same way: after the change, sign in with your new address. Your password stays the same.') }
+    if ($PersonalNoticeFollows) { $points.Add('Everyone whose address changes also gets a separate message with their own old and new address.') }
+    $points.Add('Afterwards, please update your email signature and business cards, and give your new address to outside contacts and any websites or vendors you use for work.')
+    $lines = @(
+        'Hello,',
+        '',
+        "Our email addresses are changing $when. Addresses that end in $old will end in $new.",
+        "For example, name$old becomes name$new.",
+        '',
+        'What this means for you:'
+    ) + @($points | ForEach-Object { "  * $_" }) + @('', "If you have questions, contact $help.")
+    if ($Organization) { $lines += @('', $Organization) }
+    $html = Get-MigNoticeHtml -Announcement -Old $old -New $new -ChangeDate $ChangeDate -Organization $Organization -Help $help -Lines $points.ToArray()
+    return [pscustomobject]@{ Subject = "Our email addresses are changing $when"; Body = ($lines -join "`r`n"); Html = $html; Logo = (Get-SmtpMigrationNoticeLogo) }
+}
+
+function ConvertTo-SmtpMigrationAddressList {
+    <#
+    .SYNOPSIS
+        Turns pasted text (or a list) into email addresses: split on spaces, commas, semicolons
+        and new lines, "Name <address>" accepted, duplicates removed. Returns Valid and Invalid.
+    #>
+    param([AllowEmptyCollection()][AllowNull()][string[]]$Text)
+    $valid = New-Object System.Collections.Generic.List[string]
+    $invalid = New-Object System.Collections.Generic.List[string]
+    $seen = @{}
+    foreach ($piece in @((@($Text) -join "`n") -split '[\s,;]+')) {
+        $a = ([string]$piece).Trim().Trim('<', '>', '"', "'")
+        if (-not $a -or $a.StartsWith('#')) { continue }
+        if ($a -notmatch '@') { continue }      # a word of a display name, not an address
+        if ($a -match '^[^@\s<>]+@[^@\s<>]+\.[^@\s<>.]+$') {
+            if (-not $seen.ContainsKey($a.ToLowerInvariant())) { $seen[$a.ToLowerInvariant()] = $true; $valid.Add($a) }
+        }
+        else { $invalid.Add($a) }
+    }
+    return [pscustomobject]@{ Valid = $valid.ToArray(); Invalid = $invalid.ToArray() }
+}
+
+function Export-SmtpMigrationAnnouncement {
+    <#
+    .SYNOPSIS
+        Saves the announcement: Announcement.html and .txt, the recipients as CSV, and drafts
+        (Announcement-01.eml, ...) that open in Outlook with the recipients in Bcc, at most 400
+        per draft, so nobody sees the list. Nothing is sent.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]$Announcement,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Recipients,
+        [Parameter(Mandatory = $true)][string]$OutputFolder,
+        [int]$PerDraft = 400
+    )
+    $folder = Join-Path $OutputFolder 'Announcement'
+    if (-not (Test-Path -LiteralPath $folder)) { New-Item -ItemType Directory -Path $folder -Force | Out-Null }
+    Get-ChildItem -LiteralPath $folder -Filter 'Announcement-*.eml' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $page = [string]$Announcement.Html
+    if ($Announcement.Logo) { $page = $page.Replace("cid:$($Announcement.Logo.ContentId)", [string]$Announcement.Logo.DataUri) }
+    $htmlPath = Join-Path $folder 'Announcement.html'
+    [System.IO.File]::WriteAllText($htmlPath, $page, $utf8)
+    [System.IO.File]::WriteAllText((Join-Path $folder 'Announcement.txt'), "Subject: $($Announcement.Subject)`r`n`r`n$($Announcement.Body)`r`n", (New-Object System.Text.UTF8Encoding($true)))
+    $list = @($Recipients | Where-Object { $_ })
+    $csv = Join-Path $folder 'Announcement-Recipients.csv'
+    @($list | ForEach-Object { [pscustomobject]@{ EmailAddress = $_ } }) | Export-Csv -LiteralPath $csv -NoTypeInformation -Encoding UTF8
+    $subject64 = [Convert]::ToBase64String($utf8.GetBytes([string]$Announcement.Subject))
+    $body64 = [Convert]::ToBase64String($utf8.GetBytes([string]$Announcement.Body), 'InsertLineBreaks')
+    $html64 = [Convert]::ToBase64String($utf8.GetBytes([string]$Announcement.Html), 'InsertLineBreaks')
+    $drafts = New-Object System.Collections.Generic.List[string]
+    for ($i = 0; $i -lt $list.Count; $i += $PerDraft) {
+        $slice = @($list[$i..([Math]::Min($i + $PerDraft, $list.Count) - 1)] | ForEach-Object { ([string]$_) -replace '[\r\n,;]', '' })
+        $edge = '=_SmtpMigrationAnnouncement_' + [Guid]::NewGuid().ToString('N')
+        $both = "--$edge`r`nContent-Type: text/plain; charset=utf-8`r`nContent-Transfer-Encoding: base64`r`n`r`n$body64`r`n" +
+            "--$edge`r`nContent-Type: text/html; charset=utf-8`r`nContent-Transfer-Encoding: base64`r`n`r`n$html64`r`n--$edge--`r`n"
+        $head = "Bcc: $($slice -join ",`r`n ")`r`nSubject: =?utf-8?B?${subject64}?=`r`nX-Unsent: 1`r`nMIME-Version: 1.0`r`n"
+        if ($Announcement.Logo) {
+            $outer = '=_SmtpMigrationAnnouncementRel_' + [Guid]::NewGuid().ToString('N')
+            $logo64 = [Convert]::ToBase64String([Convert]::FromBase64String([string]$Announcement.Logo.Base64), 'InsertLineBreaks')
+            $eml = $head + "Content-Type: multipart/related; boundary=`"$outer`"; type=`"multipart/alternative`"`r`n`r`n" +
+                "--$outer`r`nContent-Type: multipart/alternative; boundary=`"$edge`"`r`n`r`n" + $both +
+                "--$outer`r`nContent-Type: image/png; name=`"logo.png`"`r`nContent-Transfer-Encoding: base64`r`nContent-ID: <$($Announcement.Logo.ContentId)>`r`nContent-Disposition: inline; filename=`"logo.png`"`r`n`r`n$logo64`r`n--$outer--`r`n"
+        }
+        else { $eml = $head + "Content-Type: multipart/alternative; boundary=`"$edge`"`r`n`r`n" + $both }
+        $path = Join-Path $folder ('Announcement-{0:D2}.eml' -f ($drafts.Count + 1))
+        [System.IO.File]::WriteAllText($path, $eml, (New-Object System.Text.ASCIIEncoding))
+        $drafts.Add($path)
+    }
+    return [pscustomobject]@{ Folder = $folder; Html = $htmlPath; RecipientsCsv = $csv; Drafts = $drafts.ToArray(); Count = $list.Count }
 }
 
 $script:NoticeLogo = $null
@@ -1754,7 +1915,9 @@ function Format-SmtpMigrationNoticeDate {
 function Get-MigNoticeHtml {
     # The notice as an HTML email: tables and inline styles only, so it looks the same in
     # Outlook (desktop and web) and on phones. Every value is escaped.
-    param([string]$Name, [string]$Old, [string]$New, [string]$SignIn, [string]$ChangeDate, [string]$Organization, [string]$Help)
+    # -Announcement gives the general heads-up for everyone: no name, the domains instead of
+    # one person's addresses, and its own list of points.
+    param([string]$Name, [string]$Old, [string]$New, [string]$SignIn, [string]$ChangeDate, [string]$Organization, [string]$Help, [switch]$Announcement, [string[]]$Lines)
     $template = @'
 <!DOCTYPE html>
 <html lang="en">
@@ -1762,29 +1925,29 @@ function Get-MigNoticeHtml {
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Your email address is changing</title>
+<title>{{Title}}</title>
 </head>
 <body style="margin:0;padding:0;background-color:#eef1f6;">
-<div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:#eef1f6;">Your new address is {{New}}. Mail sent to your old address still reaches you.</div>
+<div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:#eef1f6;">{{Preheader}}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#eef1f6;">
 <tr><td align="center" style="padding:24px 12px;">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:100%;background-color:#ffffff;border:1px solid #d9dee7;">
 {{Logo}}<tr><td bgcolor="#14213d" style="background-color:#14213d;padding:22px 28px;font-family:'Segoe UI',Arial,sans-serif;">
 <div style="font-size:12px;line-height:16px;letter-spacing:1px;text-transform:uppercase;color:#7fd6c8;font-weight:bold;">{{Header}}</div>
-<div style="font-size:22px;line-height:28px;color:#ffffff;font-weight:bold;padding-top:4px;">Your email address is changing</div>
+<div style="font-size:22px;line-height:28px;color:#ffffff;font-weight:bold;padding-top:4px;">{{Title}}</div>
 </td></tr>
 <tr><td style="padding:26px 28px 6px 28px;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;line-height:22px;color:#1b2330;">
 <!--TEST-->
-<p style="margin:0 0 12px 0;">Hello {{Name}},</p>
-<p style="margin:0 0 18px 0;">Your email address is changing {{When}}. Here is what changes and what stays the same.</p>
+<p style="margin:0 0 12px 0;">{{Greeting}}</p>
+<p style="margin:0 0 18px 0;">{{Intro}}</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
 <tr><td style="padding:12px 16px;background-color:#f3f5f9;border:1px solid #d9dee7;font-family:'Segoe UI',Arial,sans-serif;">
-<div style="font-size:11px;line-height:15px;letter-spacing:1px;text-transform:uppercase;color:#5b6577;font-weight:bold;">Current address</div>
+<div style="font-size:11px;line-height:15px;letter-spacing:1px;text-transform:uppercase;color:#5b6577;font-weight:bold;">{{OldLabel}}</div>
 <div style="font-size:16px;line-height:22px;color:#5b6577;word-break:break-all;">{{Old}}</div>
 </td></tr>
 <tr><td align="center" style="padding:4px 0;font-family:'Segoe UI',Arial,sans-serif;font-size:20px;line-height:22px;color:#0f8a7a;font-weight:bold;">&#8595;</td></tr>
 <tr><td style="padding:12px 16px;background-color:#e6f6f3;border:1px solid #0f8a7a;font-family:'Segoe UI',Arial,sans-serif;">
-<div style="font-size:11px;line-height:15px;letter-spacing:1px;text-transform:uppercase;color:#0b6b5f;font-weight:bold;">New address</div>
+<div style="font-size:11px;line-height:15px;letter-spacing:1px;text-transform:uppercase;color:#0b6b5f;font-weight:bold;">{{NewLabel}}</div>
 <div style="font-size:18px;line-height:24px;color:#14213d;font-weight:bold;word-break:break-all;">{{New}}</div>
 </td></tr>
 </table>
@@ -1811,12 +1974,14 @@ function Get-MigNoticeHtml {
 </html>
 '@
     $points = @(
-        'Email sent to your old address will still reach you. Nothing is lost.',
+        (Get-MigOldAddressPoint),
         'Replies and new messages you send will show your new address.',
         $SignIn,
         'Please update your email signature and business cards, and give your new address to outside contacts and any websites or vendors you use for work.',
         "Phones and tablets usually update on their own. If mail stops syncing, remove and re-add the account, or contact $Help."
     )
+    if ($Lines) { $points = @($Lines) }
+    $whenText = $(if ($ChangeDate) { "on $ChangeDate" } else { 'soon' })
     $rows = @($points | Where-Object { $_ } | ForEach-Object {
             '<tr><td width="22" valign="top" style="width:22px;padding:0 0 8px 0;color:#0f8a7a;font-weight:bold;">&#8226;</td><td valign="top" style="padding:0 0 8px 0;">' + (ConvertTo-MigHtmlText $_) + '</td></tr>'
         }) -join "`r`n"
@@ -1831,6 +1996,12 @@ function Get-MigNoticeHtml {
     $values = @{
         Logo      = $logoRow
         Header    = ConvertTo-MigHtmlText $(if ($Organization) { $Organization } else { 'IT notice' })
+        Title     = $(if ($Announcement) { 'Our email addresses are changing' } else { 'Your email address is changing' })
+        Preheader = ConvertTo-MigHtmlText $(if ($Announcement) { "Addresses ending in $Old will end in $New $whenText." } else { "Your new address is $New. Mail sent to your old address still reaches you." })
+        Greeting  = $(if ($Announcement) { 'Hello,' } else { 'Hello ' + (ConvertTo-MigHtmlText $Name) + ',' })
+        Intro     = ConvertTo-MigHtmlText $(if ($Announcement) { "Our email addresses are changing $whenText. Here is what to expect." } else { "Your email address is changing $whenText. Here is what changes and what stays the same." })
+        OldLabel  = $(if ($Announcement) { 'Addresses ending in' } else { 'Current address' })
+        NewLabel  = $(if ($Announcement) { 'Will end in' } else { 'New address' })
         Name      = ConvertTo-MigHtmlText $Name
         Old       = ConvertTo-MigHtmlText $Old
         New       = ConvertTo-MigHtmlText $New
@@ -2094,7 +2265,8 @@ Export-ModuleMember -Function @(
     'New-SmtpMigrationOutlookDrafts',
     'Get-SmtpMigrationMailSender', 'Install-SmtpMigrationMailModule', 'Connect-SmtpMigrationMailSender', 'Disconnect-SmtpMigrationMailSender',
     'Get-SmtpMigrationFakeSentMail', 'Get-SmtpMigrationNoticeSendLog', 'Send-SmtpMigrationNoticeTest', 'Send-SmtpMigrationUserNotices',
-    'Get-SmtpMigrationUserNoticeText', 'Format-SmtpMigrationNoticeDate', 'Format-SmtpMigrationTimeLeft', 'Get-SmtpMigrationRunHistory', 'Remove-SmtpMigrationRun', 'Set-SmtpMigrationNoticeLogo', 'Get-SmtpMigrationNoticeLogo', 'ConvertTo-SmtpMigrationNoticeLogo',
+    'Get-SmtpMigrationUserNoticeText', 'Format-SmtpMigrationNoticeDate', 'Format-SmtpMigrationTimeLeft', 'Get-SmtpMigrationRunHistory', 'Remove-SmtpMigrationRun', 'Format-SmtpMigrationOldAddressNote', 'Set-SmtpMigrationNoticeOldAddressNote', 'Get-SmtpMigrationNoticeOldAddressNote', 'Get-SmtpMigrationAnnouncementText', 'ConvertTo-SmtpMigrationAddressList', 'Export-SmtpMigrationAnnouncement', 'Send-SmtpMigrationAnnouncement', 'Send-SmtpMigrationAnnouncementTest',
+    'Set-SmtpMigrationNoticeLogo', 'Get-SmtpMigrationNoticeLogo', 'ConvertTo-SmtpMigrationNoticeLogo',
     'Save-SmtpMigrationBatchSet', 'Get-SmtpMigrationBatchSettings', 'Get-SmtpMigrationBatchSets', 'Get-SmtpMigrationBatches', 'Get-SmtpMigrationBatchProgress', 'Set-SmtpMigrationBatchMark', 'Add-SmtpMigrationBatchRun', 'New-SmtpMigrationBatchRetry', 'Remove-SmtpMigrationBatchFile',
     'Get-SmtpMigrationDomainSignIn', 'Get-SmtpMigrationSignInWarnings', 'Test-SmtpMigrationCloudSync',
     'Invoke-SmtpMigrationDeltaSync',
