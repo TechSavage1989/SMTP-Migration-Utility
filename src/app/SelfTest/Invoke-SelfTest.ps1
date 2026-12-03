@@ -25,7 +25,7 @@ function Invoke-SmtpMigrationSelfTest {
             $row = [pscustomobject]@{ Test = $Name; Result = 'FAIL'; Detail = $_.Exception.Message }
         }
         $results.Add($row)
-        if ($OnResult) { & $OnResult $row }
+        if ($OnResult) { $null = & $OnResult $row }
     }
 
     $old = 'old.example.com'

@@ -193,6 +193,13 @@ Describe 'Preflight' {
             Should -Throw '*not a UPN suffix*'
     }
 
+    It 'returns one result even when the progress callback writes output (the window does)' {
+        New-TestDirectory -Objects @($script:John)
+        $p = Invoke-SmtpMigrationPreflight -Targets @(Import-SmtpMigrationTargets -Identity 'jsmith') -OldDomain $script:Old -NewDomain $script:New -OnProgress { param($i, $t, $x) 'noise'; $null }
+        @($p).Count | Should -Be 1
+        $p.Settings | Should -Not -BeNullOrEmpty
+    }
+
     It 'skips when the proposed UPN is taken' {
         # No jsmith@ alias, so only the UPN (not an address) clashes with 'other'.
         Connect-SmtpMigrationFakeDirectory -UpnSuffixes @('new.example.gov') -Objects @(

@@ -65,7 +65,8 @@ function Get-MigProxyList {
 function Invoke-MigProgress {
     param([scriptblock]$Callback, [int]$Index, [int]$Total, [string]$Text)
 
-    if ($Callback) { & $Callback $Index $Total $Text }
+    # Whatever the callback writes must never become part of a function's result.
+    if ($Callback) { $null = & $Callback $Index $Total $Text }
 }
 
 function ConvertTo-SmtpMigrationDomain {

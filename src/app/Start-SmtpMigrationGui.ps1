@@ -1910,7 +1910,7 @@ function Get-AllText {
 
 function Update-Ui {
     # Let WPF repaint during long synchronous work.
-    $window.Dispatcher.Invoke([System.Windows.Threading.DispatcherPriority]::Background, [action] {})
+    [void]$window.Dispatcher.Invoke([System.Windows.Threading.DispatcherPriority]::Background, [action] {})
 }
 
 function Write-Log {
