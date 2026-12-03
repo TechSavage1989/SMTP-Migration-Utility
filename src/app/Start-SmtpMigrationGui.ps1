@@ -1521,7 +1521,7 @@ try {
 
 $ui = @{}
 $script:XamlNames = New-Object System.Collections.Generic.List[string]
-foreach ($node in $xaml.SelectNodes('//*[@*[local-name()="Name"]][not(ancestor::*[local-name()="ControlTemplate"])]')) {
+foreach ($node in $xaml.SelectNodes('//*[@*[local-name()="Name"]][not(ancestor::*[local-name()="ControlTemplate" or local-name()="DataTemplate"])]')) {
     $name = $node.Attributes | Where-Object { $_.LocalName -eq 'Name' } | Select-Object -First 1 -ExpandProperty Value
     $ui[$name] = $window.FindName($name)
     $script:XamlNames.Add($name)
