@@ -104,7 +104,7 @@ The **Check this PC** button tells you what is missing. Automated tests run on W
 
 > ⚠️ Run a check and a small pilot first. Keep each run's `PreChange-Backup.json`: it is what **Undo a run** uses.
 
-**To undo:** on **Undo a run**, pick the run's `PreChange-Backup.json`, click **Preview**, type `ROLLBACK` (or tick the box) and click **Undo changes**. This covers address changes, routing changes, mailbox conversions and an added sign-in suffix (a suffix still used by accounts is not removed).
+**To undo:** on **Undo a run**, pick the run from the list (or browse to its `PreChange-Backup.json`), click **Preview**, type `ROLLBACK` (or tick the box) and click **Undo changes**. This covers address changes, routing changes, mailbox conversions and an added sign-in suffix (a suffix still used by accounts is not removed).
 
 ### What it does to each account
 
