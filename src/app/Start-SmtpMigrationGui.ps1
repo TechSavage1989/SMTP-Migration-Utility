@@ -291,8 +291,127 @@ catch { }
         </Setter.Value>
       </Setter>
     </Style>
-    <Style TargetType="CheckBox"><Setter Property="Foreground" Value="{DynamicResource B.Text}"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0,4,16,4"/></Style>
-    <Style TargetType="RadioButton"><Setter Property="Foreground" Value="{DynamicResource B.Text}"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0,4,16,4"/></Style>
+    <Style TargetType="CheckBox">
+      <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Margin" Value="0,4,16,4"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Grid Background="Transparent"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Border x:Name="Box" Width="16" Height="16" CornerRadius="4" VerticalAlignment="Center" Background="{DynamicResource B.Input}" BorderBrush="{DynamicResource B.Muted}" BorderThickness="1.5">
+                <Path x:Name="Mark" Data="M 2.5,6.5 L 5.5,9.5 L 10.5,3" Stroke="{DynamicResource B.OnAccent}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Visibility="Collapsed"/>
+              </Border>
+              <ContentPresenter x:Name="Text" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="HasContent" Value="False"><Setter TargetName="Text" Property="Margin" Value="0"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource B.Accent}"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Box" Property="Background" Value="{DynamicResource B.Accent}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource B.Accent}"/>
+                <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="{x:Null}">
+                <Setter TargetName="Box" Property="Background" Value="{DynamicResource B.Accent}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource B.Accent}"/>
+                <Setter TargetName="Mark" Property="Data" Value="M 3,6.5 L 10,6.5"/>
+                <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Box" Property="BorderThickness" Value="2"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="RadioButton">
+      <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Margin" Value="0,4,16,4"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Grid Background="Transparent"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Grid Width="16" Height="16" VerticalAlignment="Center">
+                <Ellipse x:Name="Ring" Fill="{DynamicResource B.Input}" Stroke="{DynamicResource B.Muted}" StrokeThickness="1.5"/>
+                <Ellipse x:Name="Dot" Width="6" Height="6" Fill="{DynamicResource B.OnAccent}" Visibility="Collapsed"/>
+              </Grid>
+              <ContentPresenter Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource B.Accent}"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Ring" Property="Fill" Value="{DynamicResource B.Accent}"/>
+                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource B.Accent}"/>
+                <Setter TargetName="Dot" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource B.Accent}"/><Setter TargetName="Ring" Property="StrokeThickness" Value="2.5"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <!-- A choice that is on or off, as a pill (columns of a report, status filters). -->
+    <Style x:Key="Chip" TargetType="ToggleButton">
+      <Setter Property="Foreground" Value="{DynamicResource B.Muted}"/>
+      <Setter Property="Margin" Value="0,0,6,6"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ToggleButton">
+            <Border x:Name="Bd" Background="Transparent" BorderBrush="{DynamicResource B.Line}" BorderThickness="1" CornerRadius="14" Padding="10,4,12,4">
+              <StackPanel Orientation="Horizontal">
+                <Path x:Name="Mark" Data="M 1,5 L 4,8 L 9.5,1.5" Stroke="{DynamicResource B.AccentText}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Margin="0,0,6,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                <ContentPresenter VerticalAlignment="Center"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.AccentSoft}"/>
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/>
+                <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+                <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderThickness" Value="2"/><Setter TargetName="Bd" Property="Padding" Value="9,3,11,3"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <!-- One of a few choices, as joined buttons (the format of a report). -->
+    <Style x:Key="Segment" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="{DynamicResource B.Text}"/>
+      <Setter Property="Margin" Value="0,0,6,0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="Bd" Background="{DynamicResource B.Surface2}" BorderBrush="{DynamicResource B.Line}" BorderThickness="1" CornerRadius="7" Padding="14,7">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource B.AccentSoft}"/>
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter TargetName="Bd" Property="BorderThickness" Value="2"/><Setter TargetName="Bd" Property="Padding" Value="13,6"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style TargetType="ProgressBar">
       <Setter Property="Foreground" Value="{DynamicResource B.Accent}"/>
       <Setter Property="Background" Value="{DynamicResource B.Line}"/>
@@ -2763,7 +2882,7 @@ function Invoke-SmokeAndScreenshots {
         }
         catch { $ok = $false; $log.Add("Selection check failed: $($_.Exception.Message)") }
         # 1.1.0: guide, How to fix, reports, sync server detection, comparison, tick-box confirmations.
-        $fixWindow = $null; $guideWindow = $null; $confirmWindow = $null
+        $fixWindow = $null; $guideWindow = $null; $confirmWindow = $null; $reportWindow = $null
         try {
             $topics = @(Get-HelpGuideTopics)
             $drawn = 0
@@ -2777,6 +2896,20 @@ function Invoke-SmokeAndScreenshots {
             $skipRow = @($state.Preflight.Plan | Where-Object { $_.Status -eq 'SKIP' -and (Get-SmtpMigrationFixGuidance -Row $_).Action }) | Select-Object -First 1
             if ($null -eq $skipRow) { $skipRow = @($state.Preflight.Plan | Where-Object { $_.Status -ne 'READY' }) | Select-Object -First 1 }
             $fixWindow = Show-FixDialog -Row $skipRow -NoShow
+            # Build a report: plain-word chips instead of field names, a preview of the report,
+            # and buttons that stay at the bottom (no scrolling page around them).
+            $reportWindow = Show-ReportBuilder -Preferred 'Check: every account' -NoShow
+            $rv = $reportWindow.Tag
+            $chipTexts = @($rv.ColumnPanel.Children | ForEach-Object { [string]$_.Content })
+            $chipsOn = @($rv.ColumnPanel.Children | Where-Object { $_.IsChecked }).Count
+            $fieldNames = @($chipTexts | Where-Object { $_ -cmatch '^[A-Z][a-z]+[A-Z]' })
+            $statusTexts = @($rv.StatusPanel.Children | ForEach-Object { [string]$_.Content })
+            $reportOk = ($chipTexts -contains 'Current address' -and $chipTexts -contains 'New address' -and $chipTexts -contains 'New sign-in name' -and $fieldNames.Count -eq 0 -and
+                $statusTexts -contains 'Will change' -and $rv.Preview.Columns.Count -eq $chipsOn -and $chipsOn -ge 8 -and @($rv.Preview.ItemsSource).Count -ge 3 -and
+                [string]$rv.Preview.Columns[0].Header -eq $chipTexts[0] -and [System.Windows.Controls.DockPanel]::GetDock($rv.Footer) -eq 'Bottom' -and
+                -not ($reportWindow.Content -is [System.Windows.Controls.ScrollViewer]) -and $rv.Html.Style -eq $window.FindResource('Segment'))
+            $log.Add("Report window: $($chipTexts.Count) column chip(s), $chipsOn on, field-style names left: '$($fieldNames -join ', ')', status chips '$($statusTexts -join ', ')', preview $($rv.Preview.Columns.Count) column(s) x $(@($rv.Preview.ItemsSource).Count) row(s), fixed footer and no page scrolling $reportOk; $($rv.Count.Text)")
+            if (-not $reportOk) { $ok = $false; $log.Add("The report window is not in the app's modern style. Chips: $($chipTexts -join ' | ')") }
             $fixTexts = @(Get-LogicalText $fixWindow.Content)
             $unknown = @($state.Preflight.Plan | Where-Object { $_.Status -ne 'READY' -and (Get-SmtpMigrationFixGuidance -Row $_).Key -eq 'Other' })
             $log.Add("How to fix: $($fixTexts.Count) text(s) for '$($skipRow.Reason)'; rows without specific guidance: $($unknown.Count)")
@@ -3082,6 +3215,7 @@ function Invoke-SmokeAndScreenshots {
             try {
                 if ($guideWindow) { $c = $guideWindow.Content; $guideWindow.Content = $null; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'help-guide.png') -Element $c -Width 940 -Height 700 }
                 if ($fixWindow) { $c = $fixWindow.Content; $fixWindow.Content = $null; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'how-to-fix.png') -Element $c -Width 760 -Height 640 }
+                if ($reportWindow) { $c = $reportWindow.Content; $reportWindow.Content = $null; $shot = New-Object System.Windows.Controls.Border; $shot.Background = Get-Brush 'B.Bg'; $shot.Child = $c; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'report-builder.png') -Element $shot -Width 1040 -Height 740 }
                 if ($confirmWindow) { $c = $confirmWindow.Content; $confirmWindow.Content = $null; $shot = New-Object System.Windows.Controls.Border; $shot.Child = $c; Save-DetachedImage -Path (Join-Path $ScreenshotDir 'confirm-changes.png') -Element $shot -Width 760 -Height 570 }
             }
             catch { $ok = $false; $log.Add("Dialog screenshots failed: $($_.Exception.Message)") }

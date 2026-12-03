@@ -592,92 +592,181 @@ function Save-ReportOrganization {
     }
 }
 
+function New-GuiChip {
+    # A pill that is on or off. -Tag carries the value behind the friendly text.
+    param([string]$Text, [string]$Tag, [bool]$On = $true, [string]$Tip)
+    $c = New-Object System.Windows.Controls.Primitives.ToggleButton
+    $c.Style = $window.FindResource('Chip')
+    $c.Content = $Text; $c.Tag = $Tag; $c.IsChecked = $On
+    if ($Tip) { $c.ToolTip = $Tip }
+    return $c
+}
+
+function Get-ReportStatusLabel {
+    # Plain words for the status values a report can be filtered by.
+    param([string]$Status)
+    $known = @{ READY = 'Will change'; SKIP = 'No change (skipped)'; ERROR = 'Errors'; SUCCESS = 'Changed'; FAILED = 'Failed'; RESTORED = 'Restored'; RESTORE = 'Will be restored'; WARN = 'Warnings'; OK = 'OK'; SENT = 'Sent'; DEMO = 'Demo (not sent)'; 'NOT SENT' = 'Not sent'; 'ALREADY SENT' = 'Already sent' }
+    if ($known.ContainsKey($Status)) { return [string]$known[$Status] }
+    return $Status
+}
+
 function Show-ReportBuilder {
     # Choose a list, its columns and filters, CSV or a printable page, and a heading.
-    param([string]$Preferred)
+    # The choices are chips with plain-word names, the preview shows the report as it will be,
+    # and the buttons stay at the bottom. -NoShow returns the window (window test).
+    param([string]$Preferred, [switch]$NoShow)
     $sets = @(Get-ReportDataSets)
     if ($sets.Count -eq 0) { Show-Message 'There is nothing to report yet. Run a check first.'; return }
 
-    $d = New-DialogWindow -Title 'Build a report' -Width 720 -Height 700
-    $scroll = New-Object System.Windows.Controls.ScrollViewer
-    $scroll.VerticalScrollBarVisibility = 'Auto'
-    $scroll.HorizontalScrollBarVisibility = 'Disabled'
-    $root = New-Object System.Windows.Controls.StackPanel
-    $root.Margin = '20'
-    $scroll.Content = $root
-    [void]$root.Children.Add((New-GuiText -Value 'Build a report' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
-    [void]$root.Children.Add((New-GuiText -Value 'Reports only save what is already on screen. Nothing in the directory is read or changed.' -Brush 'B.Muted' -Space '0,0,0,12'))
+    $d = New-DialogWindow -Title 'Build a report' -Width 1040 -Height ([Math]::Max(560, [Math]::Min(780, [System.Windows.SystemParameters]::WorkArea.Height - 40)))
+    $d.MinWidth = 720; $d.MinHeight = 520
+    $layout = New-Object System.Windows.Controls.DockPanel
+    $layout.Margin = '20'
 
-    [void]$root.Children.Add((New-GuiText -Value 'What to include' -Weight 'SemiBold' -Space '0,0,0,4'))
+    $top = New-Object System.Windows.Controls.StackPanel
+    [System.Windows.Controls.DockPanel]::SetDock($top, 'Top')
+    [void]$top.Children.Add((New-GuiText -Value 'Build a report' -Size 19 -Weight 'SemiBold' -Space '0,0,0,4'))
+    [void]$top.Children.Add((New-GuiText -Value 'Reports only save what is already on screen. Nothing in the directory is read or changed.' -Brush 'B.Muted' -Space '0,0,0,14'))
+    [void]$layout.Children.Add($top)
+
+    # Footer: always visible, whatever the size of the window.
+    $footer = New-Object System.Windows.Controls.DockPanel
+    $footer.Margin = '0,14,0,0'
+    [System.Windows.Controls.DockPanel]::SetDock($footer, 'Bottom')
+    $buttons = New-Object System.Windows.Controls.StackPanel
+    $buttons.Orientation = 'Horizontal'
+    [System.Windows.Controls.DockPanel]::SetDock($buttons, 'Right')
+    $cancel = New-DialogButton 'Close'
+    $save = New-DialogButton 'Save report...' -Primary
+    [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($save)
+    [void]$footer.Children.Add($buttons)
+    $count = New-GuiText -Value '' -Brush 'B.Muted'
+    $count.VerticalAlignment = 'Center'
+    [void]$footer.Children.Add($count)
+    [void]$layout.Children.Add($footer)
+
+    # Options: two cards side by side. Left: what and how. Right: which rows and columns.
+    $options = New-Object System.Windows.Controls.Grid
+    [System.Windows.Controls.DockPanel]::SetDock($options, 'Top')
+    foreach ($w in @('5*', '16', '7*')) { $cd = New-Object System.Windows.Controls.ColumnDefinition; $cd.Width = $w; [void]$options.ColumnDefinitions.Add($cd) }
+    $mkCard = {
+        param([int]$Column)
+        $card = New-Object System.Windows.Controls.Border
+        $card.Background = Get-Brush 'B.Surface'; $card.BorderBrush = Get-Brush 'B.Line'; $card.BorderThickness = '1'; $card.CornerRadius = '10'; $card.Padding = '16,14'
+        [System.Windows.Controls.Grid]::SetColumn($card, $Column)
+        $panel = New-Object System.Windows.Controls.StackPanel
+        $card.Child = $panel
+        [void]$options.Children.Add($card)
+        $panel
+    }
+    $left = & $mkCard 0
+    $right = & $mkCard 2
+    [void]$layout.Children.Add($options)
+
+    [void]$left.Children.Add((New-GuiText -Value 'What to include' -Weight 'SemiBold' -Space '0,0,0,4'))
     $pick = New-Object System.Windows.Controls.ComboBox
     foreach ($s in $sets) { [void]$pick.Items.Add("$($s.Name)  ($($s.Rows.Count))") }
     $start = 0
     for ($n = 0; $n -lt $sets.Count; $n++) { if ($Preferred -and $sets[$n].Name -eq $Preferred) { $start = $n } }
-    [void]$root.Children.Add($pick)
-
-    [void]$root.Children.Add((New-GuiText -Value 'Heading' -Weight 'SemiBold' -Space '0,14,0,4'))
+    [void]$left.Children.Add($pick)
+    [void]$left.Children.Add((New-GuiText -Value 'Heading' -Weight 'SemiBold' -Space '0,12,0,4'))
     $titleBox = New-Object System.Windows.Controls.TextBox
     $titleBox.ToolTip = 'The title at the top of the report'
-    [void]$root.Children.Add($titleBox)
-    [void]$root.Children.Add((New-GuiText -Value 'Organization name (optional, shown above the title and remembered)' -Brush 'B.Muted' -Space '0,8,0,4'))
+    [void]$left.Children.Add($titleBox)
+    [void]$left.Children.Add((New-GuiText -Value 'Organization name' -Weight 'SemiBold' -Space '0,12,0,4'))
     $orgBox = New-Object System.Windows.Controls.TextBox
     $orgBox.Text = [string]$script:AppSettings.ReportOrganization
-    [void]$root.Children.Add($orgBox)
+    $orgBox.ToolTip = 'Optional. Shown above the title, and remembered.'
+    [void]$left.Children.Add($orgBox)
+    [void]$left.Children.Add((New-GuiText -Value 'Format' -Weight 'SemiBold' -Space '0,12,0,6'))
+    $formats = New-Object System.Windows.Controls.WrapPanel
+    $asHtml = New-Object System.Windows.Controls.RadioButton
+    $asHtml.Style = $window.FindResource('Segment'); $asHtml.Content = 'Printable page'; $asHtml.GroupName = 'ReportFormat'; $asHtml.IsChecked = $true
+    $asHtml.ToolTip = 'An HTML page that opens in your browser, ready to print or save as PDF'
+    $asCsv = New-Object System.Windows.Controls.RadioButton
+    $asCsv.Style = $window.FindResource('Segment'); $asCsv.Content = 'Spreadsheet'; $asCsv.GroupName = 'ReportFormat'
+    $asCsv.ToolTip = 'A CSV file that opens in Excel'
+    [void]$formats.Children.Add($asHtml); [void]$formats.Children.Add($asCsv)
+    [void]$left.Children.Add($formats)
 
-    [void]$root.Children.Add((New-GuiText -Value 'Rows' -Weight 'SemiBold' -Space '0,14,0,4'))
+    [void]$right.Children.Add((New-GuiText -Value 'Rows' -Weight 'SemiBold' -Space '0,0,0,6'))
     $statusPanel = New-Object System.Windows.Controls.WrapPanel
-    [void]$root.Children.Add($statusPanel)
-    [void]$root.Children.Add((New-GuiText -Value 'Only rows containing (for example an OU, a batch name or a domain)' -Brush 'B.Muted' -Space '0,8,0,4'))
+    [void]$right.Children.Add($statusPanel)
     $containsBox = New-Object System.Windows.Controls.TextBox
-    [void]$root.Children.Add($containsBox)
-
+    $containsBox.Margin = '0,2,0,0'
+    $containsBox.ToolTip = 'Only rows that contain this text, for example an OU, a batch name or a domain. Leave empty for all rows.'
+    [void]$right.Children.Add((New-GuiText -Value 'Only rows containing (optional)' -Brush 'B.Muted' -Space '0,2,0,4'))
+    [void]$right.Children.Add($containsBox)
     $colHead = New-Object System.Windows.Controls.DockPanel
-    $colHead.Margin = '0,14,0,4'
-    $none = New-Object System.Windows.Controls.Button; $none.Content = 'None'; $none.Style = $window.FindResource('Quiet')
-    $all = New-Object System.Windows.Controls.Button; $all.Content = 'All'; $all.Style = $window.FindResource('Quiet')
+    $colHead.Margin = '0,12,0,6'
+    $none = New-Object System.Windows.Controls.Button; $none.Content = 'None'; $none.Style = $window.FindResource('Quiet'); $none.Padding = '8,2'; $none.MinHeight = 24; $none.Margin = '0'
+    $all = New-Object System.Windows.Controls.Button; $all.Content = 'All'; $all.Style = $window.FindResource('Quiet'); $all.Padding = '8,2'; $all.MinHeight = 24; $all.Margin = '0'
     [System.Windows.Controls.DockPanel]::SetDock($none, 'Right'); [System.Windows.Controls.DockPanel]::SetDock($all, 'Right')
     [void]$colHead.Children.Add($none); [void]$colHead.Children.Add($all)
     [void]$colHead.Children.Add((New-GuiText -Value 'Columns' -Weight 'SemiBold'))
-    [void]$root.Children.Add($colHead)
+    [void]$right.Children.Add($colHead)
     $colPanel = New-Object System.Windows.Controls.WrapPanel
-    [void]$root.Children.Add($colPanel)
+    [void]$right.Children.Add($colPanel)
 
-    [void]$root.Children.Add((New-GuiText -Value 'Format' -Weight 'SemiBold' -Space '0,14,0,4'))
-    $formats = New-Object System.Windows.Controls.WrapPanel
-    $asHtml = New-Object System.Windows.Controls.RadioButton
-    $asHtml.Content = 'Printable page (HTML, opens in your browser)'; $asHtml.GroupName = 'ReportFormat'; $asHtml.IsChecked = $true; $asHtml.Margin = '0,0,16,0'
-    $asCsv = New-Object System.Windows.Controls.RadioButton
-    $asCsv.Content = 'Spreadsheet (CSV, opens in Excel)'; $asCsv.GroupName = 'ReportFormat'
-    [void]$formats.Children.Add($asHtml); [void]$formats.Children.Add($asCsv)
-    [void]$root.Children.Add($formats)
+    # Preview: the report's own rows and headings, in whatever height is left.
+    $previewHead = New-GuiText -Value 'Preview' -Weight 'SemiBold' -Space '0,14,0,6'
+    [System.Windows.Controls.DockPanel]::SetDock($previewHead, 'Top')
+    [void]$layout.Children.Add($previewHead)
+    $preview = New-Object System.Windows.Controls.DataGrid
+    $preview.AutoGenerateColumns = $false; $preview.IsReadOnly = $true; $preview.MinHeight = 90
+    $preview.RowStyle = $window.FindResource('StatusRows')
+    [void]$layout.Children.Add($preview)
 
-    $count = New-GuiText -Value '' -Brush 'B.Muted' -Space '0,12,0,0'
-    [void]$root.Children.Add($count)
-
-    $chosen = { param($Panel) @($Panel.Children | Where-Object { $_.IsChecked } | ForEach-Object { [string]$_.Content }) }
+    $view = @{ Sets = $sets; Pick = $pick; StatusPanel = $statusPanel; ColumnPanel = $colPanel; Preview = $preview; Count = $count; Footer = $footer; Html = $asHtml; Csv = $asCsv; Labels = @{} }
+    $d.Tag = $view
+    $chosen = { param($Panel) @($Panel.Children | Where-Object { $_ -is [System.Windows.Controls.Primitives.ToggleButton] -and $_.IsChecked } | ForEach-Object { [string]$_.Tag }) }
     $recount = {
         $set = $sets[$pick.SelectedIndex]
-        $n2 = @(Select-SmtpMigrationReportRows -Rows $set.Rows -Status (& $chosen $statusPanel) -Contains $containsBox.Text.Trim()).Count
-        $count.Text = "$n2 of $($set.Rows.Count) row(s), $(@(& $chosen $colPanel).Count) column(s)."
+        $cols = @(& $chosen $colPanel)
+        $rows = @(Select-SmtpMigrationReportRows -Rows $set.Rows -Status (& $chosen $statusPanel) -Contains $containsBox.Text.Trim())
+        $count.Text = "$($rows.Count) of $($set.Rows.Count) row(s), $($cols.Count) column(s)."
+        $preview.Columns.Clear()
+        foreach ($c in $cols) {
+            $col = New-Object System.Windows.Controls.DataGridTextColumn
+            $col.Header = [string]$view.Labels[$c]
+            $col.Binding = New-Object System.Windows.Data.Binding $c
+            $col.MaxWidth = 320
+            [void]$preview.Columns.Add($col)
+        }
+        # The preview shows plain text, so a list of addresses reads as text too. Status and
+        # Result are always there, because the row colours follow them.
+        $shown = @($rows | Select-Object -First 50 | ForEach-Object {
+                $r = $_; $t = New-Object PSObject
+                foreach ($c in @($cols) + @('Status', 'Result')) {
+                    if ($t.PSObject.Properties[$c]) { continue }
+                    $v = Get-RowValue $r $c
+                    if ($null -ne $v -and $v -is [System.Collections.IEnumerable] -and -not ($v -is [string])) { $v = @($v) -join '; ' }
+                    $t | Add-Member -NotePropertyName $c -NotePropertyValue ([string]$v)
+                }
+                $t
+            })
+        $preview.ItemsSource = $shown
+        $previewHead.Text = $(if ($rows.Count -gt 50) { "Preview (first 50 of $($rows.Count) rows)" } else { 'Preview' })
+        $save.IsEnabled = ($cols.Count -gt 0)
     }
     $fill = {
         $set = $sets[$pick.SelectedIndex]
         $titleBox.Text = [string]$set.Name
         $statusPanel.Children.Clear()
         foreach ($v in @(Get-ReportStatusValues $set.Rows)) {
-            $cb = New-Object System.Windows.Controls.CheckBox
-            $cb.Content = $v; $cb.IsChecked = $true; $cb.Margin = '0,0,14,4'
-            $cb.Add_Click({ & $recount })
-            [void]$statusPanel.Children.Add($cb)
+            $chip = New-GuiChip -Text (Get-ReportStatusLabel $v) -Tag $v -Tip "Rows whose status is $v"
+            $chip.Add_Click({ & $recount })
+            [void]$statusPanel.Children.Add($chip)
         }
-        if ($statusPanel.Children.Count -eq 0) { [void]$statusPanel.Children.Add((New-GuiText -Value 'This list has no status to filter by.' -Brush 'B.Muted')) }
+        if ($statusPanel.Children.Count -eq 0) { [void]$statusPanel.Children.Add((New-GuiText -Value 'Every row is included: this list has no status to choose by.' -Brush 'B.Muted' -Space '0,0,0,6')) }
+        $names = @(Get-SmtpMigrationReportColumns -Rows $set.Rows)
+        $view.Labels = Get-SmtpMigrationReportColumnLabel -Columns $names -AsTable
         $colPanel.Children.Clear()
-        foreach ($c in @(Get-SmtpMigrationReportColumns -Rows $set.Rows)) {
-            $cb = New-Object System.Windows.Controls.CheckBox
+        foreach ($c in $names) {
             # Internal identifiers are off unless asked for.
-            $cb.Content = $c; $cb.IsChecked = (@('ObjectGUID', 'DistinguishedName', 'BackupProxyAddresses') -notcontains $c); $cb.Margin = '0,0,14,4'
-            $cb.Add_Click({ & $recount })
-            [void]$colPanel.Children.Add($cb)
+            $chip = New-GuiChip -Text ([string]$view.Labels[$c]) -Tag $c -On (@('ObjectGUID', 'DistinguishedName', 'BackupProxyAddresses') -notcontains $c) -Tip "Field: $c"
+            $chip.Add_Click({ & $recount })
+            [void]$colPanel.Children.Add($chip)
         }
         & $recount
     }
@@ -685,13 +774,6 @@ function Show-ReportBuilder {
     $containsBox.Add_TextChanged({ & $recount })
     $all.Add_Click({ foreach ($c in $colPanel.Children) { $c.IsChecked = $true }; & $recount })
     $none.Add_Click({ foreach ($c in $colPanel.Children) { $c.IsChecked = $false }; & $recount })
-
-    $buttons = New-Object System.Windows.Controls.StackPanel
-    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,16,0,0'
-    $cancel = New-DialogButton 'Close'
-    $save = New-DialogButton 'Save report...' -Primary
-    [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($save)
-    [void]$root.Children.Add($buttons)
     $cancel.Add_Click({ $d.Close() })
     $save.Add_Click({
             try {
@@ -707,7 +789,7 @@ function Show-ReportBuilder {
                 try { if ($folder -and (Test-Path -LiteralPath $folder)) { $dialog.InitialDirectory = $folder } } catch { }
                 if (-not $dialog.ShowDialog($d)) { return }
                 $org = $orgBox.Text.Trim()
-                $r = Export-SmtpMigrationCustomReport -Rows $set.Rows -Path $dialog.FileName -Format $(if ($html) { 'Html' } else { 'Csv' }) -Columns $cols `
+                $r = Export-SmtpMigrationCustomReport -Rows $set.Rows -Path $dialog.FileName -Format $(if ($html) { 'Html' } else { 'Csv' }) -Columns $cols -Labels $view.Labels `
                     -Status (& $chosen $statusPanel) -Contains $containsBox.Text.Trim() -Title $titleBox.Text.Trim() -Organization $org -Subtitle $(if ($state.Demo) { 'Demo data' } else { '' })
                 Save-ReportOrganization $org
                 Write-Log "Report saved: $($r.Path) ($($r.Rows) row(s), $(@($r.Columns).Count) column(s))"
@@ -718,8 +800,9 @@ function Show-ReportBuilder {
             catch { Show-Error "Could not save the report: $($_.Exception.Message)" }
         })
 
-    $d.Content = $scroll
+    $d.Content = $layout
     $pick.SelectedIndex = $start
+    if ($NoShow) { return $d }
     [void]$d.ShowDialog()
 }
 

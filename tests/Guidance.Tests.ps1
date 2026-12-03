@@ -521,3 +521,32 @@ Describe 'Time left while sending' {
         Format-SmtpMigrationTimeLeft -Done 100 -Total 1800 -ElapsedSeconds 210 | Should -Be 'about 1 hour left'
     }
 }
+
+Describe 'Report headings in plain words' {
+    It 'names the known columns and splits the others into words' {
+        Get-SmtpMigrationReportColumnLabel -Columns 'CurrentPrimarySMTP', 'ProposedUPN', 'Status', 'ThisRunStatus', 'OldUPNSuffix' | Should -Be @('Current address', 'New sign-in name', 'Status', 'This run status', 'Old UPN suffix')
+    }
+
+    It 'never gives two columns the same heading' {
+        $t = Get-SmtpMigrationReportColumnLabel -Columns 'CurrentPrimarySMTP', 'CurrentAddress' -AsTable
+        $t.CurrentPrimarySMTP | Should -Be 'Current address'
+        $t.CurrentAddress | Should -Be 'Current address (CurrentAddress)'
+    }
+
+    It 'uses the headings in the saved page and spreadsheet, and the field names without them' {
+        $rows = @([pscustomobject]@{ Name = 'Jane <Doe>'; CurrentPrimarySMTP = 'jane@old.example.com'; Status = 'READY' })
+        $labels = Get-SmtpMigrationReportColumnLabel -Columns 'Name', 'CurrentPrimarySMTP', 'Status' -AsTable
+        $html = Join-Path $TestDrive 'labels.html'
+        Export-SmtpMigrationCustomReport -Rows $rows -Path $html -Format Html -Labels $labels | Out-Null
+        $page = [IO.File]::ReadAllText($html)
+        $page | Should -Match '<th>Current address</th>'
+        $page | Should -Not -Match 'CurrentPrimarySMTP'
+        $page | Should -Match 'Jane &lt;Doe&gt;'
+        $csv = Join-Path $TestDrive 'labels.csv'
+        Export-SmtpMigrationCustomReport -Rows $rows -Path $csv -Format Csv -Labels $labels | Out-Null
+        (Import-Csv -LiteralPath $csv)[0].'Current address' | Should -Be 'jane@old.example.com'
+        $plain = Join-Path $TestDrive 'plain.csv'
+        Export-SmtpMigrationCustomReport -Rows $rows -Path $plain -Format Csv | Out-Null
+        (Import-Csv -LiteralPath $plain)[0].CurrentPrimarySMTP | Should -Be 'jane@old.example.com'
+    }
+}

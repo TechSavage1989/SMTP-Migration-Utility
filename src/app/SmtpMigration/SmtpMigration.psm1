@@ -2298,7 +2298,7 @@ Export-ModuleMember -Function @(
     'Set-SmtpMigrationFakeCloudView',
     'Get-SmtpMigrationReportColumns',
     'Select-SmtpMigrationReportRows',
-    'Export-SmtpMigrationCustomReport',
+    'Export-SmtpMigrationCustomReport', 'Get-SmtpMigrationReportColumnLabel',
     'Find-SmtpMigrationSyncServer',
     'Get-MigSyncServerFromDescription',
     # Pure helpers exported for testing and scripting
