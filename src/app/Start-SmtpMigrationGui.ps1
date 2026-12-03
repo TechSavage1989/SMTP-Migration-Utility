@@ -1553,9 +1553,6 @@ function Set-MigrateLayout {
         # Folded after a check, or folded by hand before one. Every handle is there in every state.
         $collapsed = [bool]$state.SetupCollapsed -and ($hasPlan -or [bool]$state.SetupFolded)
         $both = $hasPlan -and -not $collapsed
-        $setupFixed = [bool]($script:AppSettings.Layout -and $script:AppSettings.Layout.ContainsKey('SetupHeight'))
-        $step5Folded = ((Get-LayoutNumber 'Step5Folded' 0) -gt 0)
-        & $show $ui.Step5Extra (-not $step5Folded)
         $show = { param($element, [bool]$on) $v = $(if ($on) { 'Visible' } else { 'Collapsed' }); if ([string]$element.Visibility -ne $v) { $element.Visibility = $v } }
         & $show $ui.StepsScroll (-not $collapsed)
         & $show $ui.SetupSummaryBar $collapsed
@@ -1570,6 +1567,9 @@ function Set-MigrateLayout {
 
         $view = $ui.MigrateScroll.ActualHeight
         if ($view -le 0) { return }
+        $setupFixed = [bool]($script:AppSettings.Layout -and $script:AppSettings.Layout.ContainsKey('SetupHeight'))
+        $step5Folded = ((Get-LayoutNumber 'Step5Folded' 0) -gt 0)
+        & $show $ui.Step5Extra (-not $step5Folded)
         $namesFixed = ($script:AppSettings.Layout -and $script:AppSettings.Layout.ContainsKey('NamesHeight'))
         $ui.IdentityListBox.Height = Get-NamesHeight
         $ui.MigrateGrid.UpdateLayout()
