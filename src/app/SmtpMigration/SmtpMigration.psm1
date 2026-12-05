@@ -245,6 +245,7 @@ function Get-MigProposedUpn {
 . (Join-Path $PSScriptRoot 'SmtpMigration.Reports.ps1')
 . (Join-Path $PSScriptRoot 'SmtpMigration.Domains.ps1')
 . (Join-Path $PSScriptRoot 'SmtpMigration.Guidance.ps1')
+. (Join-Path $PSScriptRoot 'SmtpMigration.Fixes.ps1')
 . (Join-Path $PSScriptRoot 'SmtpMigration.Notify.ps1')
 . (Join-Path $PSScriptRoot 'SmtpMigration.Batches.ps1')
 . (Join-Path $PSScriptRoot 'SmtpMigration.Banner.ps1')
@@ -862,6 +863,15 @@ function Invoke-SmtpMigrationPreflight {
             }
 
             $newAddresses = @(Get-MigNewDomainAddresses -ProxyAddresses $proxies -OldDomain $OldDomain -NewDomain $targetDomain -NewPrimary $newPrimary)
+            # An address chosen in How to fix replaces the one that was taken. The extra new-domain
+            # addresses that something else already holds are left off, so the row can go ahead.
+            $leftOff = @()
+            if ($mapped -and (Get-MigString $row 'AddressChosenInApp') -eq 'Yes') {
+                foreach ($a in @($newAddresses | Where-Object { $_ -ine $newPrimary })) {
+                    if (@(Get-MigConflicts -Addresses @($a) -ExcludeObjectGUID $guid -Directory $Directory).Count -gt 0) { $leftOff += $a }
+                }
+                $newAddresses = @($newAddresses | Where-Object { $leftOff -inotcontains $_ })
+            }
             $aliases = @($newAddresses | Where-Object { $_ -ine $newPrimary }) -join '; '
 
             $proposal = @{ CurrentPrimarySMTP = $currentPrimary; ProposedPrimarySMTP = $newPrimary; ProposedMail = $newPrimary; NewAliases = $aliases; TargetDomain = $targetDomain }
@@ -912,6 +922,11 @@ function Invoke-SmtpMigrationPreflight {
                 $values['Reason'] = 'Note: an Exchange email address policy applies to this account. If an on-premises Exchange server still applies policies, update the policy to the new domain (or untick "Automatically update email addresses") or it may switch the address back.'
             }
             if ($rowKeepsUpn) { $values['Reason'] = ('Note: the sign-in name is kept (UpdateUpn = No in the list). ' + [string]$values['Reason']).Trim() }
+            if ($mapped -and (Get-MigString $row 'AddressChosenInApp') -eq 'Yes') {
+                $chosen = "Note: $newPrimary was chosen in How to fix."
+                if ($leftOff.Count) { $chosen += " Not added because something else has it: $($leftOff -join ', ')." }
+                $values['Reason'] = ($chosen + ' ' + [string]$values['Reason']).Trim()
+            }
             $plan.Add((New-MigPlanItem $values))
         }
         catch {
@@ -1295,6 +1310,10 @@ function Get-SmtpMigrationRollbackPlan {
         foreach ($r in @(Get-MigUpnSuffixRollbackPlan -Document $document)) { $r }
         return
     }
+    if ($script:FixKinds -contains (Get-MigString $document 'Kind')) {
+        foreach ($r in @(Get-MigFixRollbackPlan -Document $document -BackupPath $BackupPath -ObjectGUID $ObjectGUID -OnProgress $OnProgress)) { $r }
+        return
+    }
 
     $entries = @($document.Objects | Where-Object { $null -ne $_ })
     if ($ObjectGUID) { $entries = @($entries | Where-Object { $ObjectGUID -contains $_.ObjectGUID }) }
@@ -1462,6 +1481,17 @@ function Invoke-SmtpMigrationRollback {
             }
             catch {
                 [pscustomobject]@{ Directory = 'AD'; ObjectType = 'UpnSuffix'; Name = $item.Name; SamAccountName = $item.SamAccountName; Result = 'FAILED'; Error = $_.Exception.Message; ObjectGUID = $item.ObjectGUID }
+            }
+            continue
+        }
+
+        if ($script:FixKinds -contains (Get-MigString $item 'Kind')) {
+            try {
+                $done = Invoke-MigFixRollbackItem -Item $item
+                [pscustomobject]@{ Directory = $directory; ObjectType = $item.ObjectType; Name = $item.Name; SamAccountName = $item.SamAccountName; Result = 'RESTORED'; Error = ''; ObjectGUID = $done.ObjectGUID; Note = $done.Note }
+            }
+            catch {
+                [pscustomobject]@{ Directory = $directory; ObjectType = $item.ObjectType; Name = $item.Name; SamAccountName = $item.SamAccountName; Result = 'FAILED'; Error = $_.Exception.Message; ObjectGUID = $item.ObjectGUID; Note = '' }
             }
             continue
         }
@@ -2312,6 +2342,7 @@ Export-ModuleMember -Function @(
     'Add-SmtpMigrationUpnSuffix',
     'Get-SmtpMigrationFixGuidance',
     'Get-SmtpMigrationFixCandidates',
+    'Test-SmtpMigrationNewAddress', 'Add-SmtpMigrationAddressChoices', 'Set-SmtpMigrationAddressChoice', 'Get-SmtpMigrationAddressChoiceMap', 'Get-SmtpMigrationOwnerFixPlan', 'Invoke-SmtpMigrationOwnerFix', 'Add-SmtpMigrationFakeGroupMember',
     'Get-SmtpMigrationReconciliation',
     'Set-SmtpMigrationFakeCloudView',
     'Get-SmtpMigrationReportColumns',

@@ -417,6 +417,8 @@ function Use-FixCandidate {
 }
 
 $script:FixFieldLabels = @{ Why = 'Why'; SamAccountName = 'Logon name'; Mail = 'Email'; UserPrincipalName = 'Sign-in name'; DistinguishedName = 'Where it is'; ObjectClass = 'Type'; Type = 'Type'; Directory = 'Directory'; DisplayName = 'Display name' }
+# Values a found object carries for the fix buttons only; they are not shown or copied.
+$script:FixHiddenFields = @('ObjectGUID', 'Address')
 
 function Get-FixCandidateText {
     # One found object as plain text (for Copy and Copy all).
@@ -424,7 +426,7 @@ function Get-FixCandidateText {
     $lines = New-Object System.Collections.Generic.List[string]
     foreach ($p in $Candidate.PSObject.Properties) {
         $v = [string]$p.Value
-        if (-not $v) { continue }
+        if (-not $v -or $script:FixHiddenFields -contains $p.Name) { continue }
         $label = $(if ($script:FixFieldLabels.ContainsKey($p.Name)) { $script:FixFieldLabels[$p.Name] } else { $p.Name })
         $lines.Add("${label}: $v")
     }
@@ -435,7 +437,9 @@ function New-FixCandidateCard {
     # One found object as a card: its name, then each value with a plain-word label. Every value
     # can be selected and has its own Copy; the card has a Copy for all of it. Handlers read
     # only the sender's Tag, so each button copies its own value.
-    param($Candidate, [switch]$AllowUse)
+    # -OwnerFix adds "Remove this address from it" (and, for a contact, "Delete this contact");
+    # their Tag holds the object and the action, and Show-FixDialog wires them up.
+    param($Candidate, [switch]$AllowUse, [switch]$OwnerFix)
     $card = New-GuiCard
     $card.Card.Margin = '0,8,0,0'; $card.Card.Padding = '14,10'
     $head = New-Object System.Windows.Controls.DockPanel
@@ -469,7 +473,7 @@ function New-FixCandidateCard {
     $copies = New-Object System.Collections.Generic.List[object]
     foreach ($p in $Candidate.PSObject.Properties) {
         $v = [string]$p.Value
-        if (-not $v -or $p.Name -eq 'Name') { continue }
+        if (-not $v -or $p.Name -eq 'Name' -or $script:FixHiddenFields -contains $p.Name) { continue }
         $r = $grid.RowDefinitions.Count
         $def = New-Object System.Windows.Controls.RowDefinition; $def.Height = 'Auto'; [void]$grid.RowDefinitions.Add($def)
         $labelText = $(if ($script:FixFieldLabels.ContainsKey($p.Name)) { $script:FixFieldLabels[$p.Name] } else { $p.Name })
@@ -492,7 +496,25 @@ function New-FixCandidateCard {
         $copies.Add($copy)
     }
     [void]$card.Panel.Children.Add($grid)
-    $card.Card.Tag = @{ CopyCard = $copyCard; Use = $useButton; Copies = $copies; Grid = $grid }
+    $fixes = New-Object System.Collections.Generic.List[object]
+    $address = [string](Get-RowValue $Candidate 'Address')
+    if ($OwnerFix -and $address -and [string](Get-RowValue $Candidate 'ObjectGUID')) {
+        $bar = New-Object System.Windows.Controls.WrapPanel
+        $bar.Margin = '0,10,0,0'
+        $acts = @(@{ Action = 'RemoveAddress'; Text = 'Remove this address from it'; Tip = "Takes $address off this object. You see what changes and type APPLY first; a backup is saved and it can be undone." })
+        if ([string](Get-RowValue $Candidate 'Type') -ieq 'contact') {
+            $acts += @{ Action = 'DeleteContact'; Text = 'Delete this contact'; Tip = 'For an old or duplicate contact. You type DELETE first; its name, addresses and groups are saved, and Undo can make it again.' }
+        }
+        foreach ($a in $acts) {
+            $b = New-Object System.Windows.Controls.Button
+            $b.Content = $a.Text; $b.ToolTip = $a.Tip; $b.Padding = '12,2'; $b.MinHeight = 26; $b.Margin = '0,0,8,0'
+            $b.Tag = @{ Candidate = $Candidate; Action = $a.Action }
+            [void]$bar.Children.Add($b)
+            $fixes.Add($b)
+        }
+        [void]$card.Panel.Children.Add($bar)
+    }
+    $card.Card.Tag = @{ CopyCard = $copyCard; Use = $useButton; Copies = $copies; Grid = $grid; Fixes = $fixes }
     return $card.Card
 }
 
@@ -502,6 +524,7 @@ function Show-FixDialog {
     if ($null -eq $Row) { $Row = $ui.PlanGrid.SelectedItem }
     if ($null -eq $Row) { Set-Status 'Select a row in the list first.' 0; return }
     $g = Get-SmtpMigrationFixGuidance -Row $Row
+    $after = @{ Recheck = $false }
     $d = New-DialogWindow -Title 'How to fix' -Width 760 -Height 660
     $scroll = New-Object System.Windows.Controls.ScrollViewer
     $scroll.VerticalScrollBarVisibility = 'Auto'
@@ -543,6 +566,13 @@ function Show-FixDialog {
         $n++
         [void]$root.Children.Add((New-GuiText -Value "$n.  $s" -Space '0,0,0,5'))
     }
+    # Use a different address: for a row whose new address is taken or cannot be used.
+    $addressCard = $null
+    $context = Get-FixAddressContext -Row $Row -Key $g.Key
+    if ($context) {
+        $addressCard = New-AddressChoiceCard -Row $Row -Context $context -Dialog $d -After $after
+        [void]$root.Children.Add($addressCard)
+    }
 
     # What was found: one card per object, in the app's own look, with everything copyable.
     $results = New-Object System.Windows.Controls.StackPanel
@@ -566,23 +596,38 @@ function Show-FixDialog {
         $findText = 'Find close matches'
         if ($g.Action -eq 'ShowOwner') { $findText = 'Show who has it' } elseif ($g.Action -eq 'PickAccount') { $findText = 'Show matching accounts' }
         $find.Content = $findText
+        # The handlers read everything from the sender's Tag (they also run after this function returns).
+        $find.Tag = @{ Row = $Row; Action = [string]$g.Action; Results = $results; CopyAll = $copyAll; FoundRow = $foundRow; Found = $found; Dialog = $d; After = $after }
         $find.Add_Click({
+                param($src, $e)
+                $v = $src.Tag
                 try {
                     $window.Cursor = [System.Windows.Input.Cursors]::Wait
-                    $list = @(Get-SmtpMigrationFixCandidates -Row $Row -Action $g.Action)
-                    $results.Children.Clear()
+                    $list = @(Get-SmtpMigrationFixCandidates -Row $v.Row -Action $v.Action)
+                    $v.Results.Children.Clear()
                     foreach ($item in $list) {
-                        $one = New-FixCandidateCard -Candidate $item -AllowUse:($g.Action -ne 'ShowOwner')
-                        if ($one.Tag.Use) { $one.Tag.Use.Add_Click({ param($src, $e); if (Use-FixCandidate -Row $Row -Candidate $src.Tag) { $d.Close() } }) }
-                        [void]$results.Children.Add($one)
+                        $one = New-FixCandidateCard -Candidate $item -AllowUse:($v.Action -ne 'ShowOwner') -OwnerFix:($v.Action -eq 'ShowOwner' -and $null -ne $state.Preflight)
+                        if ($one.Tag.Use) {
+                            $one.Tag.Use.Tag = @{ Candidate = $item; Row = $v.Row; Dialog = $v.Dialog }
+                            $one.Tag.Use.Add_Click({ param($src, $e); $t = $src.Tag; if (Use-FixCandidate -Row $t.Row -Candidate $t.Candidate) { $t.Dialog.Close() } })
+                        }
+                        foreach ($fb in @($one.Tag.Fixes)) {
+                            $fb.Tag.Row = $v.Row; $fb.Tag.Dialog = $v.Dialog; $fb.Tag.After = $v.After
+                            $fb.Add_Click({
+                                    param($src, $e)
+                                    $t = $src.Tag
+                                    if (Start-OwnerFix -Row $t.Row -Candidate $t.Candidate -Action $t.Action -Owner $t.Dialog) { $t.After.Recheck = $true; $t.Dialog.Close() }
+                                })
+                        }
+                        [void]$v.Results.Children.Add($one)
                     }
-                    $copyAll.Tag = (@($list | ForEach-Object { Get-FixCandidateText $_ }) -join "`r`n`r`n")
-                    $copyAll.Visibility = $(if ($list.Count) { 'Visible' } else { 'Collapsed' })
-                    $results.Visibility = 'Visible'
-                    $foundRow.Visibility = 'Visible'
-                    $found.Text = $(if ($list.Count) { "$($list.Count) found. Nothing was changed." } else { 'Nothing found. Check the spelling, or look in the other directory (Step 2).' })
+                    $v.CopyAll.Tag = (@($list | ForEach-Object { Get-FixCandidateText $_ }) -join "`r`n`r`n")
+                    $v.CopyAll.Visibility = $(if ($list.Count) { 'Visible' } else { 'Collapsed' })
+                    $v.Results.Visibility = 'Visible'
+                    $v.FoundRow.Visibility = 'Visible'
+                    $v.Found.Text = $(if ($list.Count) { "$($list.Count) found. Nothing was changed." } else { 'Nothing found. Check the spelling, or look in the other directory (Step 2).' })
                 }
-                catch { $foundRow.Visibility = 'Visible'; $copyAll.Visibility = 'Collapsed'; $found.Text = "The lookup failed: $($_.Exception.Message)" }
+                catch { $v.FoundRow.Visibility = 'Visible'; $v.CopyAll.Visibility = 'Collapsed'; $v.Found.Text = "The lookup failed: $($_.Exception.Message)" }
                 finally { $window.Cursor = $null }
             })
         [void]$buttons.Children.Add($find)
@@ -601,8 +646,178 @@ function Show-FixDialog {
     if ($buttons.Children.Count -gt 2) { $mainButton = $buttons.Children[0]; $buttons.Children.RemoveAt(0); $mainButton.Margin = '8,0,0,0'; [void]$buttons.Children.Add($mainButton) }
     $buttons.HorizontalAlignment = 'Right'
     Set-DialogFooter -Dialog $d -Scroll $scroll -Footer @($buttons)
+    $d.Tag = @{ AddressCard = $addressCard; After = $after; Results = $results; Find = $(if ($g.Action) { $find } else { $null }) }
     if ($NoShow) { return $d }
     [void]$d.ShowDialog()
+    # A fix changed the picture: check the list again so the row shows where it stands now.
+    if ($after.Recheck) { Start-PlanCheck }
+}
+
+$script:AddressChoiceKeys = @('AddressInUse', 'ListClash', 'BadAddress', 'ChosenAddress')
+$script:LastOwnerFix = $null
+
+function Get-FixAddressContext {
+    # When How to fix can give a row an address of its own: an email address change, a row that
+    # was found, and a reason about its new address (or an address chosen for it before).
+    # Returns its list entry, the check's domains and directory and the address chosen, or $null.
+    param($Row, [string]$Key)
+    if ($null -eq $Row -or -not $state.Preflight) { return $null }
+    $set = $state.Preflight.Settings
+    $id = [string](Get-RowValue $Row 'InputIdentifier')
+    if ([string](Get-RowValue $set 'Change') -ne 'Smtp' -or -not $id -or -not [string](Get-RowValue $Row 'ObjectGUID')) { return $null }
+    $ctx = @{
+        Identifier = $id; OldDomain = [string](Get-RowValue $set 'OldDomain'); NewDomain = [string](Get-RowValue $set 'NewDomain')
+        Directory = [string](Get-RowValue $set 'Directory'); Chosen = ''
+    }
+    if (-not $ctx.Directory) { $ctx.Directory = 'AD' }
+    $map = Get-SmtpMigrationAddressChoiceMap -Text ([string]$script:AppSettings.AddressChoices) -OldDomain $ctx.OldDomain -NewDomain $ctx.NewDomain -Directory $ctx.Directory
+    if ($map.ContainsKey($id.ToLowerInvariant())) { $ctx.Chosen = [string]$map[$id.ToLowerInvariant()] }
+    if (-not $ctx.Chosen -and $script:AddressChoiceKeys -notcontains $Key) { return $null }
+    return $ctx
+}
+
+function New-AddressChoiceCard {
+    # How to fix > Use a different address: type an address, check it (read-only), then keep it
+    # for this account and check the list again. The address is only written when you apply.
+    # Handlers use only the sender's Tag, so the card also works in a window that is not modal.
+    param($Row, [hashtable]$Context, $Dialog, [hashtable]$After)
+    $card = New-GuiCard
+    $card.Card.Margin = '0,16,0,0'
+    [void]$card.Panel.Children.Add((New-GuiText -Value 'Use a different address' -Weight 'SemiBold' -Size 14 -Space '0,0,0,4'))
+    $proposed = [string](Get-RowValue $Row 'ProposedPrimarySMTP')
+    $intro = $(if ($Context.Chosen) { "This account gets $($Context.Chosen), chosen here. Type another address, or stop using it." }
+        elseif ($proposed) { "Give this account an address of your own instead of $proposed. The app keeps it for this account (no CSV edit); nothing is changed until you apply." }
+        else { 'Give this account an address of your own. The app keeps it for this account (no CSV edit); nothing is changed until you apply.' })
+    [void]$card.Panel.Children.Add((New-GuiText -Value $intro -Brush 'B.Muted' -Space '0,0,0,8'))
+    $line = New-Object System.Windows.Controls.DockPanel
+    $check = New-Object System.Windows.Controls.Button
+    $check.Content = 'Check address'; $check.Margin = '8,0,0,0'; $check.Padding = '12,2'
+    $check.ToolTip = 'Checks the address and that nothing else has it. Nothing is changed.'
+    [System.Windows.Controls.DockPanel]::SetDock($check, 'Right')
+    $box = New-Object System.Windows.Controls.TextBox
+    $box.Text = $(if ($Context.Chosen) { $Context.Chosen } else { $proposed })
+    $box.ToolTip = "The whole address, for example first.last@$(if ($Context.NewDomain) { $Context.NewDomain } else { 'example.org' })"
+    [void]$line.Children.Add($check); [void]$line.Children.Add($box)
+    [void]$card.Panel.Children.Add($line)
+    $result = New-GuiText -Value '' -Space '0,8,0,0'
+    $result.Visibility = 'Collapsed'
+    [void]$card.Panel.Children.Add($result)
+    $actions = New-Object System.Windows.Controls.WrapPanel
+    $actions.Margin = '0,10,0,0'
+    $use = New-Object System.Windows.Controls.Button
+    $use.Content = 'Use it and check again'; $use.Style = $window.FindResource('Primary'); $use.Padding = '12,2'; $use.Margin = '0,0,8,0'
+    $use.ToolTip = 'Keeps this address for this account and runs the check again. Nothing is changed until you apply.'
+    [void]$actions.Children.Add($use)
+    $stop = $null
+    if ($Context.Chosen) {
+        $stop = New-Object System.Windows.Controls.Button
+        $stop.Content = 'Stop using this address'; $stop.Padding = '12,2'
+        $stop.ToolTip = 'Goes back to the address the check works out, and runs the check again'
+        [void]$actions.Children.Add($stop)
+    }
+    [void]$card.Panel.Children.Add($actions)
+    $view = @{ Row = $Row; Context = $Context; Box = $box; Result = $result; Dialog = $Dialog; After = $After; Check = $check; Use = $use; Stop = $stop; Last = $null }
+    foreach ($b in @($check, $use, $stop)) { if ($b) { $b.Tag = $view } }
+    $check.Add_Click({ param($src, $e); [void](Test-AddressChoice -View $src.Tag) })
+    $use.Add_Click({ param($src, $e); if (Save-AddressChoice -View $src.Tag) { $src.Tag.After.Recheck = $true; $src.Tag.Dialog.Close() } })
+    if ($stop) { $stop.Add_Click({ param($src, $e); if (Save-AddressChoice -View $src.Tag -Remove) { $src.Tag.After.Recheck = $true; $src.Tag.Dialog.Close() } }) }
+    $card.Card.Tag = $view
+    return $card.Card
+}
+
+function Test-AddressChoice {
+    # Checks the typed address (read-only) and shows the answer under the box.
+    param([hashtable]$View)
+    $View.Last = $null
+    try { $r = Test-SmtpMigrationNewAddress -Row $View.Row -Address ([string]$View.Box.Text) -Plan @($state.Preflight.Plan) }
+    catch {
+        $View.Result.Text = "The address could not be checked: $($_.Exception.Message)"
+        $View.Result.Foreground = Get-Brush 'B.Red'; $View.Result.Visibility = 'Visible'
+        return $null
+    }
+    $text = [string]$r.Reason
+    if (@($r.Owners).Count) { $text += "`n" + (@($r.Owners) -join "`n") }
+    $View.Result.Text = $text
+    $View.Result.Foreground = Get-Brush $(if ($r.Ok) { 'B.Green' } else { 'B.Red' })
+    $View.Result.Visibility = 'Visible'
+    $View.Last = $r
+    return $r
+}
+
+function Save-AddressChoice {
+    # Keeps (or, with -Remove, forgets) the address for this account. It is used by the next check
+    # of the same domains and directory, and survives a restart and an update (AddressChoices).
+    param([hashtable]$View, [switch]$Remove)
+    $c = $View.Context
+    if ($Remove) {
+        $script:AppSettings.AddressChoices = Set-SmtpMigrationAddressChoice -Text ([string]$script:AppSettings.AddressChoices) -Identifier $c.Identifier -OldDomain $c.OldDomain -NewDomain $c.NewDomain -Directory $c.Directory -Remove
+        if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }
+        Write-Log "How to fix: '$($c.Identifier)' goes back to the address the check works out. Checking the list again."
+        return $true
+    }
+    $r = Test-AddressChoice -View $View
+    if ($null -eq $r -or -not $r.Ok) { return $false }
+    $script:AppSettings.AddressChoices = Set-SmtpMigrationAddressChoice -Text ([string]$script:AppSettings.AddressChoices) -Identifier $c.Identifier -Address $r.Address -OldDomain $c.OldDomain -NewDomain $c.NewDomain -Directory $c.Directory
+    if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }
+    Write-Log "How to fix: '$($c.Identifier)' gets $($r.Address). Nothing was changed; checking the list again."
+    return $true
+}
+
+function Start-OwnerFix {
+    # How to fix > Remove this address from it / Delete this contact: the preview, the typed word
+    # (APPLY or DELETE) and the pop-up, then the change with its backup. $true when it was done.
+    param($Row, $Candidate, [ValidateSet('RemoveAddress', 'DeleteContact')][string]$Action, $Owner)
+    if ($state.Busy) { return $false }
+    $dir = [string](Get-RowValue $Candidate 'Directory')
+    if (-not $dir) { $dir = 'AD' }
+    try { $plan = Get-SmtpMigrationOwnerFixPlan -Row $Row -ObjectGUID ([string]$Candidate.ObjectGUID) -Directory $dir -Address ([string]$Candidate.Address) -Action $Action }
+    catch { Show-Error "Could not read that object. $($_.Exception.Message)"; return $false }
+    if ($plan.Status -ne 'READY') { Show-Message -Title 'This cannot be done here' -Icon 'Warning' -Text "$($plan.Reason)`n`nNothing was changed."; return $false }
+    $type = ([string]$plan.ObjectType).ToLowerInvariant()
+    $where = $(if ($dir -eq 'EXO') { 'Exchange Online' } else { 'Active Directory' })
+    if ($Action -eq 'DeleteContact') {
+        $word = 'DELETE'; $title = 'Delete this contact'; $button = 'Delete contact'
+        $text = "Delete the contact '$($plan.Name)' in $where? It has $($plan.Address), which $($plan.ForRow) needs."
+        if (@($plan.Groups).Count) { $text += " It is in: $(@($plan.Groups) -join ', ')." }
+        $text += "`n`nIts name, addresses and groups are saved to a backup first. Undo can make it again, as a new object."
+        $rows = @([pscustomobject]@{ Name = [string]$plan.Name; Before = "Contact with $($plan.Address)"; After = 'Deleted' })
+    }
+    else {
+        $word = 'APPLY'; $title = 'Remove this address'; $button = 'Remove address'
+        $text = "Remove $($plan.Address) from the $type '$($plan.Name)' in $where, so $($plan.ForRow) can have it? Its other addresses stay as they are.`n`nA backup is saved first, and it can be undone on the Undo page."
+        $rows = @([pscustomobject]@{ Name = [string]$plan.Name; Before = [string]$plan.Address; After = 'Removed' })
+    }
+    if (-not (Show-TypedConfirm -Title $title -Word $word -ActionText $button -Text $text)) { Write-Log 'How to fix: cancelled. Nothing was changed.'; return $false }
+    $sure = Confirm-Action -Title "${title}?" -Text "$text$(if ($state.Demo) { "`n`nDemo: nothing real is changed." })" -OkText $button -Danger:($Action -eq 'DeleteContact') -Rows $rows `
+        -Path $ui.OutputBox.Text.Trim() -PathLabel 'Backups are saved in' -Badge $(if ($state.Demo) { 'DEMO' } else { '' }) -Owner $Owner
+    if (-not $sure) { Write-Log 'How to fix: cancelled. Nothing was changed.'; return $false }
+    return (Invoke-OwnerFixChange -Plan $plan -Word $word)
+}
+
+function Invoke-OwnerFixChange {
+    # The change itself (the window test calls this with the word). The module saves the backup,
+    # re-reads the object just before the write and reads it again afterwards.
+    param($Plan, [string]$Word)
+    $out = @{ Done = $false }
+    $script:LastOwnerFix = $null
+    Invoke-Guarded 'The fix did not work.' {
+        $r = Invoke-SmtpMigrationOwnerFix -Plan @($Plan) -Confirmation $Word -OutputRoot $ui.OutputBox.Text.Trim() -OnProgress $progressCallback
+        $script:LastOwnerFix = $r
+        $res = @($r.Results)[0]
+        $what = $(if ([string]$Plan.Action -eq 'DeleteContact') { "Deleted the contact '$($Plan.Name)'" } else { "Removed $($Plan.Address) from '$($Plan.Name)'" })
+        Write-Log "How to fix: $(if ($res.Result -eq 'SUCCESS') { $what } else { "$($res.Result): $($res.Error)" }). Backup: $($r.Paths.BackupJson)"
+        try { Update-RunHistory } catch { }
+        if ([string]$res.Result -eq 'SUCCESS') {
+            $out.Done = $true
+            Set-Status "$what. Checking the list again." 100
+            Show-Message -Title 'Done' -Text "$what and checked it. Undo is on the Undo page, from this backup:`n$($r.Paths.BackupJson)"
+        }
+        else {
+            Set-Status 'The fix did not work.' 0
+            Show-Error "$($res.Error)`n`nPartly changed: $($res.PartialChange). Backup: $($r.Paths.BackupJson)"
+        }
+    }
+    return $out.Done
 }
 
 function Get-RowValue {

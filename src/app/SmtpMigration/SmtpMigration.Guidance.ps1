@@ -13,9 +13,9 @@ $script:MigGuidance = @(
         Checked = 'Every proxy address, mail value and sign-in name in Active Directory (and cloud-only objects when Exchange Online is connected).'
         Steps = @(
             'Click "Show who has it" to see the other object.',
-            'If the other object is an old or duplicate entry (for example a contact for the same person), remove the address from it, or delete it, in Active Directory Users and Computers or the Exchange admin center.',
-            'If both are real, give this account a different address: add a NewEmailAddress column to your CSV with the address you want.',
-            'Run the check again.'
+            'If the other object only has the address as one of its other addresses, click "Remove this address from it". If it is an old or duplicate contact (for example one for the same person), click "Delete this contact". Both save a backup first, ask you to confirm and can be undone on the Undo page.',
+            'If both are real, give this account a different address under "Use a different address" below. No CSV edit is needed.',
+            'Run the check again (the buttons here do it for you).'
         )
         Action = 'ShowOwner'
     },
@@ -26,8 +26,8 @@ $script:MigGuidance = @(
         Checked = 'The new addresses and sign-in names of every READY row above this one.'
         Steps = @(
             'Decide which account should have the address.',
-            'For the other one, add a NewEmailAddress column to your CSV with a different address, or set Migrate to No.',
-            'Run the check again.'
+            'For the other one, type a different address under "Use a different address" below, or leave it out of this run.',
+            'Run the check again (the button here does it for you).'
         )
         Action = ''
     },
@@ -127,8 +127,8 @@ $script:MigGuidance = @(
         Meaning = 'The current or new address contains something an email address cannot have (a space, a missing part, or a character that is not allowed).'
         Checked = 'The format of the current address and of the address the run would create.'
         Steps = @(
-            'Correct the address on the account, or give the exact address you want in a NewEmailAddress column of your CSV.',
-            'Run the check again.'
+            'Type the exact address you want under "Use a different address" below (or give it in a NewEmailAddress column of your CSV), or correct the address on the account.',
+            'Run the check again (the button here does it for you).'
         )
         Action = ''
     },
@@ -189,6 +189,14 @@ $script:MigGuidance = @(
             'Reconnect on the Connect page and run the check again.',
             'If it keeps failing for the same row, check the account by hand and send the activity log to whoever supports this tool.'
         )
+        Action = ''
+    },
+    @{
+        Key = 'ChosenAddress'; Pattern = 'chosen in How to fix'
+        Title = 'This account gets the address chosen in How to fix'
+        Meaning = 'This is a note. Instead of the address the check would work out, this account gets the address that was typed in How to fix. Any extra new address that something else already holds is left off. The account is only changed when you apply.'
+        Checked = 'That the chosen address is a valid address on an accepted domain and that nothing else has it.'
+        Steps = @('No action is needed if this is the address you want.', 'To go back to the usual address, open How to fix for this row and click "Stop using this address".')
         Action = ''
     },
     @{
@@ -260,7 +268,8 @@ function Get-SmtpMigrationFixCandidates {
         wanted address (ShowOwner), every account matching an ambiguous name (PickAccount), or
         accounts with a similar name (CloseMatches). Read-only.
     .OUTPUTS
-        Rows with Why, Name, SamAccountName, Mail, UserPrincipalName, Type and Location.
+        Rows with Why, Name, SamAccountName, Mail, UserPrincipalName, Type and Location. ShowOwner rows
+        also carry ObjectGUID, Directory and Address, which How to fix uses to offer a fix on that object.
     #>
     param(
         [Parameter(Mandatory = $true)]$Row,
@@ -271,12 +280,12 @@ function Get-SmtpMigrationFixCandidates {
     if (-not $directory) { $directory = 'AD' }
     $seen = @{}
     $emit = {
-        param($Object, [string]$Why)
+        param($Object, [string]$Why, [string]$Address)
         $guid = Get-MigString $Object 'ObjectGUID'
         $key = "$guid|$Why"
         if ($seen.ContainsKey($key)) { return }
         $seen[$key] = $true
-        [pscustomobject]@{
+        $out = [ordered]@{
             Why               = $Why
             Name              = Get-MigString $Object 'Name'
             SamAccountName    = Get-MigString $Object 'sAMAccountName'
@@ -285,6 +294,12 @@ function Get-SmtpMigrationFixCandidates {
             Type              = Get-MigString $Object 'ObjectClass'
             Location          = Get-MigString $Object 'DistinguishedName'
         }
+        if ($Address) {
+            $out['ObjectGUID'] = $guid
+            $out['Directory'] = Get-MigString $Object 'Directory'
+            $out['Address'] = $Address
+        }
+        [pscustomobject]$out
     }
 
     if ($Action -eq 'ShowOwner') {
@@ -300,7 +315,7 @@ function Get-SmtpMigrationFixCandidates {
             foreach ($d in $where) {
                 foreach ($o in @(Find-MigAddressOwner -Address $address -Directory $d)) {
                     if ($own -and (Get-MigString $o 'ObjectGUID') -eq $own) { continue }
-                    & $emit $o "Has $address"
+                    & $emit $o "Has $address" $address
                 }
             }
         }
@@ -802,6 +817,8 @@ function Get-SmtpMigrationRunHistory {
         $type = switch ($kind) {
             'UpnSuffix' { 'Sign-in suffix added' }
             'MailboxType' { 'Mailbox type change' }
+            'FixRemoveAddress' { 'Address removed (How to fix)' }
+            'FixDeleteContact' { 'Contact deleted (How to fix)' }
             default { 'Address change' }
         }
         $changed = ''
