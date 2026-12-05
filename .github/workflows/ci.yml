@@ -14,6 +14,13 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  route:
+    # Shared routing: idle SERVER2025 runners first, GitHub-hosted otherwise.
+    uses: TechSavageWorks/.github/.github/workflows/pick-runners.yml@main
+    with:
+      jobs: windows
+      use-server: ${{ vars.USE_SERVER2025 }}
+    secrets: inherit
   checks:
     name: Layout and Go
     runs-on: ubuntu-latest
@@ -71,9 +78,9 @@ jobs:
 
   windows:
     name: Windows tests and package
-    needs: tested
+    needs: [route, tested]
     if: needs.tested.outputs.run == ''
-    runs-on: ${{ vars.USE_SERVER2025 == 'true' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Windows","server2025"]') || 'windows-latest' }}
+    runs-on: ${{ fromJSON(needs.route.outputs.runners).windows }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

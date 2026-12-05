@@ -29,8 +29,17 @@ env:
   SIGN_TOOL_VERSION: '0.9.1-beta.26552.4'
   SIGN_TIMESTAMP_URL: http://timestamp.acs.microsoft.com
 jobs:
+  route:
+    # Shared routing: idle SERVER2025 runners first, GitHub-hosted otherwise.
+    uses: TechSavageWorks/.github/.github/workflows/pick-runners.yml@main
+    with:
+      jobs: release
+      hosted-only: release
+      use-server: ${{ vars.USE_SERVER2025 }}
+    secrets: inherit
   release:
-    runs-on: ${{ vars.USE_SERVER2025 == 'true' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Windows","server2025"]') || 'windows-latest' }}
+    needs: route
+    runs-on: ${{ fromJSON(needs.route.outputs.runners).release }}
     timeout-minutes: 30
     # The environment gives the OIDC token the subject
     # repo:TechSavage1989/SMTP-Migration-Utility:environment:release,
