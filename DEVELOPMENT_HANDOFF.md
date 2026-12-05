@@ -4,7 +4,7 @@ Current state for whoever continues this app. Read [AGENTS.md](AGENTS.md) first.
 
 ## Current version
 
-- `VERSION`: **1.2.0**, in a pull request (fixes in How to fix), not released yet. The latest release is 1.1.13; `main` matched the `v1.1.13` tag before this pull request.
+- `VERSION`: **1.2.0** (fixes in How to fix), released by merging pull request 22; the release before it was 1.1.13.
 - Every release below is signed and was published 2026-12-03 (times UTC) with `SmtpMigrationUtility.exe` and `SmtpMigrationUtility.exe.sha256`; each release run checked the uploaded asset against its digest. There are no pre-releases.
 
 | Version | Published | Pull request | Release run | Exe SHA-256 | What |
@@ -95,7 +95,7 @@ python scripts/check_layout.py; python scripts/check_layout.py --self-test
 | 1.1.11 (one Notify window, reports as PDF, Word and Excel with no Office, Open button, lists as cards, themed scroll bars, every window screenshotted) | Hosted CI `windows-latest` | Pull request 18, CI green at b220efd: 250 Pester tests and the window test with a screenshot of every window. The PDF, Word and Excel files were opened in real viewers from the CI log, not in Microsoft Office itself. The screenshots in `docs/images` are from this run. |
 | 1.1.12 (calendars and presets for the From and Until dates of the notice on outgoing mail) | Hosted CI `windows-latest` | Pull request 19, CI green at 48d513c. The presets' dates are checked; picking a day by click is not exercised by the window test. |
 | 1.1.13 (notice colour: five named colours or a colour code, remembered as `BannerColor`; View every row of a review workbook) | Hosted CI `windows-latest` | Pull request 20, CI green at b741e3e (the first push, 475aa49, failed and was fixed in the same pull request). Not run against a real tenant. |
-| 1.2.0 (How to fix: use a different address, remove the clashing address from the other object, delete a duplicate contact, each with backup, typed word, re-check, verify and undo) | Linux container, PowerShell 7 with a small Pester stand-in (Pester 5.6.1 was not downloadable there); then hosted CI `windows-latest` | `tests/Fixes.Tests.ps1` (39 tests) and the other module tests passed in the container, apart from Recycle Bin deletes that need Windows. The window test (in a fresh demo) clicks Check address twice with the real mouse, keeps a chosen address and checks again, deletes the duplicate contact with the wrong and then the right word, and undoes it; see the pull request's CI. **Not run against a real Active Directory or Exchange Online**: the contact delete and re-create follow Microsoft's documentation only. |
+| 1.2.0 (How to fix: use a different address, remove the clashing address from the other object, delete a duplicate contact, each with backup, typed word, re-check, verify and undo) | Linux container, PowerShell 7 with a small Pester stand-in (Pester 5.6.1 was not downloadable there); then hosted CI `windows-latest` | `tests/Fixes.Tests.ps1` (39 tests) and the other module tests passed in the container, apart from Recycle Bin deletes that need Windows. The window test (in a fresh demo) clicks Check address twice with the real mouse, keeps a chosen address and checks again, deletes the duplicate contact with the wrong and then the right word, and undoes it. Hosted Windows CI was green at `7c8e7d0` (293 Pester tests, self-test, window test, package). Its first run found the fix buttons missing on "Show who has it" ("Argument types do not match", now in AGENTS.md Gotchas); the screenshots `how-to-fix-owner.png` and `fix-delete-contact.png` were looked at. **Not run against a real Active Directory or Exchange Online**: the contact delete and re-create follow Microsoft's documentation only. |
 
 Never re-run a row above on unchanged files; add a row when something new is verified.
 
@@ -124,5 +124,4 @@ These approvals are history for this change set, not standing permission for fut
 ## Planned next
 
 - Batches (1.1.7) and the notice on outgoing mail (1.1.8) were planned here and have shipped.
-- 1.2.0 (fixes in How to fix) is built; it ships once its pull request is merged.
 - Still owed from earlier releases: a run on a real Windows Server 2012 / PowerShell 3.0; a real Active Directory, Exchange Server and Exchange Online tenant (including the outgoing-mail rule, Graph sending and Outlook drafts); the owner's confirmation on their six-monitor desktop that the window opens in front (1.1.2); the no-retest rule edit in the owner's other repositories' `docs/REPOSITORY_STANDARDS.md`.
