@@ -337,7 +337,7 @@ function Connect-SmtpMigrationFakeDirectory {
     $list = New-Object System.Collections.Generic.List[object]
     foreach ($o in @($Objects)) { $list.Add((Copy-MigFakeObject -InputObject $o)) }
 
-    $script:Fake = @{ Objects = $list; UpnSuffixes = @($UpnSuffixes); FailOn = @{}; WriteCount = 0; Ous = @('OU=Staff,OU=Demo,DC=demo,DC=local', 'OU=Shared Mailboxes,OU=Demo,DC=demo,DC=local', 'OU=Groups,OU=Demo,DC=demo,DC=local') }
+    $script:Fake = @{ Objects = $list; UpnSuffixes = @($UpnSuffixes); FailOn = @{}; Members = @{}; WriteCount = 0; Ous = @('OU=Staff,OU=Demo,DC=demo,DC=local', 'OU=Shared Mailboxes,OU=Demo,DC=demo,DC=local', 'OU=Groups,OU=Demo,DC=demo,DC=local') }
 
     $script:Ad.Connected = $true
     $script:Ad.Mode = 'Demo'
@@ -424,7 +424,7 @@ function Get-SmtpMigrationFakeObject {
 
 function Set-SmtpMigrationFakeFailure {
     # Makes the next write of the given kind ('Proxy', 'Upn', 'Target' or 'Type') to an object throw. Test helper.
-    param([Parameter(Mandatory = $true)][string]$ObjectGUID, [ValidateSet('Proxy', 'Upn', 'Target', 'Type')][string]$Stage = 'Proxy')
+    param([Parameter(Mandatory = $true)][string]$ObjectGUID, [ValidateSet('Proxy', 'Upn', 'Target', 'Type', 'Delete', 'Create')][string]$Stage = 'Proxy')
     Assert-MigFake
     $script:Fake.FailOn["$ObjectGUID|$Stage"] = $true
 }
@@ -434,6 +434,16 @@ function Set-SmtpMigrationFakeObjectValue {
     param([Parameter(Mandatory = $true)][string]$ObjectGUID, [Parameter(Mandatory = $true)][string]$Property, $Value)
     $target = Get-MigFakeStoreObject -ObjectGUID $ObjectGUID
     $target.$Property = $Value
+}
+
+function Add-SmtpMigrationFakeGroupMember {
+    # Puts an object in a group of the demo store (membership is kept by distinguished name). Test helper.
+    param([Parameter(Mandatory = $true)][string]$GroupGUID, [Parameter(Mandatory = $true)][string]$MemberGUID)
+    $member = Get-MigFakeStoreObject -ObjectGUID $MemberGUID
+    Get-MigFakeStoreObject -ObjectGUID $GroupGUID | Out-Null
+    if (-not $script:Fake.ContainsKey('Members')) { $script:Fake.Members = @{} }
+    if (-not $script:Fake.Members.ContainsKey($GroupGUID)) { $script:Fake.Members[$GroupGUID] = New-Object System.Collections.Generic.List[string] }
+    $script:Fake.Members[$GroupGUID].Add([string]$member.DistinguishedName)
 }
 
 function Add-SmtpMigrationFakeObject {
@@ -713,6 +723,7 @@ function Get-MigCloudSetCommand {
     if ($RecipientTypeDetails -eq 'MailUser') { return @{ Command = 'Set-MailUser'; PrimaryParam = 'PrimarySmtpAddress'; Extra = @{} } }
     if ($script:CloudGroupTypes -contains $RecipientTypeDetails) { return @{ Command = 'Set-DistributionGroup'; PrimaryParam = 'PrimarySmtpAddress'; Extra = @{ BypassSecurityGroupManagerCheck = $true } } }
     if ($RecipientTypeDetails -eq 'GroupMailbox') { return @{ Command = 'Set-UnifiedGroup'; PrimaryParam = 'PrimarySmtpAddress'; Extra = @{} } }
+    if ($RecipientTypeDetails -eq 'MailContact') { return @{ Command = 'Set-MailContact'; PrimaryParam = 'PrimarySmtpAddress'; Extra = @{} } }
     throw "Recipient type '$RecipientTypeDetails' is not supported."
 }
 
@@ -991,6 +1002,224 @@ function Set-MigTargetAddress {
         $entry.psbase.CommitChanges()
     }
     finally { $entry.Dispose() }
+}
+
+# =============================================================================
+# Contacts (1.2.0: delete a duplicate contact from How to fix, and make it again on undo)
+# =============================================================================
+
+$script:AdContactProperties = @('name', 'distinguishedName', 'displayName', 'givenName', 'sn', 'description', 'mail', 'proxyAddresses', 'memberOf', 'objectClass')
+$script:AdContactExchangeProperties = @('mailNickname', 'targetAddress', 'legacyExchangeDN', 'msExchHideFromAddressLists')
+
+function Split-MigDistinguishedName {
+    # Pure: 'CN=Ben\, External,OU=X,DC=y' -> Rdn 'CN=Ben\, External', Parent 'OU=X,DC=y'.
+    param([Parameter(Mandatory = $true)][string]$DistinguishedName)
+    $i = 0
+    while ($i -lt $DistinguishedName.Length) {
+        $c = $DistinguishedName[$i]
+        if ($c -eq '\') { $i += 2; continue }
+        if ($c -eq ',') { return [pscustomobject]@{ Rdn = $DistinguishedName.Substring(0, $i); Parent = $DistinguishedName.Substring($i + 1) } }
+        $i++
+    }
+    return [pscustomobject]@{ Rdn = $DistinguishedName; Parent = '' }
+}
+
+function Get-MigFakeGroupsOf {
+    param([string]$DistinguishedName)
+    if (-not $script:Fake.ContainsKey('Members')) { return }
+    foreach ($g in @($script:Fake.Members.Keys)) {
+        if ($script:Fake.Members[$g] -contains $DistinguishedName) {
+            $group = $null
+            foreach ($o in $script:Fake.Objects) { if ($o.ObjectGUID -eq $g) { $group = $o } }
+            if ($group) { [pscustomobject]@{ Name = [string]$group.Name; DistinguishedName = [string]$group.DistinguishedName; ObjectGUID = [string]$g } }
+        }
+    }
+}
+
+function Get-MigContactGroups {
+    # The groups a contact is a direct member of: Name, DistinguishedName, ObjectGUID (EXO: Guid). Read-only.
+    param([Parameter(Mandatory = $true)][string]$ObjectGUID, [ValidateSet('AD', 'EXO')][string]$Directory = 'AD', [string]$DistinguishedName)
+    Assert-MigConnected -Directory $Directory
+    if ($script:Fake) {
+        if (-not $DistinguishedName) { $DistinguishedName = [string](Get-MigFakeStoreObject -ObjectGUID $ObjectGUID).DistinguishedName }
+        Get-MigFakeGroupsOf -DistinguishedName $DistinguishedName
+        return
+    }
+    if ($Directory -eq 'AD') {
+        $entry = Get-MigAdEntryByGuid -ObjectGUID $ObjectGUID
+        try {
+            $entry.psbase.RefreshCache([string[]]@('memberOf'))
+            foreach ($dn in @($entry.psbase.Properties['memberOf'] | ForEach-Object { [string]$_ })) {
+                [pscustomobject]@{ Name = ((Split-MigDistinguishedName -DistinguishedName $dn).Rdn -replace '^CN=', '' -replace '\\(.)', '$1'); DistinguishedName = $dn; ObjectGUID = '' }
+            }
+        }
+        finally { $entry.Dispose() }
+        return
+    }
+    $contact = Get-MailContact -Identity $ObjectGUID -ErrorAction Stop
+    $dn = ConvertTo-MigOpathValue ([string]$contact.DistinguishedName)
+    foreach ($g in @(Get-Recipient -Filter "Members -eq '$dn'" -ResultSize Unlimited -ErrorAction Stop)) {
+        [pscustomobject]@{ Name = $(if (Get-MigString $g 'DisplayName') { Get-MigString $g 'DisplayName' } else { Get-MigString $g 'Name' }); DistinguishedName = Get-MigString $g 'DistinguishedName'; ObjectGUID = Get-MigString $g 'Guid' }
+    }
+}
+
+function Get-MigContactSnapshot {
+    # Everything needed to make a deleted contact again. Read-only. Goes into PreChange-Backup.json.
+    param([Parameter(Mandatory = $true)][string]$ObjectGUID, [ValidateSet('AD', 'EXO')][string]$Directory = 'AD')
+    Assert-MigConnected -Directory $Directory
+
+    if ($script:Fake) {
+        $o = Copy-MigFakeObject -InputObject (Get-MigFakeStoreObject -ObjectGUID $ObjectGUID)
+        if ((Get-MigString $o 'ObjectClass') -ne 'contact') { throw 'It is not a contact.' }
+        return [pscustomobject]@{ Directory = $Directory; Source = 'Demo'; Object = $o; Groups = @(Get-MigFakeGroupsOf -DistinguishedName ([string]$o.DistinguishedName)) }
+    }
+
+    if ($Directory -eq 'AD') {
+        $entry = Get-MigAdEntryByGuid -ObjectGUID $ObjectGUID
+        try {
+            $entry.psbase.RefreshCache([string[]]$script:AdContactProperties)
+            if ($script:Ad.ExtraProperties -contains 'targetAddress') { try { $entry.psbase.RefreshCache([string[]]$script:AdContactExchangeProperties) } catch { } }
+            $props = $entry.psbase.Properties
+            $one = { param($n) if ($props.Contains($n) -and $props[$n].Count -gt 0) { [string]$props[$n][0] } else { '' } }
+            if (-not (@($props['objectClass'] | ForEach-Object { [string]$_ }) -icontains 'contact')) { throw 'It is not a contact.' }
+            $dn = & $one 'distinguishedName'
+            $parts = Split-MigDistinguishedName -DistinguishedName $dn
+            $groups = @(foreach ($g in @($props['memberOf'] | ForEach-Object { [string]$_ })) { [pscustomobject]@{ Name = ((Split-MigDistinguishedName -DistinguishedName $g).Rdn -replace '^CN=', '' -replace '\\(.)', '$1'); DistinguishedName = $g; ObjectGUID = '' } })
+            return [pscustomobject]@{
+                Directory = 'AD'; Source = 'ActiveDirectory'; Rdn = $parts.Rdn; ParentDN = $parts.Parent; DistinguishedName = $dn
+                DisplayName = & $one 'displayName'; GivenName = & $one 'givenName'; Surname = & $one 'sn'; Description = & $one 'description'
+                Mail = & $one 'mail'; MailNickname = & $one 'mailNickname'; TargetAddress = & $one 'targetAddress'; LegacyExchangeDN = & $one 'legacyExchangeDN'
+                HideFromAddressLists = & $one 'msExchHideFromAddressLists'
+                ProxyAddresses = [string[]]@($props['proxyAddresses'] | ForEach-Object { [string]$_ })
+                Groups = $groups
+            }
+        }
+        finally { $entry.Dispose() }
+    }
+
+    $c = Get-MailContact -Identity $ObjectGUID -ErrorAction Stop
+    return [pscustomobject]@{
+        Directory = 'EXO'; Source = 'ExchangeOnline'; Name = [string]$c.Name; DisplayName = [string]$c.DisplayName; Alias = [string]$c.Alias
+        ExternalEmailAddress = ([string]$c.ExternalEmailAddress -replace '^(?i)smtp:', ''); LegacyExchangeDN = [string]$c.LegacyExchangeDN
+        HiddenFromAddressListsEnabled = [bool]$c.HiddenFromAddressListsEnabled; DistinguishedName = [string]$c.DistinguishedName
+        ProxyAddresses = [string[]]@(@($c.EmailAddresses) | Where-Object { $_ } | ForEach-Object { [string]$_ })
+        Groups = @(Get-MigContactGroups -ObjectGUID $ObjectGUID -Directory EXO)
+    }
+}
+
+function Remove-MigContact {
+    # Deletes one contact. The caller has saved its snapshot and re-checked it first.
+    param([Parameter(Mandatory = $true)][string]$ObjectGUID, [ValidateSet('AD', 'EXO')][string]$Directory = 'AD')
+    Assert-MigConnected -Directory $Directory
+
+    if ($script:Fake) {
+        Test-MigFakeFailure -ObjectGUID $ObjectGUID -Stage Delete
+        $o = Get-MigFakeStoreObject -ObjectGUID $ObjectGUID
+        if ((Get-MigString $o 'ObjectClass') -ne 'contact') { throw 'It is not a contact.' }
+        if ($script:Fake.ContainsKey('Members')) { foreach ($g in @($script:Fake.Members.Keys)) { [void]$script:Fake.Members[$g].Remove([string]$o.DistinguishedName) } }
+        [void]$script:Fake.Objects.Remove($o)
+        $script:Fake.WriteCount++
+        return
+    }
+
+    if ($Directory -eq 'AD') {
+        $entry = Get-MigAdEntryByGuid -ObjectGUID $ObjectGUID
+        try {
+            $entry.psbase.RefreshCache([string[]]@('objectClass'))
+            if (-not (@($entry.psbase.Properties['objectClass'] | ForEach-Object { [string]$_ }) -icontains 'contact')) { throw 'It is not a contact.' }
+            $entry.psbase.DeleteTree()
+        }
+        finally { $entry.Dispose() }
+        return
+    }
+
+    Remove-MailContact -Identity $ObjectGUID -Confirm:$false -ErrorAction Stop
+}
+
+function New-MigContact {
+    <#
+        Makes a contact again from Get-MigContactSnapshot. The new contact has a new object ID.
+        Returns ObjectGUID and GroupsFailed (groups it could not be put back in).
+    #>
+    param([Parameter(Mandatory = $true)]$Contact, [ValidateSet('AD', 'EXO')][string]$Directory = 'AD')
+    Assert-MigConnected -Directory $Directory
+    $failed = New-Object System.Collections.Generic.List[string]
+
+    if ($script:Fake) {
+        $src = Get-MigProp $Contact 'Object'
+        if ($null -eq $src) { throw 'The backup does not hold the contact.' }
+        $newGuid = [guid]::NewGuid().ToString()
+        Test-MigFakeFailure -ObjectGUID ([string](Get-MigProp $src 'ObjectGUID')) -Stage Create
+        $h = [ordered]@{}
+        foreach ($p in $src.PSObject.Properties) { $h[$p.Name] = $p.Value }
+        $h['ObjectGUID'] = $newGuid
+        $h['proxyAddresses'] = [string[]]@(@($h['proxyAddresses']) | Where-Object { $_ } | ForEach-Object { [string]$_ })
+        $script:Fake.Objects.Add([pscustomobject]$h)
+        $script:Fake.WriteCount++
+        foreach ($g in @(Get-MigProp $Contact 'Groups')) {
+            if ($null -eq $g) { continue }
+            try { Add-SmtpMigrationFakeGroupMember -GroupGUID ([string](Get-MigProp $g 'ObjectGUID')) -MemberGUID $newGuid }
+            catch { $failed.Add([string](Get-MigProp $g 'Name')) }
+        }
+        return [pscustomobject]@{ ObjectGUID = $newGuid; GroupsFailed = $failed.ToArray() }
+    }
+
+    $proxies = [string[]]@(@(Get-MigProp $Contact 'ProxyAddresses') | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    $legacy = Get-MigString $Contact 'LegacyExchangeDN'
+    # The old internal address keeps replies to old messages working, so it comes back as an X500 address.
+    if ($legacy -and -not (@($proxies) -icontains "X500:$legacy")) { $proxies = [string[]]@($proxies + "X500:$legacy") }
+
+    if ($Directory -eq 'AD') {
+        $parentDn = Get-MigString $Contact 'ParentDN'
+        $rdn = Get-MigString $Contact 'Rdn'
+        if (-not $parentDn -or -not $rdn) { throw 'The backup does not say where the contact was.' }
+        $parent = New-MigDirectoryEntry -Path "LDAP://$($script:Ad.Server)/$parentDn"
+        try {
+            $child = $parent.psbase.Children.Add($rdn, 'contact')
+            try {
+                $set = { param($n, $v) if (-not [string]::IsNullOrEmpty([string]$v)) { $child.psbase.Properties[$n].Value = $v } }
+                & $set 'displayName' (Get-MigString $Contact 'DisplayName')
+                & $set 'givenName' (Get-MigString $Contact 'GivenName')
+                & $set 'sn' (Get-MigString $Contact 'Surname')
+                & $set 'description' (Get-MigString $Contact 'Description')
+                & $set 'mail' (Get-MigString $Contact 'Mail')
+                if ($proxies.Count) { $child.psbase.Properties['proxyAddresses'].Value = [object[]]$proxies }
+                if ($script:Ad.ExtraProperties -contains 'targetAddress') {
+                    & $set 'mailNickname' (Get-MigString $Contact 'MailNickname')
+                    & $set 'targetAddress' (Get-MigString $Contact 'TargetAddress')
+                    if ((Get-MigString $Contact 'HideFromAddressLists') -ieq 'TRUE') { $child.psbase.Properties['msExchHideFromAddressLists'].Value = $true }
+                }
+                $child.psbase.CommitChanges()
+                $child.psbase.RefreshCache([string[]]@('objectGUID', 'distinguishedName'))
+                $newGuid = (New-Object System.Guid -ArgumentList (, [byte[]]$child.psbase.Properties['objectGUID'][0])).ToString()
+                $newDn = [string]$child.psbase.Properties['distinguishedName'][0]
+            }
+            finally { $child.Dispose() }
+        }
+        finally { $parent.Dispose() }
+        foreach ($g in @(Get-MigProp $Contact 'Groups')) {
+            if ($null -eq $g) { continue }
+            $groupDn = Get-MigString $g 'DistinguishedName'
+            try {
+                $ge = New-MigDirectoryEntry -Path "LDAP://$($script:Ad.Server)/$groupDn"
+                try { [void]$ge.psbase.Properties['member'].Add($newDn); $ge.psbase.CommitChanges() } finally { $ge.Dispose() }
+            }
+            catch { $failed.Add((Get-MigString $g 'Name')) }
+        }
+        return [pscustomobject]@{ ObjectGUID = $newGuid; GroupsFailed = $failed.ToArray() }
+    }
+
+    $external = Get-MigString $Contact 'ExternalEmailAddress'
+    $new = New-MailContact -Name (Get-MigString $Contact 'Name') -DisplayName (Get-MigString $Contact 'DisplayName') -Alias (Get-MigString $Contact 'Alias') -ExternalEmailAddress $external -ErrorAction Stop
+    $newGuid = [string]$new.Guid
+    $smtpAndX500 = [string[]]@($proxies | Where-Object { $_ -imatch '^(smtp|x500):' })
+    Set-MailContact -Identity $newGuid -EmailAddresses $smtpAndX500 -HiddenFromAddressListsEnabled ([bool](Get-MigProp $Contact 'HiddenFromAddressListsEnabled')) -Confirm:$false -ErrorAction Stop
+    foreach ($g in @(Get-MigProp $Contact 'Groups')) {
+        if ($null -eq $g) { continue }
+        try { Add-DistributionGroupMember -Identity (Get-MigString $g 'ObjectGUID') -Member $newGuid -BypassSecurityGroupManagerCheck -Confirm:$false -ErrorAction Stop }
+        catch { $failed.Add((Get-MigString $g 'Name')) }
+    }
+    return [pscustomobject]@{ ObjectGUID = $newGuid; GroupsFailed = $failed.ToArray() }
 }
 
 function Get-MigUpnSuffixes {

@@ -3942,6 +3942,128 @@ function Invoke-SmokeAndScreenshots {
         catch { $ok = $false; $log.Add("Batches failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
     }
     catch { $ok = $false; $log.Add("Tick box apply failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
+    # 1.2.0 How to fix: give an account an address of its own (no CSV edit), then delete the
+    # duplicate contact that held its address, and undo that from its backup. In a fresh demo.
+    $wasChoices = [string]$script:AppSettings.AddressChoices
+    $fixShows = New-Object System.Collections.Generic.List[object]
+    try {
+        $script:AppSettings.AddressChoices = ''
+        Set-ConfirmStyle 'Typed'
+        $ui.TargetCloudRadio.IsChecked = $false; $ui.TargetAdRadio.IsChecked = $true
+        $ui.ChangeSmtpRadio.IsChecked = $true; $ui.NewLocalPartBox.SelectedIndex = 0
+        $ui.DemoModeBox.IsChecked = $true
+        Set-DemoMode $true
+        $ui.Tabs.SelectedIndex = 1
+        Update-Ui
+        $benRow = { @($state.Preflight.Plan | Where-Object { [string]$_.InputIdentifier -eq 'bwalker' })[0] }
+        Start-PlanCheck
+        $bw = & $benRow
+        $fw = Show-FixDialog -Row $bw -NoShow
+        $fixShows.Add($fw)
+        $card = $fw.Tag.AddressCard
+        $cardOk = ($null -ne $card -and [string]$bw.Status -eq 'SKIP' -and [string]$card.Tag.Box.Text -eq 'ben.walker@new.example.gov' -and $null -eq $card.Tag.Stop -and $card.Tag.Use.Style -eq $window.FindResource('Primary'))
+        # The real mouse on the card's Check button, twice in a row: the taken address, then a free one.
+        $fixClick = {
+            param($Target)
+            $pt = $Target.PointToScreen((New-Object System.Windows.Point(($Target.ActualWidth / 2), ($Target.ActualHeight / 2))))
+            [void][SmtpMigrationUtility.Shell]::SetCursorPos([int]$pt.X, [int]$pt.Y)
+            Wait-UiMilliseconds 80
+            [SmtpMigrationUtility.Shell]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+            Wait-UiMilliseconds 60
+            [SmtpMigrationUtility.Shell]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+            Wait-UiMilliseconds 250
+        }
+        $fw.Show(); $fw.Activate(); Wait-UiMilliseconds 400
+        $card.Tag.Check.BringIntoView(); Wait-UiMilliseconds 150
+        & $fixClick $card.Tag.Check
+        $takenText = [string]$card.Tag.Result.Text
+        $card.Tag.Box.Text = 'ben.walker2@new.example.gov'
+        & $fixClick $card.Tag.Check
+        $freeText = [string]$card.Tag.Result.Text
+        $held = [System.Windows.Input.Mouse]::Captured
+        $fw.Close()
+        $mouseOk = ($takenText -match '^That address is already taken' -and $takenText -match 'External Ben' -and $freeText -eq 'ben.walker2@new.example.gov is free. Nothing was changed.' -and $null -eq $held)
+        # Keep it and check again: Ben is ready with the chosen address, and the choice is remembered.
+        $kept = Save-AddressChoice -View $card.Tag
+        $keptText = [string]$script:AppSettings.AddressChoices
+        Start-PlanCheck
+        $bw2 = & $benRow
+        $chosenOk = ($kept -and $keptText -match 'ben\.walker2@new\.example\.gov' -and [string]$bw2.Status -eq 'READY' -and [string]$bw2.ProposedPrimarySMTP -eq 'ben.walker2@new.example.gov' -and
+            [string]$bw2.Reason -match 'chosen in How to fix' -and (Get-SmtpMigrationFixGuidance -Row $bw2).Key -eq 'ChosenAddress')
+        $fw2 = Show-FixDialog -Row $bw2 -NoShow
+        $fixShows.Add($fw2)
+        $stopShown = ($null -ne $fw2.Tag.AddressCard -and $null -ne $fw2.Tag.AddressCard.Tag.Stop)
+        $stopped = Save-AddressChoice -View $fw2.Tag.AddressCard.Tag -Remove
+        $choiceGone = ([string]$script:AppSettings.AddressChoices -eq '')
+        Start-PlanCheck
+        $bw3 = & $benRow
+        $log.Add("How to fix, different address: card $cardOk, real mouse on Check twice $mouseOk ('$takenText' then '$freeText'), kept and used by the check $chosenOk, stop shown $stopShown and forgotten $($stopped -and $choiceGone), row skipped again $([string]$bw3.Status -eq 'SKIP')")
+        if (-not ($cardOk -and $mouseOk -and $chosenOk -and $stopShown -and $stopped -and $choiceGone -and [string]$bw3.Status -eq 'SKIP')) { $ok = $false; $log.Add('Use a different address in How to fix did not work as expected.') }
+
+        # The other object: Show who has it offers the fixes on it.
+        $fw3 = Show-FixDialog -Row $bw3 -NoShow
+        $fixShows.Add($fw3)
+        $fw3.Tag.Find.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+        $found = @($fw3.Tag.Results.Children)
+        $fixButtons = @($found | ForEach-Object { @($_.Tag.Fixes) })
+        $del = @($fixButtons | Where-Object { $_.Tag.Action -eq 'DeleteContact' })[0]
+        $remove = @($fixButtons | Where-Object { $_.Tag.Action -eq 'RemoveAddress' })[0]
+        $hidden = @($found | ForEach-Object { @($_.Tag.Grid.Children) } | Where-Object { $_ -is [System.Windows.Controls.TextBox] -and [string]$_.Text -match '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-' })
+        $bare = @(Get-LinkStyleButtons $fw3.Content)
+        $ownerOk = ($null -ne $del -and $null -ne $remove -and [string]$del.Tag.Candidate.Address -eq 'ben.walker@new.example.gov' -and $hidden.Count -eq 0 -and $bare.Count -eq 0)
+        $holder = @(Get-SmtpMigrationFixCandidates -Row $bw3 -Action ShowOwner | Where-Object { [string](Get-RowValue $_ 'Type') -ieq 'contact' })[0]
+        if (-not $ownerOk) {
+            # Say what the dialog showed, then go on with the object the lookup returns so the rest is still checked.
+            $log.Add("How to fix, other object: $($found.Count) card(s), $($fixButtons.Count) fix button(s), found text '$([string]$fw3.Tag.Find.Tag.Found.Text)', plan there $($null -ne $state.Preflight), holder fields '$(if ($holder) { @($holder.PSObject.Properties | ForEach-Object { $_.Name }) -join ',' })'")
+        }
+        $holderGuid = $(if ($remove) { [string]$remove.Tag.Candidate.ObjectGUID } elseif ($holder) { [string](Get-RowValue $holder 'ObjectGUID') } else { '' })
+        if ($ScreenshotDir) {
+            try {
+                if (-not (Test-Path -LiteralPath $ScreenshotDir)) { New-Item -ItemType Directory -Path $ScreenshotDir -Force | Out-Null }
+                $c = $fw3.Content; $fw3.Content = $null
+                $shot = New-Object System.Windows.Controls.Border; $shot.Background = Get-Brush 'B.Bg'; $shot.Child = $c
+                Save-DetachedImage -Path (Join-Path $ScreenshotDir 'how-to-fix-owner.png') -Element $shot -Width 760 -Height 1100
+                $shot.Child = $null; $fw3.Content = $c
+            }
+            catch { $log.Add("How to fix screenshot failed: $($_.Exception.Message)") }
+        }
+        # Removing his address from a contact is refused: it is that contact's main address.
+        $removePlan = Get-SmtpMigrationOwnerFixPlan -Row $bw3 -ObjectGUID $holderGuid -Directory 'AD' -Address 'ben.walker@new.example.gov' -Action RemoveAddress
+        $removeBlocked = ([string]$removePlan.Status -eq 'BLOCKED' -and [string]$removePlan.Reason -match 'main address')
+        # Delete the contact: the wrong word is refused, the right one deletes it with a backup.
+        $plan = Get-SmtpMigrationOwnerFixPlan -Row $bw3 -ObjectGUID $holderGuid -Directory 'AD' -Address 'ben.walker@new.example.gov' -Action DeleteContact
+        if ($ScreenshotDir) {
+            try {
+                $cw = Show-AppDialog -Title 'Delete this contact?' -Text "Delete the contact '$($plan.Name)' in Active Directory? It has $($plan.Address), which $($plan.ForRow) needs.`n`nIts name, addresses and groups are saved to a backup first. Undo can make it again, as a new object." -Kind 'Warning' `
+                    -OkText 'Delete contact' -Danger -Rows @([pscustomobject]@{ Name = [string]$plan.Name; Before = "Contact with $($plan.Address)"; After = 'Deleted' }) -Path $ui.OutputBox.Text.Trim() -PathLabel 'Backups are saved in' -Badge 'DEMO' -NoShow
+                $c = $cw.Content; $cw.Content = $null
+                $shot = New-Object System.Windows.Controls.Border; $shot.Background = Get-Brush 'B.Bg'; $shot.Child = $c
+                Save-DetachedImage -Path (Join-Path $ScreenshotDir 'fix-delete-contact.png') -Element $shot -Width 620 -Height 420
+                $cw.Close()
+            }
+            catch { $log.Add("Delete contact screenshot failed: $($_.Exception.Message)") }
+        }
+        $wrongWord = Invoke-OwnerFixChange -Plan $plan -Word 'APPLY'
+        $deleted = Invoke-OwnerFixChange -Plan $plan -Word 'DELETE'
+        Start-PlanCheck
+        $bw4 = & $benRow
+        $backupPath = $(if ($script:LastOwnerFix) { [string]$script:LastOwnerFix.Paths.BackupJson } else { '' })
+        $deleteOk = (-not $wrongWord -and $deleted -and [string]$bw4.Status -eq 'READY' -and [string]$bw4.ProposedPrimarySMTP -eq 'ben.walker@new.example.gov' -and $backupPath -match 'Fix-DeleteContact' -and (Test-Path -LiteralPath $backupPath))
+        # Undo from that backup: the contact is made again and Ben is skipped again.
+        $rb = @(Get-SmtpMigrationRollbackPlan -BackupPath $backupPath)
+        $res = @(Invoke-SmtpMigrationRollback -RollbackPlan $rb -Confirmation 'ROLLBACK')
+        Start-PlanCheck
+        $bw5 = & $benRow
+        $undoOk = ([string]$rb[0].Status -eq 'RESTORE' -and [string]$res[0].Result -eq 'RESTORED' -and [string]$bw5.Status -eq 'SKIP')
+        $runs = @(Get-SmtpMigrationRunHistory -Root (Split-Path -Parent (Split-Path -Parent $backupPath)) | Where-Object { [string]$_.Type -eq 'Contact deleted (How to fix)' })
+        $log.Add("How to fix, other object: fix buttons $ownerOk (bare links $($bare.Count), ids shown $($hidden.Count)), removing a main address refused $removeBlocked, wrong word refused $(-not $wrongWord), deleted with a backup and Ben ready $deleteOk, undone $undoOk, listed on the Undo page $($runs.Count -ge 1)")
+        if (-not ($ownerOk -and $removeBlocked -and $deleteOk -and $undoOk -and $runs.Count -ge 1)) { $ok = $false; $log.Add('The fixes on the other object in How to fix did not work as expected.') }
+    }
+    catch { $ok = $false; $log.Add("How to fix (1.2.0) failed: $($_.Exception.Message) $($_.ScriptStackTrace)") }
+    finally {
+        foreach ($w in $fixShows) { try { $w.Close() } catch { } }
+        $script:AppSettings.AddressChoices = $wasChoices
+    }
     # Entries and choices survive a restart and an update: change them, save them the way the app
     # does, blank the form, read the file back as a new start would, and compare every field.
     try {
@@ -4794,83 +4916,96 @@ function Assert-CloudConnected {
     }
 }
 
-$ui.PreflightButton.Add_Click({
-        Invoke-Guarded 'Check failed.' {
-            Clear-Plan
+function Start-PlanCheck {
+    # The check (Step 4), also run again by How to fix after a fix. Reads the form, changes nothing.
+    Invoke-Guarded 'Check failed.' {
+        Clear-Plan
 
-            $routing = Test-RoutingChange
-            $old = ''; $new = ''; $routingDomain = ''
-            if ($routing) {
-                if ((Get-Change) -ne 'ClearTargetAddress') { $routingDomain = ConvertTo-SmtpMigrationDomain $ui.RoutingDomainBox.Text }
-            }
-            else {
-                $old = ConvertTo-SmtpMigrationDomain $ui.OldDomainBox.Text
-                $new = ConvertTo-SmtpMigrationDomain $ui.NewDomainBox.Text
-                if ($old -eq $new) { throw 'The old and new domains are the same.' }
-            }
+        $routing = Test-RoutingChange
+        $old = ''; $new = ''; $routingDomain = ''
+        if ($routing) {
+            if ((Get-Change) -ne 'ClearTargetAddress') { $routingDomain = ConvertTo-SmtpMigrationDomain $ui.RoutingDomainBox.Text }
+        }
+        else {
+            $old = ConvertTo-SmtpMigrationDomain $ui.OldDomainBox.Text
+            $new = ConvertTo-SmtpMigrationDomain $ui.NewDomainBox.Text
+            if ($old -eq $new) { throw 'The old and new domains are the same.' }
+        }
 
-            if ($ui.UseCsvRadio.IsChecked) {
-                $targets = @(Import-SmtpMigrationTargets -CsvPath $ui.CsvBox.Text.Trim().Trim('"'))
-            }
-            else {
-                $targets = @(Import-SmtpMigrationTargets -Identity @($ui.IdentityListBox.Text))
-            }
-            if ($targets.Count -eq 0) { throw 'The list of accounts is empty.' }
+        if ($ui.UseCsvRadio.IsChecked) {
+            $targets = @(Import-SmtpMigrationTargets -CsvPath $ui.CsvBox.Text.Trim().Trim('"'))
+        }
+        else {
+            $targets = @(Import-SmtpMigrationTargets -Identity @($ui.IdentityListBox.Text))
+        }
+        if ($targets.Count -eq 0) { throw 'The list of accounts is empty.' }
 
-            $dir = Get-Directory
-            if ($dir -eq 'AD') { Connect-Ad -IfNeeded } else { Assert-CloudConnected }
+        $dir = Get-Directory
+        if ($dir -eq 'AD') { Connect-Ad -IfNeeded } else { Assert-CloudConnected }
 
-            $key = Get-SettingsKey
-            $change = Get-Change
-            $upn = ($change -eq 'Smtp') -and [bool]$ui.UpdateUpnBox.IsChecked
-            $mode = Get-ComboTag $ui.UpnModeBox 'KeepUpnPrefix'
-            $localPart = Get-ComboTag $ui.NewLocalPartBox 'Current'
-            if ($routing) {
-                Write-Log "Check: $($targets.Count) account(s) in AD, hybrid routing change '$change'$(if ($routingDomain) { " using $routingDomain" })."
-            }
-            else {
-                $what = if ($change -eq 'UpnOnly') { 'sign-in names only' } elseif ($upn) { "email addresses + sign-in names ($mode)" } else { 'email addresses (sign-in names unchanged)' }
-                Write-Log "Check: $($targets.Count) account(s) in $dir, $old -> $new, changing $what$(if ($change -eq 'Smtp' -and $localPart -eq 'Username') { ', new address = logon name' })."
-            }
-
-            $preflight = Invoke-SmtpMigrationPreflight -Directory $dir -Change $change -Targets $targets -OldDomain $old -NewDomain $new -UpdateUpn:$upn -UpnMode $mode -RoutingDomain $routingDomain -NewLocalPart $localPart -OnProgress $progressCallback
-
-            $folder = New-SmtpMigrationOutputFolder -Root $ui.OutputBox.Text.Trim() -Label $(if ($dir -eq 'EXO') { 'Cloud' } else { 'AD' })
-            $paths = Save-SmtpMigrationPreflight -Preflight $preflight -OutputFolder $folder
-
-            $state.Preflight = $preflight
-            $state.Paths = $paths
-            $state.SettingsKey = $key
-            # A batch file being checked: note the run on the batch, so its status and undo can be found.
-            $state.Batch = $(if ($ui.UseCsvRadio.IsChecked) { Find-BatchForFile ($ui.CsvBox.Text.Trim().Trim('"')) } else { $null })
-            if ($state.Batch) {
-                try { Add-SmtpMigrationBatchRun -SetPath $state.Batch.SetPath -Name $state.Batch.Name -RunFolder $paths.Folder; Write-Log "This is batch $($state.Batch.Name). Its status is kept in the Batches window." }
-                catch { Write-Log "Batches: could not note this run. $($_.Exception.Message)"; $state.Batch = $null }
-            }
-            $ui.BackupBox.Text = $paths.BackupJson
-            Show-Plan
-            # The list is what matters now: fold steps 2 and 3 to one line ("Edit settings" brings them back).
-            $state.SetupCollapsed = $true
-            Set-MigrateLayout
-
-            $s = Get-SmtpMigrationSummary -Preflight $preflight
-            Write-Log "Check done: ready $($s.Ready), left out $($s.Excluded), skipped $($s.Skip), errors $($s.Errors). Nothing was changed."
-            Write-Log "Backup and plan saved in $($paths.Folder)"
-            Set-Status 'Check complete. Review the list (leave out any you do not want), then type APPLY.' 100
-
-            # Sign-in safety: is the new (or old) domain federated, or not verified in Microsoft 365?
-            $state.SignInWarnings = @()
-            if (-not $routing) {
-                try { $state.SignInWarnings = @(Get-SmtpMigrationSignInWarnings -OldDomain $old -NewDomain $new -Directory $dir -ChangesUpn ($upn -or $change -eq 'UpnOnly')) }
-                catch { Write-Log "Sign-in check: $($_.Exception.Message)" }
-                foreach ($w in @($state.SignInWarnings)) { Write-Log "$(([string]$w.Level).ToUpperInvariant()): $($w.Title). $($w.Text)" }
-                $serious = @($state.SignInWarnings | Where-Object { $_.Level -eq 'Warning' })
-                if ($serious.Count -gt 0) {
-                    Show-Message -Title 'Check sign-in before you apply' -Icon 'Warning' -Text ((@($serious | ForEach-Object { "$($_.Title)`n$($_.Text)" }) -join "`n`n") + "`n`nNothing was changed. This is also shown again when you apply.")
-                }
+        $key = Get-SettingsKey
+        $change = Get-Change
+        $upn = ($change -eq 'Smtp') -and [bool]$ui.UpdateUpnBox.IsChecked
+        $mode = Get-ComboTag $ui.UpnModeBox 'KeepUpnPrefix'
+        $localPart = Get-ComboTag $ui.NewLocalPartBox 'Current'
+        # Addresses chosen in How to fix (Use a different address) for this list, these domains
+        # and this directory go in as the row's NewEmailAddress.
+        if (-not $routing -and $change -eq 'Smtp') {
+            $chosen = Get-SmtpMigrationAddressChoiceMap -Text ([string]$script:AppSettings.AddressChoices) -OldDomain $old -NewDomain $new -Directory $dir
+            if ($chosen.Count) {
+                $targets = @(Add-SmtpMigrationAddressChoices -Targets $targets -Choices $chosen)
+                $used = @($targets | Where-Object { [string](Get-RowValue $_ 'AddressChosenInApp') -eq 'Yes' } | ForEach-Object { [string]$_.NewEmailAddress })
+                if ($used.Count) { Write-Log "Addresses chosen in How to fix: $($used -join ', ')." }
             }
         }
-    })
+        if ($routing) {
+            Write-Log "Check: $($targets.Count) account(s) in AD, hybrid routing change '$change'$(if ($routingDomain) { " using $routingDomain" })."
+        }
+        else {
+            $what = if ($change -eq 'UpnOnly') { 'sign-in names only' } elseif ($upn) { "email addresses + sign-in names ($mode)" } else { 'email addresses (sign-in names unchanged)' }
+            Write-Log "Check: $($targets.Count) account(s) in $dir, $old -> $new, changing $what$(if ($change -eq 'Smtp' -and $localPart -eq 'Username') { ', new address = logon name' })."
+        }
+
+        $preflight = Invoke-SmtpMigrationPreflight -Directory $dir -Change $change -Targets $targets -OldDomain $old -NewDomain $new -UpdateUpn:$upn -UpnMode $mode -RoutingDomain $routingDomain -NewLocalPart $localPart -OnProgress $progressCallback
+
+        $folder = New-SmtpMigrationOutputFolder -Root $ui.OutputBox.Text.Trim() -Label $(if ($dir -eq 'EXO') { 'Cloud' } else { 'AD' })
+        $paths = Save-SmtpMigrationPreflight -Preflight $preflight -OutputFolder $folder
+
+        $state.Preflight = $preflight
+        $state.Paths = $paths
+        $state.SettingsKey = $key
+        # A batch file being checked: note the run on the batch, so its status and undo can be found.
+        $state.Batch = $(if ($ui.UseCsvRadio.IsChecked) { Find-BatchForFile ($ui.CsvBox.Text.Trim().Trim('"')) } else { $null })
+        if ($state.Batch) {
+            try { Add-SmtpMigrationBatchRun -SetPath $state.Batch.SetPath -Name $state.Batch.Name -RunFolder $paths.Folder; Write-Log "This is batch $($state.Batch.Name). Its status is kept in the Batches window." }
+            catch { Write-Log "Batches: could not note this run. $($_.Exception.Message)"; $state.Batch = $null }
+        }
+        $ui.BackupBox.Text = $paths.BackupJson
+        Show-Plan
+        # The list is what matters now: fold steps 2 and 3 to one line ("Edit settings" brings them back).
+        $state.SetupCollapsed = $true
+        Set-MigrateLayout
+
+        $s = Get-SmtpMigrationSummary -Preflight $preflight
+        Write-Log "Check done: ready $($s.Ready), left out $($s.Excluded), skipped $($s.Skip), errors $($s.Errors). Nothing was changed."
+        Write-Log "Backup and plan saved in $($paths.Folder)"
+        Set-Status 'Check complete. Review the list (leave out any you do not want), then type APPLY.' 100
+
+        # Sign-in safety: is the new (or old) domain federated, or not verified in Microsoft 365?
+        $state.SignInWarnings = @()
+        if (-not $routing) {
+            try { $state.SignInWarnings = @(Get-SmtpMigrationSignInWarnings -OldDomain $old -NewDomain $new -Directory $dir -ChangesUpn ($upn -or $change -eq 'UpnOnly')) }
+            catch { Write-Log "Sign-in check: $($_.Exception.Message)" }
+            foreach ($w in @($state.SignInWarnings)) { Write-Log "$(([string]$w.Level).ToUpperInvariant()): $($w.Title). $($w.Text)" }
+            $serious = @($state.SignInWarnings | Where-Object { $_.Level -eq 'Warning' })
+            if ($serious.Count -gt 0) {
+                Show-Message -Title 'Check sign-in before you apply' -Icon 'Warning' -Text ((@($serious | ForEach-Object { "$($_.Title)`n$($_.Text)" }) -join "`n`n") + "`n`nNothing was changed. This is also shown again when you apply.")
+            }
+        }
+    }
+}
+
+$ui.PreflightButton.Add_Click({ Start-PlanCheck })
 
 function Get-SelectedGuids {
     # Note: a function's empty array reaches the caller as $null. Callers wrap it in @().

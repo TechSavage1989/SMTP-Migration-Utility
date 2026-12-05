@@ -65,9 +65,11 @@ function Get-HelpGuideTopics {
                 @{ Click = 'Edit settings'; Text = 'After the check, steps 2 and 3 fold away to one line so the list has room. Click this to see them again; drag the small handle under them to share the height.' },
                 @{ Click = 'This run'; Text = 'The first column: "Will change" (green), "Left out", "No change" or "Cannot change".' },
                 @{ Click = 'Will change: 6'; Text = 'The coloured counts above the list. Click one to show only that group; click "All" to show everything.' },
-                @{ Click = 'How to fix...'; Text = 'Select a row that says "No change" and click this (or double-click the row). It explains the reason in plain words, gives the steps to fix it and, where it helps, finds the accounts involved.' }
+                @{ Click = 'How to fix...'; Text = 'Select a row that says "No change" and click this (or double-click the row). It explains the reason in plain words, gives the steps to fix it and, where it helps, finds the accounts involved.' },
+                @{ Click = 'Use it and check again'; Text = 'In How to fix, when the new address is taken or cannot be used: type the address this account should get and click "Check address" first. The app keeps it for this account (no CSV edit) and runs the check again. "Stop using this address" goes back to the usual one.' },
+                @{ Click = 'Remove this address from it'; Text = 'After "Show who has it": takes the address off the other object, when it is one of its other addresses. "Delete this contact" deletes an old or duplicate contact instead. Both show the change, ask for APPLY or DELETE, save a backup and can be undone.' }
             )
-            Tips = @('"No change" is not an error. It means the tool refused to guess or to risk a clash, and tells you why.', 'After fixing something, run the check again. A check is always safe to repeat.')
+            Tips = @('"No change" is not an error. It means the tool refused to guess or to risk a clash, and tells you why.', 'After fixing something, run the check again. A check is always safe to repeat. The fix buttons in How to fix do it for you.')
         },
         @{
             Key = 'pilot'; Title = 'Pilot and batches'; Stage = 3
@@ -108,7 +110,7 @@ function Get-HelpGuideTopics {
                 @{ Click = 'Type ROLLBACK to confirm'; Text = 'Or tick the box, if you chose tick-box confirmations.' },
                 @{ Click = 'Undo changes'; Text = 'Restores the accounts, re-checking each one first.' }
             )
-            Tips = @('Undo covers address changes, sign-in names, routing changes, mailbox conversions and an added sign-in suffix (a suffix still in use is not removed).')
+            Tips = @('Undo covers address changes, sign-in names, routing changes, mailbox conversions, an added sign-in suffix (a suffix still in use is not removed) and the fixes made in How to fix. A deleted contact comes back as a new object with the same name, addresses and groups.')
         },
         @{
             Key = 'reports'; Title = 'Reports and tools'; Stage = -1

@@ -278,3 +278,17 @@ Describe 'Confirmation before deleting past runs' {
         (Get-AppSettings -DataRoot $dir).RunDeleteConfirm | Should -Be 'Always'
     }
 }
+
+Describe 'Addresses chosen in How to fix' {
+    It 'start empty and survive saving and reading the settings back' {
+        $dir = Join-Path $TestDrive 'choices'
+        (Get-AppSettings -DataRoot $dir).AddressChoices | Should -Be ''
+        $text = '[{"Id":"bwalker","Address":"ben.walker2@new.example.org","OldDomain":"old.example.com","NewDomain":"new.example.org","Directory":"AD","Chosen":"2026-12-05"}]'
+        $c = Get-AppSettings -DataRoot $dir; $c.AddressChoices = $text
+        Save-AppSettings -DataRoot $dir -Settings $c
+        (Get-AppSettings -DataRoot $dir).AddressChoices | Should -Be $text
+        $c.Theme = 'Dark'
+        Save-AppSettings -DataRoot $dir -Settings (Get-AppSettings -DataRoot $dir)
+        (Get-AppSettings -DataRoot $dir).AddressChoices | Should -Be $text
+    }
+}
