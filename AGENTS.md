@@ -86,6 +86,7 @@ Root allowlist (enforced by `scripts/check_layout.py` in CI): `README.md`, `AGEN
 
 - Windows PowerShell 5.1 with `$ErrorActionPreference = 'Stop'` turns any stderr line from a native tool (`gh`, `git`, `az`, `sign`) into a terminating error, even with `2>$null`. Workflow steps set `'Continue'` and check `$LASTEXITCODE`. A step also fails with the last native command's exit code, so a step whose last native call may expectedly fail ends with `exit 0`.
 - Objects from `New-Object` stored into an `object`-typed slot (for example `ResourceDictionary`) stay wrapped in a PSObject; WPF then sees text. Store `$x.PSObject.BaseObject`.
+- `@()` around a `List[object]` made with `New-Object` (directly or read back from a hashtable) throws "Argument types do not match" in Windows PowerShell 5.1 and PowerShell 7. Store `.ToArray()` where a caller will wrap it in `@()` (1.2.0's fix buttons on "Show who has it" did not appear because of this).
 - A method that returns a value (for example `Dispatcher.Invoke`) inside a callback adds that value to the calling function's output. Discard it with `[void]` or `$null =`.
 
 - A raised event (`RaiseEvent`) does not test a real click: a control can keep hold of the mouse (a `TextBox` does once its text changes during the click), and then every later click goes to it. That was the real cause of "Copied" staying on the first domain in 1.1.0 to 1.1.3. Anything clickable gets a real-mouse check in the window test (`SetCursorPos` and `mouse_event`, two controls in a row), with a control that shows the test can fail.

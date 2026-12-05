@@ -514,7 +514,7 @@ function New-FixCandidateCard {
         }
         [void]$card.Panel.Children.Add($bar)
     }
-    $card.Card.Tag = @{ CopyCard = $copyCard; Use = $useButton; Copies = $copies; Grid = $grid; Fixes = $fixes }
+    $card.Card.Tag = @{ CopyCard = $copyCard; Use = $useButton; Copies = $copies; Grid = $grid; Fixes = $fixes.ToArray() }
     return $card.Card
 }
 
