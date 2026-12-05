@@ -788,11 +788,12 @@ catch { }
     <Border Grid.Row="0" Background="{DynamicResource B.Surface}" BorderBrush="{DynamicResource B.Line}" BorderThickness="0,0,0,1" Padding="20,12">
       <DockPanel LastChildFill="True">
         <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right">
-          <Button x:Name="ThemeLightButton" Style="{StaticResource Quiet}" Padding="7,5" MinHeight="28" Margin="0,0,2,0" ToolTip="Light mode">
-            <Path Width="16" Height="16" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M12,7.5 A4.5,4.5 0 1 1 11.99,7.5 Z M12,1 V3.5 M12,20.5 V23 M1,12 H3.5 M20.5,12 H23 M4.2,4.2 L6,6 M18,18 L19.8,19.8 M4.2,19.8 L6,18 M18,6 L19.8,4.2"/>
-          </Button>
-          <Button x:Name="ThemeDarkButton" Style="{StaticResource Quiet}" Padding="7,5" MinHeight="28" Margin="0,0,14,0" ToolTip="Dark mode">
-            <Path Width="16" Height="16" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" StrokeLineJoin="Round" Data="M20.5,14.2 A8.6,8.6 0 1 1 9.8,3.5 A6.8,6.8 0 0 0 20.5,14.2 Z"/>
+          <!-- One theme toggle (1.2.1): it shows the mode a click switches to, sun in dark mode and moon in light mode (Set-AppTheme). -->
+          <Button x:Name="ThemeToggleButton" Style="{StaticResource Quiet}" Padding="7,5" MinHeight="28" Margin="0,0,14,0" ToolTip="Switch to dark mode">
+            <Grid Width="16" Height="16">
+              <Path x:Name="ThemeSunIcon" Visibility="Collapsed" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M12,7.5 A4.5,4.5 0 1 1 11.99,7.5 Z M12,1 V3.5 M12,20.5 V23 M1,12 H3.5 M20.5,12 H23 M4.2,4.2 L6,6 M18,18 L19.8,19.8 M4.2,19.8 L6,18 M18,6 L19.8,4.2"/>
+              <Path x:Name="ThemeMoonIcon" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" StrokeLineJoin="Round" Data="M20.5,14.2 A8.6,8.6 0 1 1 9.8,3.5 A6.8,6.8 0 0 0 20.5,14.2 Z"/>
+            </Grid>
           </Button>
           <CheckBox x:Name="DemoModeBox" Content="Demo mode" ToolTip="Practise with built-in sample accounts. Nothing real is read or changed."/>
           <Button x:Name="SelfTestButton" Content="Run self-test"/>
@@ -1077,8 +1078,15 @@ catch { }
           <DataGrid x:Name="PlanGrid" Grid.Row="3" Visibility="Collapsed" AutoGenerateColumns="False" RowStyle="{StaticResource StatusRows}" SelectionMode="Extended">
             <DataGrid.Columns>
               <DataGridTemplateColumn Width="38" CanUserResize="False" CanUserSort="False" CanUserReorder="False">
+                <DataGridTemplateColumn.HeaderStyle>
+                  <!-- Centred like the row boxes below it. The heading's 1 px right border is paid back on the left. -->
+                  <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+                    <Setter Property="Padding" Value="1,7,0,7"/>
+                    <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                  </Style>
+                </DataGridTemplateColumn.HeaderStyle>
                 <DataGridTemplateColumn.Header>
-                  <CheckBox x:Name="SelectAllBox" IsEnabled="False" Margin="0" ToolTip="Tick to select every row shown; untick to select none"/>
+                  <CheckBox x:Name="SelectAllBox" IsEnabled="False" Margin="0" HorizontalAlignment="Center" ToolTip="Tick to select every row shown; untick to select none"/>
                 </DataGridTemplateColumn.Header>
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
@@ -1607,15 +1615,15 @@ function Set-AppTheme {
         [void]$window.Resources.Remove($key)
         $window.Resources.Add($key, [System.Windows.Media.SolidColorBrush]$brush.PSObject.BaseObject)
     }
-    # The sun and moon buttons in the header show which one is on.
-    $clear = [System.Windows.Media.Brushes]::Transparent
-    $ui.ThemeLightButton.Background = $(if ($name -eq 'Light') { Get-Brush 'B.AccentSoft' } else { $clear })
-    $ui.ThemeDarkButton.Background = $(if ($name -eq 'Dark') { Get-Brush 'B.AccentSoft' } else { $clear })
+    # The header's one theme toggle shows the mode a click switches to.
+    $ui.ThemeSunIcon.Visibility = $(if ($name -eq 'Dark') { 'Visible' } else { 'Collapsed' })
+    $ui.ThemeMoonIcon.Visibility = $(if ($name -eq 'Dark') { 'Collapsed' } else { 'Visible' })
+    $ui.ThemeToggleButton.ToolTip = $(if ($name -eq 'Dark') { 'Switch to light mode' } else { 'Switch to dark mode' })
     Update-AppUpdateViews
 }
 
 function Select-AppTheme {
-    # Light or dark from the header buttons: same as choosing it in Settings (applied and remembered).
+    # Light or dark from the header toggle: same as choosing it in Settings (applied and remembered).
     param([string]$Theme)
     foreach ($item in $ui.ThemeBox.Items) { if ([string]$item.Tag -eq $Theme) { $ui.ThemeBox.SelectedItem = $item } }
 }
@@ -3298,15 +3306,72 @@ function Invoke-SmokeAndScreenshots {
             $log.Add("Heading tick box: none $boxNone, all $boxAll, some $boxSome, cleared $boxCleared")
             if (-not ($boxNone -and $boxAll -and $boxSome -and $boxCleared)) { $ok = $false; $log.Add('The select-all tick box did not work as expected.') }
 
-            # The header's sun and moon buttons switch the theme and remember it.
+            # The heading's tick box sits in the same column as the rows' tick boxes (1.2.1).
+            try {
+                $window.UpdateLayout(); Update-Ui
+                $rowBoxes = New-Object System.Collections.Generic.List[double]
+                for ($ri = 0; $ri -lt [Math]::Min(3, $ui.PlanGrid.Items.Count); $ri++) {
+                    $rowEl = $ui.PlanGrid.ItemContainerGenerator.ContainerFromIndex($ri)
+                    if ($null -eq $rowEl) { continue }
+                    $stack = New-Object System.Collections.Generic.Stack[object]; $stack.Push($rowEl); $rowBox = $null
+                    while ($stack.Count -and $null -eq $rowBox) {
+                        $node = $stack.Pop()
+                        if ($node -is [System.Windows.Controls.CheckBox]) { $rowBox = $node; break }
+                        for ($ci = [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($node) - 1; $ci -ge 0; $ci--) { $stack.Push([System.Windows.Media.VisualTreeHelper]::GetChild($node, $ci)) }
+                    }
+                    if ($rowBox) { $rowBoxes.Add($rowBox.TranslatePoint((New-Object System.Windows.Point(($rowBox.ActualWidth / 2), 0)), $ui.PlanGrid).X) }
+                }
+                $headX = $ui.SelectAllBox.TranslatePoint((New-Object System.Windows.Point(($ui.SelectAllBox.ActualWidth / 2), 0)), $ui.PlanGrid).X
+                $worst = 0.0
+                foreach ($x in $rowBoxes) { $worst = [Math]::Max($worst, [Math]::Abs($x - $headX)) }
+                $aligned = ($rowBoxes.Count -ge 1 -and $worst -le 0.5)
+                $log.Add(("Tick box column: heading centre {0:0.0} px, rows {1}, furthest off {2:0.0} px, in line {3}" -f $headX, (@($rowBoxes | ForEach-Object { '{0:0.0}' -f $_ }) -join ' '), $worst, $aligned))
+                if (-not $aligned) { $ok = $false; $log.Add('The heading tick box is not in line with the rows.') }
+                if ($ScreenshotDir) {
+                    if (-not (Test-Path -LiteralPath $ScreenshotDir)) { New-Item -ItemType Directory -Path $ScreenshotDir -Force | Out-Null }
+                    $gw = [int]$ui.PlanGrid.ActualWidth; $gh = [int]$ui.PlanGrid.ActualHeight
+                    $gb = New-Object System.Windows.Media.Imaging.RenderTargetBitmap($gw, $gh, 96, 96, [System.Windows.Media.PixelFormats]::Pbgra32)
+                    $bgv = New-Object System.Windows.Media.DrawingVisual
+                    $bdc = $bgv.RenderOpen(); $bdc.DrawRectangle((Get-Brush 'B.Bg'), $null, (New-Object System.Windows.Rect(0, 0, $gw, $gh))); $bdc.Close()
+                    $gb.Render($bgv); $gb.Render($ui.PlanGrid)
+                    $crop = New-Object System.Windows.Media.Imaging.CroppedBitmap($gb, (New-Object System.Windows.Int32Rect(0, 0, [Math]::Min(260, $gw), [Math]::Min(220, $gh))))
+                    $big = New-Object System.Windows.Media.Imaging.TransformedBitmap($crop, (New-Object System.Windows.Media.ScaleTransform(3, 3)))
+                    $enc = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
+                    $enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($big))
+                    $fs = [IO.File]::Create((Join-Path $ScreenshotDir 'select-column.png'))
+                    try { $enc.Save($fs) } finally { $fs.Close() }
+                }
+            }
+            catch { $ok = $false; $log.Add("Tick box column check failed: $($_.Exception.Message)") }
+
+            # The header's one theme toggle switches light and dark, shows the other mode, and remembers it (1.2.1).
             $themeBefore = [string]$script:AppSettings.Theme
-            $ui.ThemeDarkButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
-            $darkOn = ($state.ThemeName -eq 'Dark' -and $script:AppSettings.Theme -eq 'Dark' -and (Get-AppSettings -DataRoot $DataRoot).Theme -eq 'Dark')
-            $ui.ThemeLightButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
-            $lightOn = ($state.ThemeName -eq 'Light' -and $script:AppSettings.Theme -eq 'Light' -and $ui.ThemeLightButton.Background -eq (Get-Brush 'B.AccentSoft'))
+            Select-AppTheme 'Light'
+            $click = { $ui.ThemeToggleButton.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
+            & $click
+            $darkOn = ($state.ThemeName -eq 'Dark' -and $script:AppSettings.Theme -eq 'Dark' -and (Get-AppSettings -DataRoot $DataRoot).Theme -eq 'Dark' -and
+                $ui.ThemeSunIcon.Visibility -eq 'Visible' -and $ui.ThemeMoonIcon.Visibility -ne 'Visible' -and [string]$ui.ThemeToggleButton.ToolTip -eq 'Switch to light mode')
+            & $click
+            $lightOn = ($state.ThemeName -eq 'Light' -and $script:AppSettings.Theme -eq 'Light' -and (Get-AppSettings -DataRoot $DataRoot).Theme -eq 'Light' -and
+                $ui.ThemeMoonIcon.Visibility -eq 'Visible' -and $ui.ThemeSunIcon.Visibility -ne 'Visible' -and [string]$ui.ThemeToggleButton.ToolTip -eq 'Switch to dark mode')
+            $oneButton = ($null -eq $window.FindName('ThemeLightButton') -and $null -eq $window.FindName('ThemeDarkButton'))
+            if ($ScreenshotDir) {
+                foreach ($mode in @('Light', 'Dark')) {
+                    Select-AppTheme $mode; $window.UpdateLayout(); Update-Ui
+                    $tb = $ui.ThemeToggleButton; $tw = [int]$tb.ActualWidth + 16; $th = [int]$tb.ActualHeight + 16
+                    $tbm = New-Object System.Windows.Media.Imaging.RenderTargetBitmap(($tw * 4), ($th * 4), 384, 384, [System.Windows.Media.PixelFormats]::Pbgra32)
+                    $tdv = New-Object System.Windows.Media.DrawingVisual; $tdc = $tdv.RenderOpen()
+                    $tdc.DrawRectangle((Get-Brush 'B.Surface'), $null, (New-Object System.Windows.Rect(0, 0, $tw, $th)))
+                    $tdc.DrawRectangle((New-Object System.Windows.Media.VisualBrush($tb)), $null, (New-Object System.Windows.Rect(8, 8, $tb.ActualWidth, $tb.ActualHeight)))
+                    $tdc.Close(); $tbm.Render($tdv)
+                    $tenc = New-Object System.Windows.Media.Imaging.PngBitmapEncoder; $tenc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($tbm))
+                    $tfs = [IO.File]::Create((Join-Path $ScreenshotDir ("theme-toggle-{0}.png" -f $mode.ToLowerInvariant())))
+                    try { $tenc.Save($tfs) } finally { $tfs.Close() }
+                }
+            }
             Select-AppTheme $themeBefore
-            $log.Add("Theme buttons: dark $darkOn, light $lightOn")
-            if (-not ($darkOn -and $lightOn)) { $ok = $false; $log.Add('The light and dark buttons did not switch and remember the theme.') }
+            $log.Add("Theme toggle: to dark $darkOn, to light $lightOn, one button $oneButton")
+            if (-not ($darkOn -and $lightOn -and $oneButton)) { $ok = $false; $log.Add('The theme toggle did not switch, show the other mode and remember the theme.') }
 
             # The notice window: quick dates, a time, extra words, and the designed email.
             $noticeWindow = Show-NoticeOptions -Rows $state.Preflight.Plan -NoShow
@@ -4693,7 +4758,7 @@ $ui.LogToggle.Add_Click({
         $ui.LogToggle.Content = $(if ($show) { 'Hide activity log' } else { 'Show activity log' })
         if ($show) { $ui.LogBox.ScrollToEnd() }
     })
-$ui.ThemeLightButton.Add_Click({ Select-AppTheme 'Light' })
+$ui.ThemeToggleButton.Add_Click({ Select-AppTheme $(if ($state.ThemeName -eq 'Dark') { 'Light' } else { 'Dark' }) })
 # Sections: fold, unfold and drag to resize. Sizes are remembered (Settings file, "Layout").
 # The menus of the bar under the list: a click opens one above its button, and choosing
 # something in it (or clicking anywhere else) closes it. Handlers read only the sender and its Tag.
@@ -4779,7 +4844,6 @@ $ui.LogSizer.Add_DragDelta({
     })
 $ui.LogSizer.Add_DragCompleted({ Set-LayoutNumber 'LogHeight' ([Math]::Max(80, $ui.LogBox.ActualHeight)) -Save })
 $ui.LogSizer.Add_MouseDoubleClick({ $script:AppSettings.Layout.Remove('LogHeight'); if (-not $SmokeTest) { Save-AppSettings -DataRoot $DataRoot -Settings $script:AppSettings }; Set-LogHeight })
-$ui.ThemeDarkButton.Add_Click({ Select-AppTheme 'Dark' })
 $ui.ThemeBox.Add_SelectionChanged({
         $t = Get-ComboTag $ui.ThemeBox 'System'
         $script:AppSettings.Theme = $t
