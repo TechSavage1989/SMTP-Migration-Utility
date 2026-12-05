@@ -18,6 +18,15 @@ BeforeAll {
         if ($WithSha) { $assets += [pscustomobject]@{ name = 'SmtpMigrationUtility.exe.sha256'; browser_download_url = "https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/download/$Tag/SmtpMigrationUtility.exe.sha256"; size = 90 } }
         [pscustomobject]@{ tag_name = $Tag; draft = [bool]$Draft; prerelease = [bool]$Prerelease; body = "- One`n- Two"; html_url = "https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/tag/$Tag"; published_at = '2026-12-01T00:00:00Z'; assets = $assets }
     }
+
+    # The address check each background job carries (they run in their own
+    # runspace, so they cannot call Test-AppTrustedUrl): the scriptblock assigned
+    # to $allowed inside the job.
+    function Get-JobAllowlist {
+        param([scriptblock]$Job)
+        $assign = $Job.Ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$allowed' }, $true)
+        return (& ([scriptblock]::Create($assign.Right.Extent.Text)))
+    }
 }
 
 Describe 'Versions' {
@@ -49,6 +58,46 @@ Describe 'Trusted URLs' {
         Test-AppTrustedUrl -Url 'https://objects.githubusercontent.com/x' -Kind Download | Should -BeFalse
         Test-AppTrustedUrl -Url 'not a url' -Kind Api | Should -BeFalse
     }
+    It 'trusts the repository after its move to TechSavageWorks, and the API redirect to /repositories/{id}' {
+        Test-AppTrustedUrl -Url 'https://api.github.com/repos/TechSavageWorks/SMTP-Migration-Utility/releases/latest' -Kind Api | Should -BeTrue
+        Test-AppTrustedUrl -Url 'https://api.github.com/repositories/1481982125/releases/latest' -Kind Api | Should -BeTrue
+        Test-AppTrustedUrl -Url 'https://github.com/TechSavageWorks/SMTP-Migration-Utility/releases/download/v1.2.1/SmtpMigrationUtility.exe' -Kind Download | Should -BeTrue
+        Test-AppTrustedUrl -Url 'https://github.com/techsavageworks/smtp-migration-utility/releases/download/v1.2.1/SmtpMigrationUtility.exe' -Kind Redirect | Should -BeTrue
+    }
+    It 'still refuses any other owner and other /repositories paths (negative controls)' {
+        Test-AppTrustedUrl -Url 'https://api.github.com/repos/evil/SMTP-Migration-Utility/releases/latest' -Kind Api | Should -BeFalse
+        Test-AppTrustedUrl -Url 'https://api.github.com/repos/TechSavageWorksEvil/SMTP-Migration-Utility/releases/latest' -Kind Api | Should -BeFalse
+        Test-AppTrustedUrl -Url 'https://api.github.com/repositories/abc/releases/latest' -Kind Api | Should -BeFalse
+        Test-AppTrustedUrl -Url 'https://api.github.com/repositories/123/contents/x' -Kind Api | Should -BeFalse
+        Test-AppTrustedUrl -Url 'http://api.github.com/repositories/123/releases/latest' -Kind Api | Should -BeFalse
+        Test-AppTrustedUrl -Url 'https://github.com/repositories/123/releases/latest' -Kind Api | Should -BeFalse
+        Test-AppTrustedUrl -Url 'https://github.com/evil/SMTP-Migration-Utility/releases/download/v1/x' -Kind Download | Should -BeFalse
+        Test-AppTrustedUrl -Url 'https://github.com/evil/SMTP-Migration-Utility/releases/download/v1/x' -Kind Redirect | Should -BeFalse
+    }
+    It 'the update check job follows only this repository''s API addresses, either owner' {
+        $ok = Get-JobAllowlist $script:AppCheckJob
+        & $ok ([Uri]'https://api.github.com/repos/TechSavage1989/SMTP-Migration-Utility/releases/latest') | Should -BeTrue
+        & $ok ([Uri]'https://api.github.com/repos/TechSavageWorks/SMTP-Migration-Utility/releases/latest') | Should -BeTrue
+        & $ok ([Uri]'https://api.github.com/repositories/1481982125/releases/latest') | Should -BeTrue
+        & $ok ([Uri]'https://api.github.com/repos/evil/SMTP-Migration-Utility/releases/latest') | Should -BeFalse
+        & $ok ([Uri]'https://api.github.com/repositories/1481982125/contents/x') | Should -BeFalse
+        & $ok ([Uri]'http://api.github.com/repositories/1481982125/releases/latest') | Should -BeFalse
+        & $ok ([Uri]'https://api.github.com.evil.example/repositories/1/releases/latest') | Should -BeFalse
+        & $ok ([Uri]'https://user:pw@api.github.com/repositories/1/releases/latest') | Should -BeFalse
+        # Refused before anything is sent, so this needs no network.
+        $r = & $script:AppCheckJob 'https://api.github.com/repos/evil/SMTP-Migration-Utility/releases/latest' '' 'test'
+        $r.Status | Should -Be 0
+        $r.Error | Should -Match 'Refused'
+    }
+    It 'the download job follows only this repository''s release files, either owner' {
+        $ok = Get-JobAllowlist $script:AppDownloadJob
+        & $ok ([Uri]'https://github.com/TechSavage1989/SMTP-Migration-Utility/releases/download/v1.2.1/SmtpMigrationUtility.exe') | Should -BeTrue
+        & $ok ([Uri]'https://github.com/TechSavageWorks/SMTP-Migration-Utility/releases/download/v1.2.1/SmtpMigrationUtility.exe') | Should -BeTrue
+        & $ok ([Uri]'https://release-assets.githubusercontent.com/abc') | Should -BeTrue
+        & $ok ([Uri]'https://github.com/evil/SMTP-Migration-Utility/releases/download/v1.2.1/SmtpMigrationUtility.exe') | Should -BeFalse
+        & $ok ([Uri]'https://github.com/TechSavageWorks/SMTP-Migration-Utility/archive/main.zip') | Should -BeFalse
+        & $ok ([Uri]'http://github.com/TechSavageWorks/SMTP-Migration-Utility/releases/download/v1.2.1/SmtpMigrationUtility.exe') | Should -BeFalse
+    }
 }
 
 Describe 'Release parsing' {
@@ -63,6 +112,20 @@ Describe 'Release parsing' {
         $r = ConvertFrom-AppRelease (New-Release -Digest '' -WithSha)
         $r.Usable | Should -BeTrue
         $r.ShaAssetUrl | Should -Match 'SmtpMigrationUtility.exe.sha256$'
+    }
+    It 'reads a release that names the TechSavageWorks organization (after the move)' {
+        $rel = New-Release -Url 'https://github.com/TechSavageWorks/SMTP-Migration-Utility/releases/download/v1.2.0/SmtpMigrationUtility.exe'
+        $rel.html_url = 'https://github.com/TechSavageWorks/SMTP-Migration-Utility/releases/tag/v1.2.0'
+        $r = ConvertFrom-AppRelease $rel
+        $r.Usable | Should -BeTrue
+        $r.AssetUrl | Should -Match '^https://github.com/TechSavageWorks/'
+        $r.HtmlUrl | Should -Be 'https://github.com/TechSavageWorks/SMTP-Migration-Utility/releases/tag/v1.2.0'
+    }
+    It 'refuses another owner''s download and ignores its release page' {
+        (ConvertFrom-AppRelease (New-Release -Url 'https://github.com/evil/SMTP-Migration-Utility/releases/download/v1.2.0/SmtpMigrationUtility.exe')).Usable | Should -BeFalse
+        $rel = New-Release
+        $rel.html_url = 'https://github.com/evil/SMTP-Migration-Utility/releases/tag/v1.2.0'
+        (ConvertFrom-AppRelease $rel).HtmlUrl | Should -Be 'https://github.com/TechSavage1989/SMTP-Migration-Utility/releases'
     }
     It 'refuses drafts, previews, odd tags, missing files, foreign URLs and unverifiable releases' {
         (ConvertFrom-AppRelease (New-Release -Draft)).Usable | Should -BeFalse
