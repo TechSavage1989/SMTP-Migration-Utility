@@ -4011,6 +4011,12 @@ function Invoke-SmokeAndScreenshots {
         $hidden = @($found | ForEach-Object { @($_.Tag.Grid.Children) } | Where-Object { $_ -is [System.Windows.Controls.TextBox] -and [string]$_.Text -match '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-' })
         $bare = @(Get-LinkStyleButtons $fw3.Content)
         $ownerOk = ($null -ne $del -and $null -ne $remove -and [string]$del.Tag.Candidate.Address -eq 'ben.walker@new.example.gov' -and $hidden.Count -eq 0 -and $bare.Count -eq 0)
+        $holder = @(Get-SmtpMigrationFixCandidates -Row $bw3 -Action ShowOwner | Where-Object { [string](Get-RowValue $_ 'Type') -ieq 'contact' })[0]
+        if (-not $ownerOk) {
+            # Say what the dialog showed, then go on with the object the lookup returns so the rest is still checked.
+            $log.Add("How to fix, other object: $($found.Count) card(s), $($fixButtons.Count) fix button(s), found text '$([string]$fw3.Tag.Find.Tag.Found.Text)', plan there $($null -ne $state.Preflight), holder fields '$(if ($holder) { @($holder.PSObject.Properties | ForEach-Object { $_.Name }) -join ',' })'")
+        }
+        $holderGuid = $(if ($remove) { [string]$remove.Tag.Candidate.ObjectGUID } elseif ($holder) { [string](Get-RowValue $holder 'ObjectGUID') } else { '' })
         if ($ScreenshotDir) {
             try {
                 if (-not (Test-Path -LiteralPath $ScreenshotDir)) { New-Item -ItemType Directory -Path $ScreenshotDir -Force | Out-Null }
@@ -4022,10 +4028,10 @@ function Invoke-SmokeAndScreenshots {
             catch { $log.Add("How to fix screenshot failed: $($_.Exception.Message)") }
         }
         # Removing his address from a contact is refused: it is that contact's main address.
-        $removePlan = Get-SmtpMigrationOwnerFixPlan -Row $bw3 -ObjectGUID ([string]$remove.Tag.Candidate.ObjectGUID) -Directory 'AD' -Address 'ben.walker@new.example.gov' -Action RemoveAddress
+        $removePlan = Get-SmtpMigrationOwnerFixPlan -Row $bw3 -ObjectGUID $holderGuid -Directory 'AD' -Address 'ben.walker@new.example.gov' -Action RemoveAddress
         $removeBlocked = ([string]$removePlan.Status -eq 'BLOCKED' -and [string]$removePlan.Reason -match 'main address')
         # Delete the contact: the wrong word is refused, the right one deletes it with a backup.
-        $plan = Get-SmtpMigrationOwnerFixPlan -Row $bw3 -ObjectGUID ([string]$del.Tag.Candidate.ObjectGUID) -Directory 'AD' -Address 'ben.walker@new.example.gov' -Action DeleteContact
+        $plan = Get-SmtpMigrationOwnerFixPlan -Row $bw3 -ObjectGUID $holderGuid -Directory 'AD' -Address 'ben.walker@new.example.gov' -Action DeleteContact
         if ($ScreenshotDir) {
             try {
                 $cw = Show-AppDialog -Title 'Delete this contact?' -Text "Delete the contact '$($plan.Name)' in Active Directory? It has $($plan.Address), which $($plan.ForRow) needs.`n`nIts name, addresses and groups are saved to a backup first. Undo can make it again, as a new object." -Kind 'Warning' `
