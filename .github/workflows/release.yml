@@ -30,7 +30,7 @@ env:
   SIGN_TIMESTAMP_URL: http://timestamp.acs.microsoft.com
 jobs:
   release:
-    runs-on: windows-latest
+    runs-on: ${{ vars.USE_SERVER2025 == 'true' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Windows","server2025"]') || 'windows-latest' }}
     timeout-minutes: 30
     # The environment gives the OIDC token the subject
     # repo:TechSavage1989/SMTP-Migration-Utility:environment:release,
