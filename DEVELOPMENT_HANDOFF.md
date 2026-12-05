@@ -4,7 +4,7 @@ Current state for whoever continues this app. Read [AGENTS.md](AGENTS.md) first.
 
 ## Current version
 
-- `VERSION`: **1.2.0** (fixes in How to fix), released by merging pull request 22; the release before it was 1.1.13.
+- `VERSION`: **1.2.1** (select-all tick box lined up with the rows; one light/dark toggle), released by merging its pull request; the release before it was 1.2.0 (fixes in How to fix, pull request 22).
 - Every release below is signed and was published 2026-12-03 (times UTC) with `SmtpMigrationUtility.exe` and `SmtpMigrationUtility.exe.sha256`; each release run checked the uploaded asset against its digest. There are no pre-releases.
 
 | Version | Published | Pull request | Release run | Exe SHA-256 | What |
@@ -96,6 +96,7 @@ python scripts/check_layout.py; python scripts/check_layout.py --self-test
 | 1.1.12 (calendars and presets for the From and Until dates of the notice on outgoing mail) | Hosted CI `windows-latest` | Pull request 19, CI green at 48d513c. The presets' dates are checked; picking a day by click is not exercised by the window test. |
 | 1.1.13 (notice colour: five named colours or a colour code, remembered as `BannerColor`; View every row of a review workbook) | Hosted CI `windows-latest` | Pull request 20, CI green at b741e3e (the first push, 475aa49, failed and was fixed in the same pull request). Not run against a real tenant. |
 | 1.2.0 (How to fix: use a different address, remove the clashing address from the other object, delete a duplicate contact, each with backup, typed word, re-check, verify and undo) | Linux container, PowerShell 7 with a small Pester stand-in (Pester 5.6.1 was not downloadable there); then hosted CI `windows-latest` | `tests/Fixes.Tests.ps1` (39 tests) and the other module tests passed in the container, apart from Recycle Bin deletes that need Windows. The window test (in a fresh demo) clicks Check address twice with the real mouse, keeps a chosen address and checks again, deletes the duplicate contact with the wrong and then the right word, and undoes it. Hosted Windows CI was green at `7c8e7d0` (293 Pester tests, self-test, window test, package). Its first run found the fix buttons missing on "Show who has it" ("Argument types do not match", now in AGENTS.md Gotchas); the screenshots `how-to-fix-owner.png` and `fix-delete-contact.png` were looked at. **Not run against a real Active Directory or Exchange Online**: the contact delete and re-create follow Microsoft's documentation only. |
+| 1.2.1 (select-all tick box in line with the row tick boxes; one theme toggle instead of the sun and moon buttons) | Hosted CI `windows-latest` | The window test measures the heading tick box's centre against the first rows' tick boxes (within half a pixel) and saves `select-column.png` (the list's left columns, enlarged); it clicks the theme toggle twice, checks the theme, the icon (sun in dark, moon in light), the tooltip and the saved setting, checks the old two buttons are gone, and saves `theme-toggle-light.png` and `theme-toggle-dark.png`. The screenshots were looked at. |
 
 Never re-run a row above on unchanged files; add a row when something new is verified.
 
