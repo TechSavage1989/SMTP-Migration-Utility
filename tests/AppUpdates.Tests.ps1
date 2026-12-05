@@ -58,7 +58,7 @@ Describe 'Trusted URLs' {
         Test-AppTrustedUrl -Url 'https://objects.githubusercontent.com/x' -Kind Download | Should -BeFalse
         Test-AppTrustedUrl -Url 'not a url' -Kind Api | Should -BeFalse
     }
-    It 'trusts the repository after its move to TechSavageWorks, and the API redirect to /repositories/<id>' {
+    It 'trusts the repository after its move to TechSavageWorks, and the API redirect to /repositories/{id}' {
         Test-AppTrustedUrl -Url 'https://api.github.com/repos/TechSavageWorks/SMTP-Migration-Utility/releases/latest' -Kind Api | Should -BeTrue
         Test-AppTrustedUrl -Url 'https://api.github.com/repositories/1481982125/releases/latest' -Kind Api | Should -BeTrue
         Test-AppTrustedUrl -Url 'https://github.com/TechSavageWorks/SMTP-Migration-Utility/releases/download/v1.2.1/SmtpMigrationUtility.exe' -Kind Download | Should -BeTrue
