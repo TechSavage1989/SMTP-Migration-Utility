@@ -21,6 +21,12 @@
 Set-StrictMode -Version 2.0
 
 $script:AppRepo = 'TechSavage1989/SMTP-Migration-Utility'
+$script:AppRepoName = 'SMTP-Migration-Utility'
+# The repository is moving from the TechSavage1989 account to the
+# TechSavageWorks organization (same name). GitHub then redirects the old
+# addresses and the release data names the new owner, so both owners are this
+# app's repository. The feed above stays on the old address, which redirects.
+$script:AppRepoOwners = @('TechSavage1989', 'TechSavageWorks')
 $script:AppAssetName = 'SmtpMigrationUtility.exe'
 $script:AppProductName = 'SMTP Migration Utility'
 $script:AppReleasesUrl = 'https://github.com/' + $script:AppRepo + '/releases'
@@ -54,6 +60,17 @@ function Compare-AppVersion {
     return 0
 }
 
+function Test-AppRepoPrefix {
+    # True when Text starts with Before + '<owner>/SMTP-Migration-Utility/' + After
+    # for one of this app's owners (case-insensitive, like GitHub).
+    param([string]$Text, [string]$Before, [string]$After)
+    if (-not $Text) { return $false }
+    foreach ($owner in $script:AppRepoOwners) {
+        if ($Text.StartsWith($Before + $owner + '/' + $script:AppRepoName + '/' + $After, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
 function Test-AppTrustedUrl {
     # Only HTTPS URLs of this repository (and GitHub's release download hosts,
     # which release downloads redirect to) are ever fetched.
@@ -64,10 +81,14 @@ function Test-AppTrustedUrl {
     $hostName = $uri.Host.ToLowerInvariant()
     $path = $uri.AbsolutePath
     switch ($Kind) {
-        'Api' { return ($hostName -eq 'api.github.com' -and $path.StartsWith('/repos/' + $script:AppRepo + '/', [StringComparison]::OrdinalIgnoreCase)) }
-        'Download' { return ($hostName -eq 'github.com' -and $path.StartsWith('/' + $script:AppRepo + '/releases/download/', [StringComparison]::OrdinalIgnoreCase)) }
+        'Api' {
+            # A moved repository's API answers with a redirect to /repositories/<id>/...
+            if ($hostName -ne 'api.github.com') { return $false }
+            return ((Test-AppRepoPrefix $path '/repos/' '') -or ($path -match '^/repositories/[0-9]+/releases/latest$'))
+        }
+        'Download' { return ($hostName -eq 'github.com' -and (Test-AppRepoPrefix $path '/' 'releases/download/')) }
         'Redirect' {
-            if ($hostName -eq 'github.com' -and $path.StartsWith('/' + $script:AppRepo + '/releases/download/', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+            if ($hostName -eq 'github.com' -and (Test-AppRepoPrefix $path '/' 'releases/download/')) { return $true }
             return ($hostName -eq 'objects.githubusercontent.com' -or $hostName -eq 'release-assets.githubusercontent.com')
         }
     }
@@ -104,7 +125,7 @@ function ConvertFrom-AppRelease {
     $result.Notes = [string](Get-AppProp $Release 'body')
     $result.PublishedAt = [string](Get-AppProp $Release 'published_at')
     $html = [string](Get-AppProp $Release 'html_url')
-    if ($html -and $html.StartsWith('https://github.com/' + $script:AppRepo + '/releases/', [StringComparison]::OrdinalIgnoreCase)) { $result.HtmlUrl = $html }
+    if (Test-AppRepoPrefix $html 'https://github.com/' 'releases/') { $result.HtmlUrl = $html }
 
     $exe = $null; $sha = $null
     foreach ($a in @(Get-AppProp $Release 'assets')) {
@@ -348,33 +369,55 @@ function Get-AppBackoffUntil {
 $script:AppCheckJob = {
     param([string]$Url, [string]$ETag, [string]$UserAgent)
     $r = @{ Status = 0; Body = ''; ETag = ''; RetryAfter = ''; RateLimitReset = ''; Error = '' }
+    # Only this repository's API is asked. Redirects are followed by hand, at
+    # most two, and every address is checked first: once the repository has
+    # moved to TechSavageWorks, GitHub answers the old address with a 301 to
+    # /repositories/<id>/releases/latest. (Same rule as Test-AppTrustedUrl -Kind Api;
+    # this runs in its own runspace, so it carries its own copy.)
+    $allowed = { param($u) $u.Scheme -eq 'https' -and $u.IsDefaultPort -and -not $u.UserInfo -and $u.Host -eq 'api.github.com' -and (
+            $u.AbsolutePath -match '^/repos/(TechSavage1989|TechSavageWorks)/SMTP-Migration-Utility/' -or
+            $u.AbsolutePath -match '^/repositories/[0-9]+/releases/latest$') }
     try {
         try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]3072 } catch { }
-        $req = [Net.HttpWebRequest]::Create($Url)
-        $req.Method = 'GET'
-        $req.UserAgent = $UserAgent
-        $req.Accept = 'application/vnd.github+json'
-        $req.Timeout = 20000
-        $req.ReadWriteTimeout = 20000
-        $req.AllowAutoRedirect = $false
-        if ($ETag) { $req.Headers['If-None-Match'] = $ETag }
-        $resp = $null
-        try { $resp = $req.GetResponse() }
-        catch [Net.WebException] {
-            if ($_.Exception.Response) { $resp = $_.Exception.Response } else { throw }
-        }
-        try {
-            $r.Status = [int]$resp.StatusCode
-            $r.ETag = [string]$resp.Headers['ETag']
-            $r.RetryAfter = [string]$resp.Headers['Retry-After']
-            $r.RateLimitReset = [string]$resp.Headers['X-RateLimit-Reset']
-            if ($r.Status -eq 200) {
-                $reader = New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)
-                $r.Body = $reader.ReadToEnd()
-                $reader.Close()
+        $u = [Uri]$Url
+        for ($hop = 0; ; $hop++) {
+            if (-not (& $allowed $u)) { throw "Refused to ask $($u.Host) for updates." }
+            $req = [Net.HttpWebRequest]::Create($u)
+            $req.Method = 'GET'
+            $req.UserAgent = $UserAgent
+            $req.Accept = 'application/vnd.github+json'
+            $req.Timeout = 20000
+            $req.ReadWriteTimeout = 20000
+            $req.AllowAutoRedirect = $false
+            if ($ETag) { $req.Headers['If-None-Match'] = $ETag }
+            $resp = $null
+            try { $resp = $req.GetResponse() }
+            catch [Net.WebException] {
+                if ($_.Exception.Response) { $resp = $_.Exception.Response } else { throw }
             }
+            $code = [int]$resp.StatusCode
+            if (@(301, 302, 307, 308) -contains $code) {
+                $loc = [string]$resp.Headers['Location']
+                $resp.Close()
+                if (-not $loc) { throw 'The update server sent a redirect without an address.' }
+                if ($hop -ge 2) { throw 'Too many redirects.' }
+                $u = New-Object Uri($u, $loc)
+                continue
+            }
+            try {
+                $r.Status = $code
+                $r.ETag = [string]$resp.Headers['ETag']
+                $r.RetryAfter = [string]$resp.Headers['Retry-After']
+                $r.RateLimitReset = [string]$resp.Headers['X-RateLimit-Reset']
+                if ($r.Status -eq 200) {
+                    $reader = New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)
+                    $r.Body = $reader.ReadToEnd()
+                    $reader.Close()
+                }
+            }
+            finally { $resp.Close() }
+            break
         }
-        finally { $resp.Close() }
     }
     catch { $r.Error = $_.Exception.Message }
     return $r
@@ -383,7 +426,7 @@ $script:AppCheckJob = {
 $script:AppDownloadJob = {
     param([string]$Url, [string]$ShaUrl, [string]$Dest, [long]$ExpectedSize, [string]$UserAgent, $Sync)
     $allowed = { param($u) $u.Scheme -eq 'https' -and $u.IsDefaultPort -and (
-            ($u.Host -eq 'github.com' -and $u.AbsolutePath.StartsWith('/TechSavage1989/SMTP-Migration-Utility/releases/download/', [StringComparison]::OrdinalIgnoreCase)) -or
+            ($u.Host -eq 'github.com' -and $u.AbsolutePath -match '^/(TechSavage1989|TechSavageWorks)/SMTP-Migration-Utility/releases/download/') -or
             $u.Host -eq 'objects.githubusercontent.com' -or $u.Host -eq 'release-assets.githubusercontent.com') }
     function Get-Response([string]$Start) {
         # Follows redirects by hand so every hop is checked against the allowlist.
